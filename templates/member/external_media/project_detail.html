@@ -55,20 +55,19 @@
         header:has(~ .media-shell .project-final) .project-header-download { width:2.65rem; min-height:2.65rem; justify-content:center; padding:0; }
         .project-header-download span { display:none; }
     }
-    .project-media-block { overflow:hidden; border-color:#e8edf3; box-shadow:0 5px 18px rgba(15,23,42,.045); }
+    .project-media-block { border-color:#e8edf3; box-shadow:0 5px 18px rgba(15,23,42,.045); }
     .project-media-block.is-ready { border-color:#bbf7d0; }
     .project-media-block.is-ready .project-media-block__header { background:linear-gradient(90deg,#f0fdf4 0%,#fff 72%); border-color:#dcfce7; }
-    .project-media-block__header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 1.15rem; border-bottom:1px solid #eef1f5; background:linear-gradient(90deg, #fffafa 0%, #fff 72%); }
-    .project-media-block__identity { display:flex; align-items:center; gap:.75rem; min-width:0; }
+    .project-media-block__header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 1.15rem; border-bottom:1px solid #eef1f5; border-top-left-radius:inherit; border-top-right-radius:inherit; background:linear-gradient(90deg, #fffafa 0%, #fff 72%); }
+    .project-media-block__identity { display:flex; align-items:center; gap:.75rem; min-width:0; overflow-wrap:anywhere; }
+    .project-media-block__controls, .project-media-block__actions { display:flex; align-items:center; flex:none; gap:.5rem; }
     .project-media-block__number { display:inline-flex; align-items:center; justify-content:center; width:2.35rem; height:2.35rem; flex:none; border-radius:.8rem; background:#fff1f2; color:#C90905; font-size:.95rem; font-weight:900!important; box-shadow:inset 0 0 0 1px rgba(201,9,5,.06); }
     .project-media-block__title { color:#111827; font-size:1.1rem; font-weight:900!important; letter-spacing:-.018em; line-height:1.2; }
     @media (min-width:640px) { .project-media-block__title { font-size:1.2rem; } }
     .project-media-block__body { padding:1rem 1.15rem 1.15rem; }
     .project-media-block__required { color:#C90905; background:#fff1f2; border-radius:999px; padding:.22rem .5rem; font-size:.68rem; font-weight:800; }
     .project-media-block__optional { color:#64748b; background:#f1f5f9; border-radius:999px; padding:.22rem .5rem; font-size:.68rem; font-weight:800; }
-    .project-media-block__state { display:inline-flex; align-items:center; gap:.35rem; border-radius:999px; padding:.3rem .55rem; font-size:.7rem; font-weight:800; white-space:nowrap; }
-    .project-media-block__state.is-ready { color:#15803d; background:#dcfce7; }
-    .project-media-block__state.is-empty { color:#9a6700; background:#fff7ed; }
+    .project-media-block__state { display:inline-flex; align-items:center; gap:.35rem; border-radius:999px; padding:.3rem .55rem; color:#9a6700; background:#fff7ed; font-size:.7rem; font-weight:800; white-space:nowrap; }
     .project-media-default { display:flex; align-items:center; gap:.65rem; padding:.8rem .9rem; border:1px solid #fecaca; border-radius:.85rem; background:#fff7f7; color:#9f1239; font-size:.875rem; font-weight:700; }
     .project-media-empty { display:flex; align-items:center; gap:.6rem; margin-bottom:.85rem; color:#667085; font-size:.85rem; }
     .project-media-empty i { display:grid; place-items:center; width:1.75rem; height:1.75rem; border-radius:.55rem; background:#f1f5f9; color:#94a3b8; }
@@ -85,7 +84,12 @@
     .project-uploaded-media { border-color:#bbf7d0!important; background:#fff!important; }
     .project-media-action { width:2rem; height:2rem; display:inline-flex; align-items:center; justify-content:center; border:1px solid #e2e8f0; border-radius:.6rem; background:#fff; color:#64748b; }
     .project-media-action:hover { color:#C90905; border-color:#fecaca; background:#fff7f7; }
-    .project-media-action.is-danger:hover { color:#dc2626; background:#fff1f2; }
+    [data-custom-block-drag-handle], [data-media-drag-handle] { touch-action:none; user-select:none; -webkit-user-select:none; }
+    @media (max-width:640px) {
+        .project-media-block__header { flex-direction:column; align-items:stretch; gap:.65rem; }
+        .project-media-block__controls { flex-wrap:wrap; }
+        .project-media-block__actions, .project-media-block__controls > .project-actions-menu { margin-left:auto; }
+    }
     .project-progress__result { margin-top:1.25rem; padding-top:1.25rem; border-top:1px solid #f0e7e6; }
     .project-result-video__player { display:flex; align-items:center; justify-content:center; margin-top:.8rem; max-height:min(62dvh,42rem); overflow:hidden; }
     .project-result-video__player video { display:block; width:auto; height:auto; max-width:100%; max-height:min(62dvh,42rem); border-radius:1rem; background:#050505; box-shadow:0 6px 22px rgba(15,23,42,.12); object-fit:contain; }
@@ -338,7 +342,28 @@
 {% endif %}
 {% if not has_template_scenes %}
 <section class="media-card project-media-block {% if direct_media %}is-ready{% endif %} mb-7" data-project-block-id="project-main">
-    <div class="project-media-block__header"><div class="project-media-block__identity"><span class="project-media-block__number"><i class="fas fa-video"></i></span><div><h3 class="project-media-block__title">Vídeo do projeto</h3><p class="text-sm text-gray-500 mt-0.5">Envio direto, sem cenas predefinidas</p></div></div><div class="flex items-center gap-2"><span class="project-media-block__state {% if direct_media %}is-ready{% else %}is-empty{% endif %}">{% if direct_media %}<i class="fas fa-check"></i>Vídeo adicionado{% else %}<i class="fas fa-arrow-up"></i>Enviar vídeo{% endif %}</span>{% if direct_media %}<details class="project-actions-menu"><summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary><div class="project-actions-menu__list"><button type="button" class="project-actions-menu__item" onclick="const card=document.querySelector('[data-broll-assets-list]');card.classList.remove('hidden');document.getElementById('direct-elements-panel').open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button><button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('direct-camera-panel');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button></div></details>{% endif %}</div></div>
+    <div class="project-media-block__header">
+        <div class="project-media-block__identity">
+            <span class="project-media-block__number"><i class="fas fa-video"></i></span>
+            <div>
+                <h3 class="project-media-block__title">Vídeo do projeto</h3>
+                <p class="text-sm text-gray-500 mt-0.5">Envio direto, sem cenas predefinidas</p>
+            </div>
+        </div>
+        <div class="project-media-block__controls">
+            {% if direct_media %}
+            <details class="project-actions-menu">
+                <summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary>
+                <div class="project-actions-menu__list">
+                    <button type="button" class="project-actions-menu__item" onclick="const card=document.querySelector('[data-broll-assets-list]');card.classList.remove('hidden');document.getElementById('direct-elements-panel').open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button>
+                    <button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('direct-camera-panel');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button>
+                </div>
+            </details>
+            {% else %}
+            <span class="project-media-block__state"><i class="fas fa-arrow-up"></i>Enviar vídeo</span>
+            {% endif %}
+        </div>
+    </div>
     <div class="project-media-block__body">
         {% if direct_media %}<div class="space-y-2 mb-4">{% for media in direct_media %}
         <div class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm"><div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">{{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div><div class="flex items-center gap-1 shrink-0">{% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}<form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover"><i class="fas fa-trash"></i></button></form></div></div>
@@ -361,8 +386,47 @@
 {% for item in blocks %}
     <section class="media-card project-media-block {% if item.primary_media %}is-ready{% endif %}" data-project-block-id="{% if item.is_custom %}c-{{ item.definition.pk }}{% else %}t-{{ item.definition.pk }}{% endif %}" {% if item.is_custom %}data-custom-block{% endif %}>
         <div class="project-media-block__header">
-            <div class="project-media-block__identity">{% if item.is_custom %}<button type="button" draggable="true" class="project-media-action cursor-grab active:cursor-grabbing" data-custom-block-drag-handle title="Arraste para mudar a posição"><i class="fas fa-grip-vertical"></i></button>{% endif %}<span class="project-media-block__number">{{ forloop.counter }}</span><div class="min-w-0"><h3 class="project-media-block__title truncate">{{ item.definition.name }}</h3>{% if item.definition.description %}<p class="text-sm text-gray-500 mt-0.5 truncate">{{ item.definition.description }}</p>{% endif %}</div></div>
-            <div class="flex items-center gap-2">{% if item.primary_media %}<span class="project-media-block__state is-ready"><i class="fas fa-check"></i>Vídeo adicionado</span>{% else %}<span class="project-media-block__state is-empty"><i class="fas fa-arrow-up"></i>Enviar vídeo</span>{% endif %}{% if item.definition.is_required %}<span class="project-media-block__required">Obrigatório</span>{% else %}<span class="project-media-block__optional">{% if item.is_custom %}Personalizado{% else %}Opcional{% endif %}</span>{% endif %}{% if broll_config.enabled or item.primary_media and not item.has_default_video %}<details class="project-actions-menu"><summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary><div class="project-actions-menu__list">{% if broll_config.enabled %}<button type="button" class="project-actions-menu__item" onclick="const card=document.getElementById('scene-elements-card-{{ forloop.counter }}');const panel=document.getElementById('scene-elements-panel-{{ forloop.counter }}');card.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button>{% endif %}{% if item.primary_media and not item.has_default_video %}<button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('scene-camera-panel-{{ forloop.counter }}');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button>{% endif %}</div></details>{% endif %}{% if item.is_custom %}<button type="button" class="project-media-action" data-custom-block-edit data-name="{{ item.definition.name }}" data-description="{{ item.definition.description }}" data-url="{% url 'external_media_project_custom_block_edit' project.public_id item.definition.pk %}" title="Editar bloco"><i class="fas fa-pen"></i></button><button type="button" class="project-media-action is-danger" data-custom-block-delete data-name="{{ item.definition.name }}" data-url="{% url 'external_media_project_custom_block_delete' project.public_id item.definition.pk %}" title="Excluir bloco"><i class="fas fa-trash"></i></button>{% endif %}</div>
+            <div class="project-media-block__identity">
+                <span class="project-media-block__number">{{ forloop.counter }}</span>
+                <div class="min-w-0">
+                    <h3 class="project-media-block__title">{{ item.definition.name }}</h3>
+                    {% if item.definition.description %}
+                    <p class="text-sm text-gray-500 mt-0.5">{{ item.definition.description }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="project-media-block__controls">
+                {% if not item.primary_media %}
+                <span class="project-media-block__state"><i class="fas fa-arrow-up"></i>Enviar vídeo</span>
+                {% endif %}
+                {% if item.definition.is_required %}
+                <span class="project-media-block__required">Obrigatório</span>
+                {% else %}
+                <span class="project-media-block__optional">{% if item.is_custom %}Personalizado{% else %}Opcional{% endif %}</span>
+                {% endif %}
+                {% if item.is_custom or broll_config.enabled or item.primary_media and not item.has_default_video %}
+                <div class="project-media-block__actions">
+                    {% if item.is_custom %}
+                    <button type="button" draggable="true" class="project-media-action cursor-grab active:cursor-grabbing" data-custom-block-drag-handle aria-label="Reordenar bloco" title="Arraste para mudar a posição"><i class="fas fa-grip-vertical"></i></button>
+                    {% endif %}
+                    <details class="project-actions-menu">
+                        <summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary>
+                        <div class="project-actions-menu__list">
+                            {% if broll_config.enabled %}
+                            <button type="button" class="project-actions-menu__item" onclick="const card=document.getElementById('scene-elements-card-{{ forloop.counter }}');const panel=document.getElementById('scene-elements-panel-{{ forloop.counter }}');card.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button>
+                            {% endif %}
+                            {% if item.primary_media and not item.has_default_video %}
+                            <button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('scene-camera-panel-{{ forloop.counter }}');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button>
+                            {% endif %}
+                            {% if item.is_custom %}
+                            <button type="button" class="project-actions-menu__item" data-custom-block-edit data-name="{{ item.definition.name }}" data-description="{{ item.definition.description }}" data-url="{% url 'external_media_project_custom_block_edit' project.public_id item.definition.pk %}"><i class="fas fa-pen"></i>Editar bloco</button>
+                            <button type="button" class="project-actions-menu__item" data-custom-block-delete data-name="{{ item.definition.name }}" data-url="{% url 'external_media_project_custom_block_delete' project.public_id item.definition.pk %}"><i class="fas fa-trash text-red-600"></i>Excluir bloco</button>
+                            {% endif %}
+                        </div>
+                    </details>
+                </div>
+                {% endif %}
+            </div>
         </div>
         <div class="project-media-block__body flex flex-col">
         {% if item.primary_media %}
@@ -372,7 +436,7 @@
         {% for media in item.primary_media %}
         <div class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm media-sort-item" draggable="{% if media.preview_status == 'READY' %}true{% else %}false{% endif %}" data-media-id="{{ media.pk }}">
             <div class="flex items-center min-w-0 gap-3">
-                <button type="button" class="text-gray-400 cursor-grab active:cursor-grabbing p-1 {% if media.preview_status != 'READY' %}invisible{% endif %}" title="Arraste para mudar a ordem"><i class="fas fa-grip-vertical"></i></button>
+                <button type="button" data-media-drag-handle class="text-gray-400 cursor-grab active:cursor-grabbing p-1 {% if media.preview_status != 'READY' %}invisible{% endif %}" aria-label="Reordenar vídeo" title="Arraste para mudar a ordem"><i class="fas fa-grip-vertical"></i></button>
                 <div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">Câmera principal · {{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div>
             </div>
             <div class="flex items-center gap-1 shrink-0">
@@ -641,6 +705,8 @@
         identity.className = 'flex items-center min-w-0 gap-3';
         const handle = document.createElement('button');
         handle.type = 'button';
+        handle.dataset.mediaDragHandle = '';
+        handle.setAttribute('aria-label', 'Reordenar vídeo');
         handle.className = 'text-gray-400 cursor-grab active:cursor-grabbing p-1 invisible';
         handle.title = 'Arraste para mudar a ordem';
         handle.innerHTML = '<i class="fas fa-grip-vertical"></i>';
@@ -666,11 +732,7 @@
         row.append(identity, actions);
         results.append(row);
         projectBlock.classList.add('is-ready');
-        const state = projectBlock.querySelector('.project-media-block__state');
-        if (state) {
-            state.className = 'project-media-block__state is-ready';
-            state.innerHTML = '<i class="fas fa-check"></i>Vídeo adicionado';
-        }
+        projectBlock.querySelector('.project-media-block__state')?.remove();
         refreshProjectValidation();
     }
     async function updatePreviewStates() {
@@ -1692,6 +1754,7 @@
     document.addEventListener('click', (event) => {
         const edit = closestFromEvent(event, '[data-custom-block-edit]');
         const remove = closestFromEvent(event, '[data-custom-block-delete]');
+        (edit || remove)?.closest('.project-actions-menu')?.removeAttribute('open');
         if (edit) {
             const modal = document.querySelector('[data-custom-block-edit-modal]');
             modal.querySelector('[data-custom-block-edit-form]').action = edit.dataset.url;
@@ -1765,6 +1828,63 @@
         });
         if (!response.ok) throw new Error('Não foi possível salvar a nova ordem.');
     };
+    let touchDrag = null;
+    document.addEventListener('pointerdown', (event) => {
+        if (event.pointerType !== 'touch') return;
+        const handle = closestFromEvent(event, '[data-custom-block-drag-handle], [data-media-drag-handle]');
+        if (!handle) return;
+        const isBlock = handle.hasAttribute('data-custom-block-drag-handle');
+        const item = handle.closest(isBlock ? '[data-custom-block]' : '[data-media-sortable] [data-media-id]');
+        if (!item || (!isBlock && !item.draggable)) return;
+        event.preventDefault();
+        const list = item.parentElement;
+        touchDrag = {item, list, isBlock, next: item.nextSibling, pointerId: event.pointerId, y: event.clientY};
+        item.classList.add('opacity-50');
+        handle.setPointerCapture(event.pointerId);
+        touchDrag.scrollTimer = window.setInterval(() => {
+            if (!touchDrag) return;
+            const edge = 70;
+            const speed = touchDrag.y < edge ? -12 : touchDrag.y > window.innerHeight - edge ? 12 : 0;
+            if (speed) window.scrollBy(0, speed);
+        }, 30);
+    });
+    document.addEventListener('pointermove', (event) => {
+        if (!touchDrag || event.pointerId !== touchDrag.pointerId) return;
+        event.preventDefault();
+        touchDrag.y = event.clientY;
+        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(touchDrag.isBlock ? '[data-project-block-id]' : '[data-media-sortable] [data-media-id]');
+        if (!target || target === touchDrag.item || target.parentElement !== touchDrag.list) return;
+        const before = event.clientY < target.getBoundingClientRect().top + target.offsetHeight / 2;
+        touchDrag.list.insertBefore(touchDrag.item, before ? target : target.nextSibling);
+        if (touchDrag.isBlock) updateProjectBlockNumbers(touchDrag.list);
+    });
+    const finishTouchDrag = async (event) => {
+        if (!touchDrag || event.pointerId !== touchDrag.pointerId) return;
+        const {item, list, isBlock, next, scrollTimer} = touchDrag;
+        touchDrag = null;
+        window.clearInterval(scrollTimer);
+        item.classList.remove('opacity-50');
+        if (event.type === 'pointercancel') {
+            list.insertBefore(item, next);
+            if (isBlock) updateProjectBlockNumbers(list);
+            return;
+        }
+        if (item.nextSibling === next) return;
+        try {
+            if (isBlock) {
+                const data = new FormData();
+                list.querySelectorAll('[data-project-block-id]').forEach((block) => data.append('item_ids[]', block.dataset.projectBlockId));
+                const response = await fetch(list.dataset.customBlockReorderUrl, {method: 'POST', body: data, credentials: 'same-origin', headers: {'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest'}});
+                if (!response.ok) throw new Error('Não foi possível salvar a nova ordem dos blocos.');
+            } else {
+                await saveOrder(list);
+            }
+        } catch (_) {
+            window.location.reload();
+        }
+    };
+    document.addEventListener('pointerup', finishTouchDrag);
+    document.addEventListener('pointercancel', finishTouchDrag);
     document.addEventListener('dragstart', (event) => {
         const item = closestFromEvent(event, '[data-media-sortable] [data-media-id]');
         if (!item) return;
