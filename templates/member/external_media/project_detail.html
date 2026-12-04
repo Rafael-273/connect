@@ -623,15 +623,15 @@
         return `${(bytes / Math.pow(1024, index)).toFixed(index ? 1 : 0)} ${units[index]}`;
     }
     function addUploadResult(form, media) {
-        const block = form.parentElement;
-        block.querySelector('[data-no-upload]')?.remove();
-        let results = block.querySelector('[data-media-sortable]');
+        const projectBlock = form.closest('.project-media-block');
+        projectBlock.querySelector('[data-no-upload]')?.remove();
+        let results = projectBlock.querySelector('[data-media-sortable]');
         if (!results) {
             results = document.createElement('div');
             results.className = 'space-y-2 mb-3';
             results.dataset.mediaSortable = '';
             results.dataset.reorderUrl = form.dataset.reorderUrl;
-            block.insertBefore(results, form);
+            form.before(results);
         }
         const row = document.createElement('div');
         row.className = 'project-uploaded-media flex items-center justify-between gap-3 rounded-xl bg-gray-50 p-3 media-sort-item';
@@ -665,9 +665,8 @@
         actions.append(status);
         row.append(identity, actions);
         results.append(row);
-        const projectBlock = block.closest('.project-media-block');
-        projectBlock?.classList.add('is-ready');
-        const state = projectBlock?.querySelector('.project-media-block__state');
+        projectBlock.classList.add('is-ready');
+        const state = projectBlock.querySelector('.project-media-block__state');
         if (state) {
             state.className = 'project-media-block__state is-ready';
             state.innerHTML = '<i class="fas fa-check"></i>Vídeo adicionado';
@@ -1756,11 +1755,12 @@
 
     const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
     let dragged = null;
+    let originalNextSibling = null;
     const saveOrder = async (container) => {
         const data = new FormData();
         container.querySelectorAll('[data-media-id]').forEach((item) => data.append('media_ids[]', item.dataset.mediaId));
         const response = await fetch(container.dataset.reorderUrl, {
-            method: 'POST', body: data, credentials: 'same-origin',
+            method: 'POST', body: data, credentials: 'same-origin', keepalive: true,
             headers: {'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest'},
         });
         if (!response.ok) throw new Error('Não foi possível salvar a nova ordem.');
@@ -1769,15 +1769,22 @@
         const item = closestFromEvent(event, '[data-media-sortable] [data-media-id]');
         if (!item) return;
         if (item.draggable === false || closestFromEvent(event, 'button, form')) { event.preventDefault(); return; }
+        originalNextSibling = item.nextSibling;
         dragged = item; item.classList.add('opacity-50'); event.dataTransfer.effectAllowed = 'move';
     });
-    document.addEventListener('dragend', () => { dragged?.classList.remove('opacity-50'); dragged = null; });
+    document.addEventListener('dragend', () => {
+        if (!dragged) return;
+        dragged.parentElement.insertBefore(dragged, originalNextSibling);
+        dragged.classList.remove('opacity-50');
+        dragged = null;
+        originalNextSibling = null;
+    });
     document.addEventListener('dragover', (event) => {
         if (!dragged) return;
         // Chama preventDefault() sempre dentro do container para garantir que
         // o 'drop' dispare mesmo que o cursor esteja fora de um item específico.
         const container = closestFromEvent(event, '[data-media-sortable]');
-        if (!container) return;
+        if (container !== dragged.parentElement) return;
         event.preventDefault();
         const item = closestFromEvent(event, '[data-media-sortable] [data-media-id]');
         if (!item || dragged === item) return;
@@ -1786,8 +1793,11 @@
     });
     document.addEventListener('drop', async (event) => {
         const container = closestFromEvent(event, '[data-media-sortable]');
-        if (!dragged || !container) return;
+        if (!dragged || container !== dragged.parentElement) return;
         event.preventDefault();
+        dragged.classList.remove('opacity-50');
+        dragged = null;
+        originalNextSibling = null;
         try { await saveOrder(container); } catch (error) { window.location.reload(); }
     });
 })();

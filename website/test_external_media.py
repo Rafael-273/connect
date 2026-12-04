@@ -2416,27 +2416,35 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
 
     def test_project_media_can_be_reordered_before_processing(self):
         project = self.make_project()
-        first = ProjectBlockMedia.objects.create(
-            project=project, block=self.block,
-            file=SimpleUploadedFile('primeiro.mp4', b'video', content_type='video/mp4'),
-            original_filename='primeiro.mp4', file_size=5, position=1,
-        )
-        second = ProjectBlockMedia.objects.create(
-            project=project, block=self.block,
-            file=SimpleUploadedFile('segundo.mp4', b'video', content_type='video/mp4'),
-            original_filename='segundo.mp4', file_size=5, position=2,
+        custom = ProjectCustomBlock.objects.create(project=project, name='Extra', position=1)
+        targets = (
+            ('external_media_project_media_reorder', self.block, {'block': self.block}),
+            ('external_media_project_custom_block_media_reorder', custom, {'custom_block': custom}),
         )
 
-        response = self.client.post(
-            reverse('external_media_project_media_reorder', args=[project.public_id, self.block.pk]),
-            {'media_ids[]': [str(second.pk), str(first.pk)]},
-        )
+        for route, block, owner in targets:
+            with self.subTest(route=route):
+                first, removed, last = [
+                    ProjectBlockMedia.objects.create(
+                        project=project, **owner, position=position, original_filename=filename,
+                        file=SimpleUploadedFile(filename, b'video', content_type='video/mp4'),
+                    )
+                    for position, filename in enumerate(('primeiro.mp4', 'removido.mp4', 'ultimo.mp4'), start=1)
+                ]
+                removed.delete()
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            list(project.block_media.order_by('position').values_list('pk', flat=True)),
-            [second.pk, first.pk],
-        )
+                response = self.client.post(
+                    reverse(route, args=[project.public_id, block.pk]),
+                    {'media_ids[]': [str(last.pk), str(first.pk)]},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    list(project.block_media.filter(**owner).order_by('position').values_list('pk', flat=True)),
+                    [last.pk, first.pk],
+                )
+                reloaded = self.client.get(reverse('external_media_project_detail', args=[project.public_id]))
+                block_data = next(scene for scene in reloaded.context['blocks'] if scene['definition'] == block)
+                self.assertEqual(block_data['primary_media'], [last, first])
 
     def test_project_detail_page_renders_blocks_and_plugins(self):
         project = self.make_project()

@@ -2118,16 +2118,15 @@ class ExternalMediaProjectMediaReorderView(ExternalMediaRequiredMixin, View):
             # Soft-deletados ainda participam da constraint única
             # (project, block, position, camera_order). Movemos para além de
             # max_pos para liberar o espaço de posições antes do update em duas fases.
-            deleted_items = list(
-                ProjectBlockMedia.deleted_objects.select_for_update().filter(
-                    project=project, block=block,
-                )
+            deleted_media = ProjectBlockMedia.deleted_objects.deleted_only().filter(
+                project=project, block=block, position__lte=len(media_ids),
             )
+            deleted_items = list(deleted_media.select_for_update())
             del_count = len(deleted_items)
             if deleted_items:
                 for offset, d_item in enumerate(deleted_items, start=1):
                     d_item.position = max_pos + offset
-                ProjectBlockMedia.all_objects.bulk_update(deleted_items, ['position'])
+                deleted_media.bulk_update(deleted_items, ['position'])
 
             # Phase 1: posições temporárias para os itens ativos (acima dos deletados).
             for offset, item in enumerate(items, start=1):
@@ -2154,10 +2153,12 @@ class ExternalMediaProjectCustomBlockMediaReorderView(ExternalMediaRequiredMixin
         except (TypeError, ValueError):
             return JsonResponse({'detail': 'Ordem de vídeos inválida.'}, status=400)
         with transaction.atomic():
+            # A ordenação padrão usa o relacionamento opcional com o bloco do
+            # template, cujo LEFT JOIN não pode ser bloqueado no PostgreSQL.
             items = list(
                 ProjectBlockMedia.objects.select_for_update().filter(
                     project=project, custom_block=block, pk__in=media_ids,
-                )
+                ).order_by('pk')
             )
             if len(media_ids) != len(items) or len(set(media_ids)) != len(media_ids):
                 return JsonResponse({'detail': 'A ordem precisa conter todos os vídeos do bloco uma única vez.'}, status=400)
@@ -2170,16 +2171,15 @@ class ExternalMediaProjectCustomBlockMediaReorderView(ExternalMediaRequiredMixin
 
             # Para blocos customizados a constraint não aplica (block=NULL),
             # mas movemos soft-deletados para evitar duplicatas na exibição.
-            deleted_items = list(
-                ProjectBlockMedia.deleted_objects.select_for_update().filter(
-                    project=project, custom_block=block,
-                )
+            deleted_media = ProjectBlockMedia.deleted_objects.deleted_only().filter(
+                project=project, custom_block=block, position__lte=len(media_ids),
             )
+            deleted_items = list(deleted_media.select_for_update().order_by('pk'))
             del_count = len(deleted_items)
             if deleted_items:
                 for offset, d_item in enumerate(deleted_items, start=1):
                     d_item.position = max_pos + offset
-                ProjectBlockMedia.all_objects.bulk_update(deleted_items, ['position'])
+                deleted_media.bulk_update(deleted_items, ['position'])
 
             for offset, item in enumerate(items, start=1):
                 item.position = max_pos + del_count + offset
