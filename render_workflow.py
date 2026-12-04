@@ -32,34 +32,52 @@ from website.external_media.tasks import (
     render_reviewed_subtitles,
 )
 from website.models.external_media import ExternalMediaProject
+from website.external_media.ffmpeg_versions import local_ffmpeg_versions
+import logging
+
+logging.getLogger(__name__).info('workflow_media_binaries %s', local_ffmpeg_versions())
 
 
 app = Workflows()
 
 
 @app.task(plan='4c-8g', timeout_seconds=21600, retry=Retry(max_retries=0, wait_duration_ms=1000))
-async def process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None):
+async def process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None, intent_id: str | None = None):
     """Run the synchronous Django pipeline outside Render's async event loop."""
     return await sync_to_async(_process_video_work, thread_sensitive=True)(
-        operation, primary_id, secondary_id,
+        operation, primary_id, secondary_id, intent_id,
     )
 
 
 @app.task(plan='4c-8g', timeout_seconds=6900, retry=Retry(max_retries=2, wait_duration_ms=60000))
-async def process_take_analysis(operation: str, primary_id: int, secondary_id: int | None = None):
+async def process_take_analysis(operation: str, primary_id: int, secondary_id: int | None = None, intent_id: str | None = None):
     """Independent retry/timeout budget for optional source analysis."""
     if operation != 'take-analysis':
         raise ValueError('Unsupported source-analysis operation')
-    return await sync_to_async(_process_video_work, thread_sensitive=True)(operation, primary_id, secondary_id)
+    return await sync_to_async(_process_video_work, thread_sensitive=True)(operation, primary_id, secondary_id, intent_id)
 
 
-def _process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None):
+@app.task(plan='4c-8g', timeout_seconds=300, retry=Retry(max_retries=0, wait_duration_ms=1000))
+async def process_person_segmentation(operation: str, primary_id: int, secondary_id: int | None = None, intent_id: str | None = None):
+    if operation != 'person-segmentation' or not intent_id:
+        raise ValueError('Invalid segmentation intent')
+    return await sync_to_async(_process_video_work, thread_sensitive=True)(operation, primary_id, secondary_id, intent_id)
+
+
+from website.processing_costs.instrumentation import workflow_instrumented
+
+@workflow_instrumented
+def _process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None, intent_id: str | None = None):
     """Execute every external-media task without requiring a Celery worker."""
     primary_id = int(primary_id)
     if not settings.USE_S3:
         raise RuntimeError(
             'USE_S3=TRUE é obrigatório no Render Workflow para acessar a mídia da hospedagem principal.'
         )
+
+    if operation == 'person-segmentation':
+        from website.external_media.segmentation_worker import run_segmentation
+        return run_segmentation(primary_id, intent_id)
 
     if operation in {'project-run', 'project-render'}:
         with _project_execution_lock(primary_id) as acquired:

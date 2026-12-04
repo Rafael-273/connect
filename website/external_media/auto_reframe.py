@@ -5,6 +5,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from website.processing_costs.instrumentation import profiled
+
 from django.conf import settings
 
 
@@ -182,6 +184,7 @@ class AutoReframeService:
         # moment a little room without scanning the whole clip.
         self.initial_anchor_seconds = 3.0
 
+    @profiled('auto_reframe')
     def analyze(self, video_path: Path, output_width: int, output_height: int):
         input_label = getattr(video_path, 'storage_name', '') or (
             '<remote-media>' if str(video_path).startswith(('http://', 'https://')) else Path(video_path).name

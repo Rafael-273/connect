@@ -59,6 +59,99 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_ambiguous_caption_is_flagged_until_it_is_edited(self):
+        self.project.configuration = {
+            **self.project.configuration,
+            'caption_timing_review': {
+                'job_id': self.project.render_job_id,
+                'cues': [{'index': 1, 'text': 'Um', 'start_ms': 1000, 'end_ms': 2000}],
+            },
+        }
+        self.project.save(update_fields=['configuration'])
+        from website.external_media.preview import PreviewCompositionService
+        current = self.project.current_timeline_revision
+        timeline = PreviewCompositionService.compose(
+            self.project, current.source_manifest, current.edit_decision_set, 99,
+        )
+        self.assertTrue(next(cue for cue in timeline['captions'] if cue['id'] == self.cue.pk)['timing_review_required'])
+        self.cue.text = 'Um ajustado'
+        self.cue.save(update_fields=['text'])
+        timeline = PreviewCompositionService.compose(
+            self.project, current.source_manifest, current.edit_decision_set, 100,
+        )
+        self.assertFalse(next(cue for cue in timeline['captions'] if cue['id'] == self.cue.pk)['timing_review_required'])
+
+    def test_visual_edit_uses_source_previews_without_rendering_revision_proxy(self):
+        from website.views.external_media import preview_revision_response
+
+        with patch.object(TimelineRevisionService, '_enqueue_timeline_review_proxy') as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                revision = TimelineRevisionService.create_video_split(self.project, self.member, 5000)
+            enqueue.assert_not_called()
+        response = preview_revision_response(self.project, self.member, revision)
+        timeline = json.loads(response.content)['timeline']
+        self.assertEqual(timeline['review_proxy_status'], 'SOURCE')
+        self.assertIsNone(timeline['review_master_url'])
+
+    def test_one_hundred_edits_are_saved_without_dispatching_video_render(self):
+        with patch.object(TimelineRevisionService, '_enqueue_timeline_review_proxy') as enqueue, \
+                patch('website.external_media.render_workflow.enqueue_video_work') as dispatch:
+            with self.captureOnCommitCallbacks(execute=True):
+                for index in range(1, 101):
+                    revision = TimelineRevisionService.create_video_split(self.project, self.member, index * 80)
+        enqueue.assert_not_called()
+        dispatch.assert_not_called()
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision_id, revision.pk)
+        self.assertEqual(len(revision.edit_decision_set['video_splits_ms']), 100)
+        self.assertIsNone(revision.timeline['review_master_url'])
+
+    def test_hundred_edits_do_not_start_render_workflows_or_legacy_celery_task(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import Mock
+        from django.test import override_settings
+
+        sdk = ModuleType('render_sdk')
+        client = Mock()
+        sdk.Render = Mock(return_value=client)
+        with override_settings(RENDER_WORKFLOW_ENABLED=True, USE_S3=True, RENDER_API_KEY='test',
+                               RENDER_WORKFLOW_TASK='test/process_video_work'), \
+             patch('website.processing_costs.dispatch.requests.post') as render_post, \
+             patch('website.external_media.tasks.create_timeline_review_proxy.apply_async') as celery_dispatch:
+            with self.captureOnCommitCallbacks(execute=True):
+                for index in range(1, 101):
+                    revision = TimelineRevisionService.create_video_split(self.project, self.member, index * 80)
+        render_post.assert_not_called()
+        celery_dispatch.assert_not_called()
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision_id, revision.pk)
+        self.assertEqual(len(revision.edit_decision_set['video_splits_ms']), 100)
+
+    def test_existing_revision_proxy_never_replaces_live_timeline(self):
+        from website.external_media.preview import ProjectProxyService, TIMELINE_REVIEW_TIMING_VERSION
+        from website.models.external_media import ProjectSourceProxy
+        from website.views.external_media import preview_revision_response
+
+        revision = self.project.current_timeline_revision
+        profile = ProjectProxyService._profile(self.project)
+        ProjectSourceProxy.objects.create(
+            project=self.project, profile=profile,
+            source_id=ProjectProxyService.timeline_review_proxy_id(revision),
+            source_storage_name='old-source.mp4', proxy_file='old-review.mp4',
+            status=ProjectSourceProxy.Status.READY,
+            metadata={'timing_version': TIMELINE_REVIEW_TIMING_VERSION,
+                      'timeline_revision_id': revision.pk, 'rendered_layers': ['CAPTIONS']},
+        )
+        payload = json.loads(preview_revision_response(self.project, self.member, revision).content)['timeline']
+        self.assertIsNone(payload['review_master_url'])
+        self.assertEqual(payload['review_rendered_layers'], [])
+        page = self.client.get(reverse('external_media_project_preview', args=[self.project.public_id]))
+        self.assertIsNone(page.context['timeline']['review_master_url'])
+        endpoint = reverse('external_media_project_preview_revision_proxy', args=[self.project.public_id])
+        self.assertEqual(self.client.get(endpoint).json()['status'], 'SOURCE')
+        self.assertEqual(self.client.post(endpoint).json()['status'], 'SOURCE')
+
     def test_finished_template_project_can_render_its_approved_revision_again(self):
         revision = TimelineRevisionService.approve(self.project, self.member)
         self.project.refresh_from_db()

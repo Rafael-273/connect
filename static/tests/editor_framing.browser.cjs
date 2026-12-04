@@ -24,10 +24,11 @@ const assert=require('node:assert/strict');
    if(timeline.review_master_url)timeline.review_master_url='/qa-framing.webm?master=1';
    return timeline;
   };
-  await page.route('**/preview/**',async route=>{
+  await page.route('**/*',async route=>{
+   if(!new URL(route.request().url()).pathname.startsWith(address.pathname))return route.continue();
    if(route.request().resourceType()==='document'){
     const response=await route.fetch(),html=await response.text();
-    return route.fulfill({response,body:html.replace(/(<script id="preview-timeline" type="application\/json">)([\s\S]*?)(<\/script>)/,(_,a,raw,b)=>a+JSON.stringify(hydrate(JSON.parse(raw)))+b)});
+    const body=html.replace(/(<script id="preview-timeline" type="application\/json">)([\s\S]*?)(<\/script>)/,(_,a,raw,b)=>a+JSON.stringify(hydrate(JSON.parse(raw)))+b);assert.notEqual(body,html,'timeline fixture was not hydrated');return route.fulfill({response,body});
    }
    if(route.request().method()==='POST'){
     const response=await route.fetch(),body=await response.json();if(body.timeline)hydrate(body.timeline);
@@ -37,8 +38,9 @@ const assert=require('node:assert/strict');
    return route.continue();
   });
   await page.route('**/qa-framing.webm*',route=>route.fulfill({status:200,contentType:'video/webm',body:bytes}));
+  await page.route('**/preview/sources/**',route=>route.fulfill({status:200,contentType:'video/webm',body:bytes}));
   const visibleVideo=()=>page.evaluate(()=>{
-   const videos=[...document.querySelectorAll('.preview-stage>video')].filter(video=>Number(getComputedStyle(video).opacity)>0);
+   const videos=[...document.querySelectorAll('.preview-stage>video')].filter(video=>getComputedStyle(video).display!=='none'&&Number(getComputedStyle(video).opacity)>0);
    const video=videos.sort((a,b)=>Number(getComputedStyle(b).zIndex)-Number(getComputedStyle(a).zIndex))[0];
    return video?{transform:video.style.transform,position:video.style.objectPosition,ready:video.readyState}:null;
   });
@@ -50,7 +52,7 @@ const assert=require('node:assert/strict');
   await page.locator('[data-preview-adjustment="framing"]').click();
   await page.locator('[data-transform="scale"]').waitFor({state:'visible'});
   await page.locator('#preview-transform-box.is-active').waitFor({state:'visible'});
-  await page.waitForFunction(()=>[...document.querySelectorAll('.preview-stage>video')].some(video=>video.readyState>=2&&Number(getComputedStyle(video).opacity)>0));
+  await page.waitForFunction(()=>[...document.querySelectorAll('.preview-stage>video')].some(video=>video.readyState>=2&&Number(getComputedStyle(video).opacity)>0)).catch(async error=>{throw new Error(error.message+' '+JSON.stringify({errors,videos:await page.locator('.preview-stage>video').evaluateAll(nodes=>nodes.map(node=>({src:node.currentSrc,ready:node.readyState,error:node.error?.message,opacity:getComputedStyle(node).opacity})))}))});
   const before=await page.locator('.preview-stage').screenshot();
   assert.equal(requests.length,0,'selection must not create an editorial save');
   for(const [key,value] of [['scale','1.35'],['x','0.2'],['y','-0.1']]){
@@ -60,7 +62,7 @@ const assert=require('node:assert/strict');
   await page.waitForTimeout(400);
   await page.waitForFunction(()=>document.getElementById('editor-save-status').textContent==='Salvo');
   assert.equal(requests.length,1);assert.equal(requests[0].segment_start_ms,0);assert.equal(requests[0].segment_end_ms,5000);
-  assert.match((await visibleVideo()).transform,/scale\(1.35\)/);
+  assert.match((await visibleVideo()).transform,/scale\(1.35\)/,JSON.stringify(await page.locator('.preview-stage>video').evaluateAll(nodes=>nodes.map(n=>({src:n.currentSrc,transform:n.style.transform,opacity:getComputedStyle(n).opacity,z:getComputedStyle(n).zIndex,display:getComputedStyle(n).display})))));
   assert.notDeepEqual(await page.locator('.preview-stage').screenshot(),before,'decoded frame must visibly change');
   await page.locator('[data-transform="scale"]').evaluate(input=>{input.value='1.7';input.dispatchEvent(new Event('input',{bubbles:true}))});
   await page.waitForTimeout(100);

@@ -310,6 +310,9 @@ EXTERNAL_MEDIA_S3_PROBE_RETRY_DELAY_SECONDS = float(
     os.getenv('EXTERNAL_MEDIA_S3_PROBE_RETRY_DELAY_SECONDS', 2)
 )
 CELERY_BEAT_SCHEDULE = {
+    'processing-alerts': {'task': 'external_media.evaluate_processing_alerts', 'schedule': timedelta(minutes=10)},
+    'recover-render-dispatches': {'task': 'external_media.recover_render_dispatches', 'schedule': timedelta(minutes=2)},
+    'sync-processing-costs': {'task': 'external_media.sync_processing_costs', 'schedule': timedelta(minutes=2)},
     'recover-source-take-analysis': {
         'task': 'external_media.recover_source_analysis',
         'schedule': timedelta(minutes=5),
@@ -331,6 +334,9 @@ RENDER_WORKFLOW_ENABLED = os.getenv('RENDER_WORKFLOW_ENABLED', 'False').lower() 
 }
 RENDER_WORKFLOW_TASK = os.getenv('RENDER_WORKFLOW_TASK', '')
 RENDER_API_KEY = os.getenv('RENDER_API_KEY', '')
+# Set only when these values match the deployed Render workflow.
+RENDER_WORKFLOW_COMPUTE_PLAN = os.getenv('RENDER_WORKFLOW_COMPUTE_PLAN', '')
+RENDER_WORKFLOW_CODE_VERSION = os.getenv('RENDER_WORKFLOW_CODE_VERSION', '')
 FFMPEG_BINARY = os.getenv('FFMPEG_BINARY', 'ffmpeg')
 FFPROBE_BINARY = os.getenv('FFPROBE_BINARY', 'ffprobe')
 
@@ -466,3 +472,20 @@ LOGGING = {
 # Optional preparation; a dedicated media_analysis worker isolates Whisper from previews.
 EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED = os.getenv('EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED', 'true').lower() == 'true'
 EXTERNAL_MEDIA_TAKE_PADDING_MS = max(0, min(1000, int(os.getenv('EXTERNAL_MEDIA_TAKE_PADDING_MS', '180'))))
+
+# Stable secret shared by web and workers; keep independent of the Django key.
+RENDER_DISPATCH_ENCRYPTION_KEY = os.getenv('RENDER_DISPATCH_ENCRYPTION_KEY', '')
+
+# Recorte Inteligente (Render only). The budget is an estimated admission cap.
+PERSON_SEGMENTATION_ENABLED = os.getenv('PERSON_SEGMENTATION_ENABLED', 'true').lower() in {'1', 'true', 'yes'}
+PERSON_SEGMENTATION_MAX_MS = min(15000, max(1, int(os.getenv('PERSON_SEGMENTATION_MAX_MS', 15000))))
+PERSON_SEGMENTATION_GLOBAL_ACTIVE = max(1, int(os.getenv('PERSON_SEGMENTATION_GLOBAL_ACTIVE', 2)))
+PERSON_SEGMENTATION_PROJECT_ACTIVE = max(1, int(os.getenv('PERSON_SEGMENTATION_PROJECT_ACTIVE', 1)))
+PERSON_SEGMENTATION_USER_DAILY_MS = int(os.getenv('PERSON_SEGMENTATION_USER_DAILY_MS', 60000))
+PERSON_SEGMENTATION_DAILY_MS = int(os.getenv('PERSON_SEGMENTATION_DAILY_MS', 180000))
+PERSON_SEGMENTATION_MONTHLY_MS = int(os.getenv('PERSON_SEGMENTATION_MONTHLY_MS', 1800000))
+PERSON_SEGMENTATION_MONTHLY_USD = os.getenv('PERSON_SEGMENTATION_MONTHLY_USD', '10')
+PERSON_SEGMENTATION_MODEL_PATH = os.getenv('PERSON_SEGMENTATION_MODEL_PATH', '/opt/models/selfie_segmenter.tflite')
+
+# Explicit opt-in for the local Docker worker. Production keeps Render dispatch.
+PERSON_SEGMENTATION_LOCAL_ENABLED = os.getenv('PERSON_SEGMENTATION_LOCAL_ENABLED', 'false').lower() in {'1', 'true', 'yes'}

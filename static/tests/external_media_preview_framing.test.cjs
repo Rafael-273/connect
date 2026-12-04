@@ -40,3 +40,36 @@ test('source-wide manual choices and latest scoped overrides take precedence ove
  assert.equal(playback(data,left,asset).automatic,false);
  assert.equal(playback(data,right,asset).automatic,true);
 });
+
+test('complete automatic plan uses source clock and interpolates source-local keyframes',()=>{
+ const {sourceTransform}=require('../external_media_preview_framing.js');
+ const plan={type:'reframe',source_id:'take',metadata:{},plan_reference:{analysis_width:320,analysis_height:180,plan:{crop_width:100,crop_height:180,keyframes:[{time_seconds:0,x:0,y:0},{time_seconds:10,x:200,y:0}]}}};
+ const data={sequence:{width:100,height:180},decisions:[plan],framing_master_url:'/old-master'};
+ const clip={asset_id:'take',timeline_in_ms:20000,source_in_ms:2000,source_out_ms:8000,master_in_ms:12000,master_out_ms:18000};
+ assert.deepEqual(playback(data,clip,asset),{url:'/raw-take/',inMs:2000,outMs:8000,automatic:true,mode:'source'});
+ const at=sourceTransform(data,clip,23000);
+ assert.equal(at.scale,1);
+ assert.ok(Math.abs(at.positionX - 10000/220)<1e-9);
+ assert.equal(at.yPercent,0);
+ assert.ok(Math.abs(sourceTransform(data,clip,21000).positionX - 6000/220)<1e-9);
+});
+
+test('manual scoped and disabled framing override a valid automatic plan',()=>{
+ const {sourceTransform}=require('../external_media_preview_framing.js');
+ const plan={...auto,plan_reference:{analysis_width:320,analysis_height:180,plan:{crop_width:100,crop_height:180,keyframes:[{time_seconds:0,x:110,y:0}]}}};
+ const data={sequence:{width:100,height:180},decisions:[plan,scoped({manual_transform:{scale:1.4}})]};
+ const clip={...left,timeline_in_ms:0};
+ assert.equal(sourceTransform(data,clip,0),null);
+ assert.equal(playback(data,clip,asset).automatic,false);
+});
+
+test('long automatic plans use the same 48 evenly sampled keyframes as the renderer',()=>{
+ const {sourcePlan}=require('../external_media_preview_framing.js');
+ const frames=Array.from({length:100},(_,i)=>({time_seconds:i,x:i,y:0}));
+ const data={sequence:{width:100,height:180},decisions:[{type:'reframe',source_id:'take',metadata:{},plan_reference:{analysis_width:320,analysis_height:180,plan:{crop_width:100,crop_height:180,keyframes:frames}}}]};
+ const result=sourcePlan(data,{asset_id:'take'},0);
+ assert.equal(result.plan.keyframes.length,48);
+ assert.equal(result.plan.keyframes[0].x,0);
+ assert.equal(result.plan.keyframes.at(-1).x,99);
+ assert.equal(result.plan.keyframes[1].x,2);
+});

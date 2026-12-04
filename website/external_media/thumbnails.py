@@ -8,6 +8,7 @@ from threading import Thread
 from django.conf import settings
 from django.core.files import File
 from django.db import transaction
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 
@@ -42,29 +43,31 @@ class TimelineThumbnailService:
                 return
             previous = (current.metadata or {}).get('timeline_thumbnail') or {}
             version = thumbnail_version(current)
-            if previous.get('version') == version and time.time() - previous.get('requested_at', 0) < 300:
-                return
+            if previous.get('version') == version:
+                from website.models.processing_costs import ProcessingRun
+                from website.processing_costs.sync import TERMINAL
+                active = ProcessingRun.objects.filter(project_id=current.project_id, operation='timeline-thumbnail',
+                    primary_id=str(current.pk)).filter(
+                    Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |
+                    (Q(external_id__isnull=False) & ~Q(status__in=TERMINAL))).exists()
+                if active or time.time() - previous.get('requested_at', 0) < 300:
+                    return
             token = uuid.uuid4().hex
             metadata = {**(current.metadata or {}), 'timeline_thumbnail': {
                 'status': 'PENDING', 'version': version, 'token': token, 'requested_at': time.time(),
             }}
             # A thumbnail update must not change the video URL's update_at.
             ProjectSourceProxy.objects.filter(pk=current.pk).update(metadata=metadata)
-            transaction.on_commit(lambda: cls.enqueue(current.pk, token))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                from .render_workflow import enqueue_video_work
+                enqueue_video_work('timeline-thumbnail', current.pk, token)
+            else:
+                cls.enqueue(current.pk, token)
 
     @staticmethod
     def enqueue(proxy_id, token):
-        def dispatch():
-            try:
-                if settings.RENDER_WORKFLOW_ENABLED:
-                    from .render_workflow import enqueue_video_work
-                    enqueue_video_work('timeline-thumbnail', proxy_id, token)
-                else:
-                    from .tasks import create_timeline_thumbnail
-                    create_timeline_thumbnail.apply_async(args=(proxy_id, token), queue='media_previews', retry=False, ignore_result=True)
-            except Exception:
-                logger.warning('Não foi possível agendar miniatura do proxy %s.', proxy_id, exc_info=True)
-        Thread(target=dispatch, name=f'thumbnail-{proxy_id}', daemon=True).start()
+        from .render_workflow import enqueue_video_work
+        return enqueue_video_work('timeline-thumbnail', proxy_id, token)
 
     @staticmethod
     def build(proxy_id, token):

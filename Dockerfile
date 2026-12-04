@@ -43,6 +43,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install --timeout 30 --retries 3 \
     --index-url https://pypi.org/simple -r requirements-diarization.txt
 
+# Local Compose worker only. The Render target above retains its existing image.
+FROM media-worker AS local-segmentation-worker
+ADD --checksum=sha256:191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite /opt/models/selfie_segmenter.tflite
+RUN python -m pip install --no-cache-dir --timeout 30 --retries 3 ai-edge-litert==1.4.0
+
 # Default target for Render Workflows. Docker Compose continues to select the
 # explicit ``web`` and ``media-worker`` targets above for local development.
 FROM media-worker AS render-workflow
@@ -54,3 +59,7 @@ ENV MEDIA_ROOT=/tmp/media \
     EXTERNAL_MEDIA_WORKSPACE_MIN_FREE_GB=0.25
 
 COPY . /usr/src/platform/
+
+# The model is immutable and installed once per image build.
+ADD --checksum=sha256:191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite /opt/models/selfie_segmenter.tflite
+RUN python -m pip install --no-cache-dir --timeout 30 --retries 3 ai-edge-litert==1.4.0

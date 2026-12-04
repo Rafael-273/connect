@@ -60,6 +60,11 @@ def relocate_item(item, mapping):
             continue
         part = deepcopy(item)
         part['start_ms'], part['end_ms'] = left + offset, right + offset
+        if str(part.get('type') or '').upper() == 'BROLL':
+            if left > item['start_ms']:
+                part['entry'] = {**(part.get('entry') or {}), 'type': 'NONE'}
+            if right < item['end_ms']:
+                part['exit'] = {**(part.get('exit') or {}), 'type': 'NONE'}
         if 'transitions' in part:
             if left > item['start_ms']:
                 part['transitions'].pop('in', None)

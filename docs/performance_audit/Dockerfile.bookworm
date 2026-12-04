@@ -1,0 +1,4 @@
+FROM python:3.10-slim-bookworm@sha256:5be5aaecb962a41567bc8041f1e9e3432cb085b037fe057f9a562630b2e4b370
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && apt-get -o Acquire::https::No-Cache=true update && apt-get -o Acquire::https::No-Cache=true install -y --no-install-recommends ffmpeg=7:5.1.9-0+deb12u1 procps time && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir Django==4.2.16 django-environ django-safedelete django-simple-history django-ckeditor django-select2 django-storages channels whitenoise celery requests 'cryptography<47' boto3 pillow qrcode 'openai==2.46.0' bleach markdown googletrans psycopg2-binary 'numpy<2' opencv-python-headless==4.10.0.84 'render_sdk==0.7.0'
+WORKDIR /workspace

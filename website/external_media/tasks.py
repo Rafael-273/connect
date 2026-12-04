@@ -70,7 +70,7 @@ def enqueue_source_analysis(media_id):
         if settings.RENDER_WORKFLOW_ENABLED:
             enqueue_video_work('take-analysis', media_id)
         else:
-            analyze_source_take.delay(media_id)
+            enqueue_video_work('take-analysis', media_id)
     except Exception:
         ProjectBlockMedia.objects.filter(pk=media_id).update(take_analysis_status='error')
         logger.exception('take_analysis_enqueue_failed media=%s', media_id)
@@ -160,33 +160,27 @@ def create_project_preview(self, media_id):
     item.preview_error = ''
     item.save(update_fields=['preview_status', 'preview_error', 'update_at'])
     try:
-        media_input = media_input_factory(item.file)
-        with JobWorkspace(
-            item.pk,
-            'upload-preview',
-            estimated_bytes=media_input.workspace_estimate(needs_proxy=True),
-        ) as workspace:
-            preview = workspace.file('proxy', 'preview.mp4')
-            source = media_input.get_ffmpeg_input()
-            assembly = VideoAssemblyService()
-            assembly.create_proxy(source, preview)
-            item.duration_ms = assembly._duration_ms(source)
-            with preview.open('rb') as handle:
-                item.preview_file.save('preview.mp4', File(handle), save=False)
-            try:
+        from .preview import ProjectProxyService
+        from .source_proxies import SharedSourceProxyService
+        shared = SharedSourceProxyService.resolve(item.file, ProjectProxyService._profile(item.project), item.pk, project_id=item.project_id, operation='project-preview')
+        item.preview_file.name = shared.file.name
+        item.duration_ms = shared.source_duration_ms
+        # Dashboard thumbnail remains an independent auxiliary asset.
+        try:
+            media_input = media_input_factory(item.file)
+            with JobWorkspace(item.pk, 'upload-thumbnail',
+                              estimated_bytes=media_input.workspace_estimate()) as workspace:
                 thumbnail = workspace.file('frames', 'dashboard.jpg')
                 FFmpegRunner().run([
                     settings.FFMPEG_BINARY, '-y', '-ss', '1',
-                    '-i', FFmpegRunner.input_arg(source), '-frames:v', '1',
+                    '-i', FFmpegRunner.input_arg(media_input.get_ffmpeg_input()), '-frames:v', '1',
                     '-vf', 'scale=640:-2', '-q:v', '3', str(thumbnail),
                 ])
                 if thumbnail.exists() and thumbnail.stat().st_size:
                     with thumbnail.open('rb') as handle:
                         item.thumbnail.save('dashboard.jpg', File(handle), save=False)
-            except Exception:
-                # The upload preview itself is still useful if a short or
-                # malformed video has no frame available for the dashboard.
-                logger.warning('project_media_thumbnail_failed media=%s', item.pk, exc_info=True)
+        except Exception:
+            logger.warning('project_media_thumbnail_failed media=%s', item.pk, exc_info=True)
         item.preview_status = ProjectBlockMedia.PreviewStatus.READY
         item.preview_error = ''
         item.save(update_fields=['preview_file', 'thumbnail', 'duration_ms', 'preview_status', 'preview_error', 'update_at'])
@@ -199,15 +193,8 @@ def create_project_preview(self, media_id):
 
 @shared_task(bind=True, autoretry_for=(), name='external_media.create_timeline_review_proxy')
 def create_timeline_review_proxy(self, project_id, revision_id):
-    """Build the non-blocking continuous proxy for one immutable revision."""
-    from .preview import ProjectProxyService
-
-    proxy = ProjectProxyService.build_timeline_review_proxy(project_id, revision_id)
-    return {
-        'status': proxy.status if proxy else 'SKIPPED',
-        'proxy_id': proxy.pk if proxy else None,
-        'revision_id': revision_id,
-    }
+    """Discard jobs queued by older deployments without invoking FFmpeg."""
+    return {'status': 'SKIPPED', 'reason': 'source-only-review', 'revision_id': revision_id}
 
 
 @shared_task(bind=True, autoretry_for=(), name='external_media.create_project_broll_preview')
@@ -223,19 +210,11 @@ def create_project_broll_preview(self, asset_id):
     asset.preview_error = ''
     asset.save(update_fields=['preview_status', 'preview_error', 'update_at'])
     try:
-        media_input = media_input_factory(asset.file)
-        with JobWorkspace(
-            asset.pk,
-            'broll-preview',
-            estimated_bytes=media_input.workspace_estimate(needs_proxy=True),
-        ) as workspace:
-            preview = workspace.file('proxy', 'preview.mp4')
-            source = media_input.get_ffmpeg_input()
-            assembly = VideoAssemblyService()
-            asset.duration_ms = assembly._duration_ms(source)
-            assembly.create_proxy(source, preview)
-            with preview.open('rb') as handle:
-                asset.preview_file.save('preview.mp4', File(handle), save=False)
+        from .preview import ProjectProxyService
+        from .source_proxies import SharedSourceProxyService
+        shared = SharedSourceProxyService.resolve(asset.file, ProjectProxyService._profile(asset.project), asset.pk, project_id=asset.project_id, operation='broll-preview')
+        asset.preview_file.name = shared.file.name
+        asset.duration_ms = shared.source_duration_ms
         asset.preview_status = ProjectBrollAsset.PreviewStatus.READY
         asset.preview_error = ''
         asset.save(update_fields=['preview_file', 'preview_status', 'preview_error', 'duration_ms', 'update_at'])
@@ -592,3 +571,44 @@ def export_premiere_project(self, export_id):
             finished_at=timezone.now(),
         )
         raise
+
+
+@shared_task(name='external_media.sync_processing_costs')
+def sync_processing_costs():
+    from website.processing_costs.sync import sync_pending
+    return sync_pending()
+
+
+@shared_task(name='external_media.process_local_segmentation', autoretry_for=(), time_limit=310)
+def process_local_segmentation(reservation_id, intent_id):
+    if not settings.PERSON_SEGMENTATION_LOCAL_ENABLED or settings.USE_S3 or settings.RENDER_WORKFLOW_ENABLED:
+        return
+    from .segmentation_worker import run_segmentation
+    from website.models.processing_costs import ProcessingRun
+
+    try:
+        result = run_segmentation(reservation_id, intent_id)
+    except Exception:
+        ProcessingRun.objects.filter(intent_id=intent_id, provider='local').update(
+            status='failed', finished_at=timezone.now(),
+        )
+        raise
+    if result.get('status') == 'ready':
+        ProcessingRun.objects.filter(intent_id=intent_id, provider='local').update(
+            status='completed', finished_at=timezone.now(),
+        )
+    return result
+
+
+@shared_task(name='external_media.recover_render_dispatches')
+def recover_render_dispatches(run_id=None):
+    from website.processing_costs.dispatch import dispatch_intent, recover_pending
+    if run_id is not None:
+        return dispatch_intent(run_id)
+    return recover_pending()
+
+
+@shared_task(name='external_media.evaluate_processing_alerts')
+def evaluate_processing_alerts():
+    from website.processing_costs.alerts import evaluate_alerts
+    return evaluate_alerts()

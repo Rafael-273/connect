@@ -103,7 +103,7 @@ class LocalMediaInput(MediaInput):
 class S3MediaInput(MediaInput):
     mode = 'S3_STREAM'
 
-    def get_ffmpeg_input(self):
+    def get_ffmpeg_input(self, *, version_id=None):
         storage = self.field_file.storage
         name = self.field_file.name
         expires = int(settings.EXTERNAL_MEDIA_S3_URL_EXPIRATION_SECONDS)
@@ -112,9 +112,12 @@ class S3MediaInput(MediaInput):
             key = str(name).lstrip('/')
             if location and not key.startswith(f'{location}/'):
                 key = f'{location}/{key}'
+            params = {'Bucket': storage.bucket_name, 'Key': key}
+            if version_id:
+                params['VersionId'] = version_id
             url = storage.connection.meta.client.generate_presigned_url(
                 'get_object',
-                Params={'Bucket': storage.bucket_name, 'Key': key},
+                Params=params,
                 ExpiresIn=expires,
             )
         except Exception as exc:

@@ -80,7 +80,7 @@ class MediaQualityService:
         return report
 
     def validate_preview_proxy(
-        self, path: Path, *, expected_duration_ms=None, expected_width=None, expected_height=None,
+        self, path: Path, *, expected_duration_ms=None, expected_width=None, expected_height=None, require_audio=True,
     ):
         """Verify the clock used by an interactive source proxy.
 
@@ -99,9 +99,8 @@ class MediaQualityService:
         if not video:
             report.errors.append('O proxy não possui faixa de vídeo.')
             return report
-        if not audio:
+        if not audio and require_audio:
             report.errors.append('O proxy não possui faixa de áudio.')
-            return report
         video_width = int(video.get('width') or 0)
         video_height = int(video.get('height') or 0)
         report.metrics.update({'video_width': video_width, 'video_height': video_height})
@@ -110,9 +109,9 @@ class MediaQualityService:
         ):
             report.errors.append('A geometria do proxy diverge do preview planejado.')
         video_start = self._stream_time_ms(video, 'start_time')
-        audio_start = self._stream_time_ms(audio, 'start_time')
+        audio_start = self._stream_time_ms(audio, 'start_time') if audio else video_start
         video_duration = self._stream_time_ms(video, 'duration')
-        audio_duration = self._stream_time_ms(audio, 'duration')
+        audio_duration = self._stream_time_ms(audio, 'duration') if audio else video_duration
         report.metrics.update({
             'video_start_ms': video_start,
             'audio_start_ms': audio_start,

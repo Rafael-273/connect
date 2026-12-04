@@ -56,10 +56,10 @@ const {chromium}=require(process.env.FILADELFIA_PLAYWRIGHT_MODULE||'playwright-c
  });
  await big.goto(url);await big.waitForFunction(()=>document.querySelectorAll('.editor-track--caption [data-clip-key]').length===1000);await big.waitForTimeout(200);
  await big.locator('#timeline-zoom-range').evaluate(input=>{input.value=16;input.dispatchEvent(new Event('input',{bubbles:true}))});await big.waitForTimeout(150);await big.locator('.editor-track--caption .editor-track__clip').first().click();await big.waitForTimeout(150);await big.locator('#timeline-zoom-range').evaluate(input=>{input.value=1;input.dispatchEvent(new Event('input',{bubbles:true}))});await big.waitForTimeout(150);
- await big.evaluate(()=>{window.nodes=[...document.querySelectorAll('[data-clip-key]')];window.renders=[];document.addEventListener('pointermove',()=>{const started=performance.now();requestAnimationFrame(()=>renders.push(performance.now()-started))},true)});
+ await big.evaluate(()=>{window.nodes=[...document.querySelectorAll('[data-clip-key]')];window.renders=[];window.matrixWrites=0;new MutationObserver(records=>{window.matrixWrites+=records.length}).observe(document.getElementById('preview-temperature-matrix'),{attributes:true,attributeFilter:['values']});document.addEventListener('pointermove',()=>{const started=performance.now();requestAnimationFrame(()=>renders.push(performance.now()-started))},true)});
  const ruler=await big.locator('.editor-ruler__scale').boundingBox();
  await big.mouse.move(ruler.x+10,ruler.y+ruler.height/2);await big.mouse.down();await big.mouse.move(ruler.x+ruler.width*.8,ruler.y+ruler.height/2,{steps:35});await big.mouse.up();await big.waitForTimeout(100);
- const stats=await big.evaluate(()=>({retained:nodes.every(n=>n.isConnected),p95:renders.sort((a,b)=>a-b)[Math.floor(renders.length*.95)],samples:renders.length,position:Number(document.getElementById('preview-range').value)}));
- assert.equal(stats.retained,true);assert.ok(stats.position>700000);assert.deepEqual(errors,[]);console.log('PASS 1000 captions + open transcript + scrubbing',JSON.stringify(stats));
+ const stats=await big.evaluate(()=>({retained:nodes.every(n=>n.isConnected),p95:renders.sort((a,b)=>a-b)[Math.floor(renders.length*.95)],samples:renders.length,matrixWrites,position:Number(document.getElementById('preview-range').value)}));
+ assert.equal(stats.retained,true);assert.equal(stats.matrixWrites,0,'unchanged color matrix should not be rewritten during scrubbing');assert.ok(stats.position>700000);assert.deepEqual(errors,[]);console.log('PASS 1000 captions + open transcript + scrubbing',JSON.stringify(stats));
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

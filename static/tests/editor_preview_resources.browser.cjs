@@ -30,6 +30,13 @@ assert.ok(start>=0&&end>start);
    ${template.slice(start,end)}
    window.qa={setItems:next=>{items=next;indexes=null},setSource:(id,url)=>{brollSources[id]=url},setPlaying:value=>{video.paused=!value},render:time=>{globalMs=time;renderBrolls()},bake:()=>{baked=true;renderBrolls()},unbake:()=>{baked=false},stats:()=>{const nodes=[...brollLayer.querySelectorAll('video')];return {total:nodes.length,loaded:nodes.filter(node=>node.hasAttribute('src')).length,visible:nodes.filter(node=>!node.hidden).length}}};
   `});
+  // Legacy transitions use the same half-clip duration cap as the FFmpeg renderer.
+  const legacyOpacity = await page.evaluate(()=>{
+   qa.setItems([{id:'legacy-fade',asset_id:0,media_type:'VIDEO',start_ms:0,end_ms:1000,entry:{type:'FADE',duration_ms:3000},exit:{type:'FADE',duration_ms:3000}}]);
+   qa.render(500);return Number(document.querySelector('[data-broll-id="legacy-fade"]').style.opacity);
+  });
+  console.log('Legacy transition midpoint opacity:',legacyOpacity);
+  assert.equal(legacyOpacity,1,'legacy transitions must use the renderer half-duration cap');
   for(const cuts of [50,100]){
    await page.evaluate(cuts=>qa.setItems(Array.from({length:cuts},(_,i)=>({id:'clip-'+i,asset_id:i,media_type:'VIDEO',start_ms:i*2000,end_ms:i*2000+1000}))),cuts);
    let peak=0;

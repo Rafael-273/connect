@@ -4,6 +4,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from website.processing_costs.instrumentation import profiled
+
 from django.conf import settings
 
 from .exceptions import ExternalMediaError
@@ -24,6 +26,7 @@ class AudioMuxingService:
     def __init__(self, runner=None):
         self.runner = runner or FFmpegRunner()
 
+    @profiled('audio_mux')
     def mux(self, video_path: Path, audio_path: Path, output_path: Path) -> AudioMuxResult:
         common = [
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path), '-i', str(audio_path),

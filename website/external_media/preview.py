@@ -1,9 +1,9 @@
 from copy import deepcopy
 from datetime import timedelta
 import logging
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
 import uuid
 
 from django.core.files import File
@@ -152,6 +152,66 @@ class ProjectProxyService:
                 profile.save(update_fields=['is_active', 'is_default', 'update_at'])
         return profile
 
+    @staticmethod
+    def _needs_legacy_review_master(project, state):
+        """Keep the baked fallback for incomplete or unverifiable framing plans.
+
+        This mirrors the conservative checks in sourcePlan in the browser. A
+        valid plan is rendered against each shared source proxy, so transcoding
+        the full assembled review master again cannot improve that playback.
+        """
+        revision = project.current_timeline_revision if project.current_timeline_revision_id else None
+        timeline = (revision.timeline or {}) if revision else {}
+        decisions = (revision.edit_decision_set or {}) if revision else (state.get_edit_decision_set() or {})
+        if not isinstance(timeline, dict) or not isinstance(decisions, dict):
+            return True
+        all_operations = decisions.get('operations') or []
+        if not isinstance(all_operations, list) or any(not isinstance(op, dict) for op in all_operations):
+            return True
+        if any(not isinstance(op.get('metadata') or {}, dict) for op in all_operations):
+            return True
+        operations = [op for op in all_operations
+                      if op.get('type') == 'reframe' and op.get('enabled', True)
+                      and not (op.get('metadata') or {}).get('manual_transform')]
+        references = [op.get('plan_reference') for op in operations]
+        if not revision and not operations:
+            plans = state.get_auto_reframe_plans()
+            if not isinstance(plans, list) or any(item is not None and not isinstance(item, dict) for item in plans):
+                return True
+            references = [item for item in plans if item and item.get('plan')]
+        if not references:
+            return bool(operations)
+        sequence = timeline.get('sequence') or {}
+        preset = project_editor_settings(project).preset
+        try:
+            output_width = float(sequence.get('width') or preset.width or 0)
+            output_height = float(sequence.get('height') or preset.height or 0)
+            if not all(math.isfinite(x) and x > 0 for x in (output_width, output_height)):
+                return True
+            ratio = output_width / output_height
+            for reference in references:
+                if not isinstance(reference, dict):
+                    return True
+                plan = reference.get('plan') or {}
+                width, height = float(reference.get('analysis_width') or 0), float(reference.get('analysis_height') or 0)
+                crop_width, crop_height = float(plan.get('crop_width') or 0), float(plan.get('crop_height') or 0)
+                if not all(math.isfinite(x) and x > 0 for x in (width, height, crop_width, crop_height)):
+                    return True
+                if crop_width > width or crop_height > height or abs(crop_width / crop_height - ratio) > .02 * ratio:
+                    return True
+                frames = plan.get('keyframes')
+                if not isinstance(frames, list) or not frames:
+                    return True
+                previous = None
+                for frame in frames:
+                    values = [float(frame[key]) for key in ('time_seconds', 'x', 'y')]
+                    if not all(math.isfinite(value) for value in values) or (previous is not None and values[0] <= previous):
+                        return True
+                    previous = values[0]
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            return True
+        return False
+
     @classmethod
     def prepare(cls, project):
         state = ProjectProcessingState(project)
@@ -169,48 +229,34 @@ class ProjectProxyService:
                 profile=profile,
                 defaults={'source_storage_name': field.name},
             )
-            if (
-                proxy.status == ProjectSourceProxy.Status.READY
-                and proxy.proxy_file
-                and proxy.source_storage_name == field.name
-                and (proxy.metadata or {}).get('geometry_version') == SOURCE_PROXY_GEOMETRY_VERSION
-            ):
-                # A proxy is a persistent project asset; opening the review must not rebuild it.
-                continue
-            proxy.source_storage_name = field.name
             try:
-                # Do not reuse ProjectBlockMedia.preview_file here.  Those files
-                # predate the rotation-aware proxy geometry and are exactly what
-                # would make the "Voltar ao original" preview look stretched.
-                # This small per-source asset is generated once and then cached
-                # with the geometry version above.
-                media_input = storage.input(field)
-                with JobWorkspace(
-                    project.public_id,
-                    'interactive-preview',
-                    estimated_bytes=media_input.workspace_estimate(needs_proxy=True),
-                ) as workspace:
-                    output = workspace.file('proxy', 'proxy.mp4')
-                    input_source = media_input.get_ffmpeg_input()
-                    assembly.create_proxy(input_source, output, profile=profile)
-                    if assembly._has_audio(input_source):
-                        quality.validate_preview_proxy(
-                            output, expected_duration_ms=assembly._duration_ms(input_source),
-                        ).require_ok()
-                    proxy.duration_ms = assembly._duration_ms(output)
-                    with output.open('rb') as handle:
-                        proxy.proxy_file.save('proxy.mp4', File(handle), save=False)
-                    proxy.metadata = {
-                        'geometry_version': SOURCE_PROXY_GEOMETRY_VERSION,
-                        'profile': profile.code,
-                        'temporal_parity': 'verified_by_duration',
-                    }
-                proxy.status = ProjectSourceProxy.Status.READY
-                proxy.error_message = ''
-                proxy.save()
+                from .source_proxies import SharedSourceProxyService
+                shared = SharedSourceProxyService.resolve(field, profile, project.public_id, project_id=project.pk, operation='project-run')
+                unchanged = (proxy.status == ProjectSourceProxy.Status.READY
+                             and proxy.source_storage_name == field.name
+                             and proxy.proxy_file.name == shared.file.name
+                             and (proxy.metadata or {}).get('shared_key') == shared.key)
+                if not unchanged:
+                    proxy.source_storage_name = field.name
+                    proxy.proxy_file.name = shared.file.name
+                    proxy.duration_ms = shared.duration_ms
+                    proxy.metadata = {'geometry_version': SOURCE_PROXY_GEOMETRY_VERSION,
+                                      'shared_key': shared.key, 'profile': profile.code}
+                    proxy.status = ProjectSourceProxy.Status.READY
+                    proxy.error_message = ''
+                    proxy.save()
+                if source.get('kind') in {'upload', 'custom_upload', 'project_upload'}:
+                    ProjectBlockMedia.objects.filter(
+                        project=project, pk=source.get('source_reference'), file=field.name,
+                    ).exclude(preview_file=shared.file.name,
+                              preview_status=ProjectBlockMedia.PreviewStatus.READY).update(
+                        preview_file=shared.file.name, preview_status=ProjectBlockMedia.PreviewStatus.READY,
+                        preview_error='', update_at=timezone.now(),
+                    )
                 try:
                     from .thumbnails import TimelineThumbnailService
-                    TimelineThumbnailService.request(proxy)
+                    if not unchanged:
+                        TimelineThumbnailService.request(proxy)
                 except Exception:
                     logger.warning('Não foi possível agendar miniatura do take %s.', proxy.pk, exc_info=True)
             except Exception as exc:
@@ -218,13 +264,11 @@ class ProjectProxyService:
                 proxy.error_message = str(exc)[:255]
                 proxy.save(update_fields=['status', 'error_message', 'source_storage_name', 'update_at'])
                 errors.append(source.get('filename') or source['id'])
-        # A single lightweight version of the already assembled review master
-        # gives the browser continuous playback without making it download the
-        # delivery-quality source on first open.  It deliberately lives beside
-        # (rather than replaces) the per-take proxies: manual framing still
-        # needs those sources until a revision-specific compositor is ready.
+        # Only old/incomplete framing plans need the baked master fallback.
+        # Existing proxy records stay intact for projects that already have one.
         job = project.render_job
-        if job and job.original_video and not job.rendered_from_timeline_revision:
+        if (job and job.original_video and not job.rendered_from_timeline_revision
+                and cls._needs_legacy_review_master(project, state)):
             master_proxy, _ = ProjectSourceProxy.objects.get_or_create(
                 project=project,
                 source_id=REVIEW_MASTER_PROXY_ID,
@@ -759,6 +803,10 @@ class PreviewCompositionService:
                     break
 
         captions = []
+        timing_review = (project.configuration or {}).get('caption_timing_review') or {}
+        review_cues = {
+            item.get('index'): item for item in timing_review.get('cues', [])
+        } if timing_review.get('job_id') == project.render_job_id else {}
         if project.render_job_id and project_editor_settings(project).subtitles_enabled:
             for cue in SubtitleCue.objects.filter(track__job_id=project.render_job_id).select_related('track').order_by(
                 'track__language', 'start_ms', 'pk',
@@ -780,6 +828,12 @@ class PreviewCompositionService:
                     'end_ms': end_ms,
                     'text': cue.text,
                     'is_source': cue.track.is_source,
+                    'timing_review_required': bool(
+                        cue.track.is_source and cue.cue_index in review_cues
+                        and cue.text == review_cues[cue.cue_index].get('text')
+                        and start_ms == review_cues[cue.cue_index].get('start_ms')
+                        and end_ms == review_cues[cue.cue_index].get('end_ms')
+                    ),
                 })
         capabilities = PreviewCapabilityRegistry.resolve(project)
         overlays = (
@@ -817,37 +871,12 @@ class PreviewCompositionService:
                 'external_media_project_preview_noise_clip',
                 kwargs={'public_id': project.public_id, 'decision_id': item.get('id')},
             ) + '?variant=treated'
-        # The assembled source is the same normalized master used as input by the
-        # final renderer.  Playing it in the review UI makes the automatically
-        # calculated reframe (and LUT) faithful instead of trying to recreate it
-        # with CSS on the individual camera proxies.
+        # The immutable timeline and individual source proxies drive playback.
+        # Never revive a continuous video embedded in an older revision.
         review_master_url = None
-        if not project.is_free and project.render_job_id and project.render_job.original_video:
-            review_master_url = reverse(
-                'external_media_project_preview_master',
-                kwargs={'public_id': project.public_id},
-            )
-        has_reframe_override = any(
-            item.get('type') == 'reframe'
-            and (
-                not item.get('enabled', True)
-                or (item.get('metadata') or {}).get('manual_transform')
-            )
-            for item in operations
-        )
-        has_color_adjustment = bool(color_adjustments)
-        # Until a fresh continuous review proxy is composed, a manual transform
-        # must use the source proxy. The prior assembled master can contain a
-        # previous crop and would show a different zoom from the final render.
-        if has_reframe_override or has_color_adjustment or decisions.get('video_order'):
-            review_master_url = None
         from .multicam import MulticamService
         cameras, camera_segments = MulticamService.compose(source_manifest, operations, clips, project.public_id)
-        if cameras:
-            review_master_url = None
         fidelity = {key: cls.FIDELITY[key] for key in capabilities['available']}
-        if review_master_url and not has_reframe_override and 'TRANSFORMS' in fidelity:
-            fidelity['TRANSFORMS'] = 'EXACT'
         output_preset = project.render_job.preset if project.render_job_id else project_editor_settings(project).preset
         return {
             'schema': 'connect.internal_timeline.v1',
@@ -2126,6 +2155,9 @@ class TimelineRevisionService:
     def approve(cls, project, member):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         revision = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        if revision.timeline.get('person_cutouts'):
+            from .person_composition import ready_masks
+            ready_masks(locked, revision)
         if locked.is_free:
             if not revision.timeline.get('clips'):
                 raise ValueError('Adicione um vídeo à faixa principal antes de renderizar.')
@@ -2179,16 +2211,18 @@ class TimelineRevisionService:
             project, composition_manifest, decisions, number,
             overlays_override=overlays, brolls_override=brolls,
         )
-        if parent and (decisions.get('video_order') or parent.edit_decision_set.get('video_order')):
+        if parent:
             mapping = timeline_mapping(parent.timeline.get('clips') or [], timeline.get('clips') or [])
             if any(offset for _, _, offset in mapping) or sum(end - start for start, end, _ in mapping) != sum(
                 clip['timeline_out_ms'] - clip['timeline_in_ms'] for clip in parent.timeline.get('clips') or []
             ):
-                timeline['captions'] = cls._relocate_cues(project, parent.timeline, mapping)
+                ordered = decisions.get('video_order') or parent.edit_decision_set.get('video_order')
+                if ordered:
+                    timeline['captions'] = cls._relocate_cues(project, parent.timeline, mapping)
                 for layer in ('overlays', 'brolls'):
                     relocated = []
                     for item in timeline.get(layer) or []:
-                        if project.is_free or item.get('source') in {'USER', 'MANUAL'}:
+                        if layer == 'overlays' and (not ordered or project.is_free or item.get('source') in {'USER', 'MANUAL'}):
                             relocated.append(item)
                             continue
                         for index, part in enumerate(relocate_item(item, mapping)):
@@ -2244,6 +2278,18 @@ class TimelineRevisionService:
         if reuse_review_video and parent:
             # Soundtrack edits do not alter the proxy's video or original take audio.
             timeline['review_video_revision_id'] = (parent.timeline or {}).get('review_video_revision_id') or parent.pk
+        if 'person_cutouts' in decisions:
+            timeline['person_cutouts'] = deepcopy(decisions['person_cutouts'])
+        if 'person_depth' in decisions:
+            previous_depth = decisions['person_depth']
+            depth = {}
+            for kind, collection in (('overlay', 'overlays'), ('broll', 'brolls')):
+                for item in timeline.get(collection, []):
+                    key = f'{kind}:{item["id"]}'
+                    if item.get('person_depth', previous_depth.get(key)) == 'behind':
+                        depth[key] = 'behind'
+            timeline['person_depth'] = depth
+            decisions = {**decisions, 'person_depth': depth}
         revision = TimelineRevision.objects.create(
             project=project, revision=number, parent=parent, timeline=timeline,
             source_manifest=composition_manifest, edit_decision_set=decisions, reason=reason, created_by=member,
@@ -2255,33 +2301,8 @@ class TimelineRevisionService:
             'current_timeline_revision', 'preview_dirty', 'final_render_outdated', 'update_at',
         ])
         ExternalMediaProject.objects.filter(pk=project.pk).update(editorial_version=F('editorial_version') + 1)
-        # A manual framing decision is previewed from the source take, not
-        # from the assembled master. A continuous revision proxy would be
-        # discarded by the editor in that case (it may already contain an
-        # earlier auto crop), so do not enqueue one for every slider change.
-        # Besides wasting worker capacity, those redundant jobs obscured the
-        # real editor state with a warning on each adjustment.
-        has_manual_framing = any(
-            item.get('type') == 'reframe'
-            and (
-                not item.get('enabled', True)
-                or (item.get('metadata') or {}).get('manual_transform')
-            )
-            for item in decisions.get('operations', [])
-        )
-        # This is deliberately deferred: an edit must be saved even if a
-        # worker is temporarily unavailable. The editor continues on source
-        # proxies until the continuous revision proxy is ready.
-        if (
-            not reuse_review_video
-            and not has_manual_framing
-            and not project.is_free
-            and not any(source.get('proxy_source_id') for source in composition_manifest.get('sources', []))
-            and project.render_job_id
-            and project.render_job
-            and project.render_job.original_video
-        ):
-            transaction.on_commit(lambda: cls._enqueue_timeline_review_proxy(project.pk, revision.pk))
+        # Review uses the existing source previews. Rendering a complete video
+        # for each saved revision makes ordinary editing unnecessarily costly.
         return revision
 
     @staticmethod
@@ -2339,43 +2360,8 @@ class TimelineRevisionService:
 
     @staticmethod
     def _enqueue_timeline_review_proxy(project_id, revision_id):
-        """Queue the optional preview without ever delaying an editor save.
-
-        Publishing can take time, so the durable revision is dispatched on a
-        daemon thread while the editor continues using its source proxies.
-        """
-        def dispatch():
-            try:
-                if settings.RENDER_WORKFLOW_ENABLED:
-                    from .render_workflow import enqueue_video_work
-                    enqueue_video_work('timeline-review-proxy', project_id, revision_id)
-                else:
-                    from .tasks import create_timeline_review_proxy
-                    create_timeline_review_proxy.apply_async(
-                        args=(project_id, revision_id),
-                        queue='media_previews',
-                        ignore_result=True,
-                        retry=False,
-                    )
-            except Exception:
-                logger.warning(
-                    'Não foi possível agendar o proxy contínuo da revisão %s do projeto %s.',
-                    revision_id, project_id,
-                )
-
-        try:
-            Thread(
-                target=dispatch,
-                name=f'timeline-preview-{revision_id}',
-                daemon=True,
-            ).start()
-            return True
-        except Exception:
-            logger.warning(
-                'Não foi possível iniciar o agendamento do proxy contínuo da revisão %s do projeto %s.',
-                revision_id, project_id,
-            )
-            return False
+        """Compatibility shim for callers deployed before source-only review."""
+        return False
 
     @classmethod
     def _record(cls, session, previous, revision, operation_type, payload, inverse_payload, member):

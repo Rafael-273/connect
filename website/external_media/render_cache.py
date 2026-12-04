@@ -66,6 +66,29 @@ class RenderCheckpointCache:
         stat = path.stat()
         return {'sha256': digest_file(path), 'size': stat.st_size}
 
+    def identities_for_batch(self, sources):
+        """Identify repeated inputs once within this one checkpoint recipe.
+
+        The memo is deliberately local to the batch: a later render must
+        recheck the source and cannot trust an earlier hash or S3 ETag.
+        """
+        seen = {}
+        result = []
+        for source in sources:
+            # A signed S3 URL does not guarantee an immutable object version.
+            # Do not memoize HEAD results without a version-pinned input.
+            if isinstance(source, RemoteMediaSource):
+                result.append(self.identity(source))
+                continue
+            stat = Path(source).stat()
+            identity_key = (str(source), stat.st_dev, stat.st_ino, stat.st_size,
+                            stat.st_mtime_ns, stat.st_ctime_ns,
+                            getattr(source, 'render_cache_key', None))
+            if identity_key not in seen:
+                seen[identity_key] = self.identity(source)
+            result.append(seen[identity_key])
+        return result
+
     def key(self, kind, recipe):
         if not self.enabled:
             return None

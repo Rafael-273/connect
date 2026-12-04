@@ -189,7 +189,7 @@
         viewport.scrollLeft = cards[index].offsetLeft + cards[index].offsetWidth/2 - (point.x-bounds.left);
         const others = cards.filter((_, position) => position !== index);
         const midpoints = others.map(card => card.offsetLeft + card.offsetWidth / 2);
-        let x = point.x, y = point.y, changed = false, before = index, frame;
+        let x = point.x, y = point.y, changed = false, before = index, frame = null, paintedBefore = null, finished = false;
         const step = cards.length > 1 ? cards[1].offsetLeft-cards[0].offsetLeft : cards[0].offsetWidth;
         function paint() {
             ghost.style.left = `${x}px`;ghost.style.top = `${y-8}px`;
@@ -198,24 +198,36 @@
                 const localX = x - bounds.left + viewport.scrollLeft;
                 before = insertionIndex(midpoints, localX);
             }
-            cards.forEach((card, position) => {
+            if (paintedBefore !== before) cards.forEach((card, position) => {
                 let shift = 0;
                 if (position === index) shift = before-index;
                 else if (before > index && position > index && position <= before) shift = -1;
                 else if (before < index && position >= before && position < index) shift = 1;
                 card.style.transform = `translateX(${shift*step}px)`;
             });
-            guide.style.left = `${cards[index].offsetLeft+(before-index)*step+cards[index].offsetWidth/2}px`;
+            if (paintedBefore !== before) {
+                guide.style.left = `${cards[index].offsetLeft+(before-index)*step+cards[index].offsetWidth/2}px`;
+                paintedBefore = before;
+            }
         }
-        function tick() { paint();frame=requestAnimationFrame(tick); }
-        tick();
+        function tick() {
+            frame = null;
+            if (finished) return;
+            const previousScroll = viewport.scrollLeft;
+            paint();
+            if (changed && viewport.scrollLeft !== previousScroll && edgeScroll(x, bounds.left, bounds.right)) schedule();
+        }
+        function schedule() { if (frame === null && !finished) frame = requestAnimationFrame(tick); }
+        paint();
         return {
             move(nextX, nextY) {
                 x=nextX;y=nextY;
                 changed ||= Math.abs(x-point.x)>5;
+                schedule();
             },
             finish(commit) {
-                cancelAnimationFrame(frame);
+                finished = true;
+                if (frame !== null) cancelAnimationFrame(frame);
                 paint();
                 strip.remove();ghost.remove();
                 onFinish(commit && changed ? before : null);

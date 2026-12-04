@@ -40,19 +40,16 @@ LANGUAGE_LABELS = {'pt': 'Português', 'en': 'English'}
 def _enqueue_review_preview(session_id):
     if settings.RENDER_WORKFLOW_ENABLED:
         return enqueue_video_work('review-preview', session_id)
-    return create_subtitle_review_preview.delay(session_id).id
+    return enqueue_video_work('review-preview', session_id)
 
 
 def _enqueue_review_render(project_id, review_id, celery_task_id):
     try:
         if settings.RENDER_WORKFLOW_ENABLED:
             task_id = enqueue_video_work('review-render', project_id, review_id)
-            ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id)
+            ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id or '')
             return task_id
-        render_reviewed_subtitles.apply_async(
-            args=[project_id, review_id], task_id=celery_task_id,
-        )
-        return celery_task_id
+        return enqueue_video_work('review-render', project_id, review_id)
     except Exception:
         ExternalMediaProject.objects.filter(pk=project_id).update(
             status=ExternalMediaProject.Status.ERROR,
@@ -60,7 +57,7 @@ def _enqueue_review_render(project_id, review_id, celery_task_id):
             error_message=(
                 'Não foi possível iniciar o worker de vídeo no Render.'
                 if settings.RENDER_WORKFLOW_ENABLED else
-                'Verifique se o Redis e o worker Celery estão ativos.'
+                'Configure o Render Workflows para processar vídeos.'
             ),
         )
         return None
@@ -123,19 +120,23 @@ class ProjectSubtitleReviewsView(ExternalMediaRequiredMixin, View):
             messages.error(request, 'Escolha uma validade futura.')
             return redirect('external_media_project_subtitle_reviews', public_id=public_id)
         try:
-            review, token = SubtitleReviewService.create_session(
-                project,
-                self.member,
-                languages,
-                validity_days=validity_days,
-                expires_at=expires_at,
-                reviewer_name=request.POST.get('reviewer_name', ''),
-                reviewer_contact=request.POST.get('reviewer_contact', ''),
-            )
+            with transaction.atomic():
+                review, token = SubtitleReviewService.create_session(
+                    project,
+                    self.member,
+                    languages,
+                    validity_days=validity_days,
+                    expires_at=expires_at,
+                    reviewer_name=request.POST.get('reviewer_name', ''),
+                    reviewer_contact=request.POST.get('reviewer_contact', ''),
+                )
+                if settings.RENDER_WORKFLOW_ENABLED:
+                    _enqueue_review_preview(review.pk)
+                else:
+                    transaction.on_commit(lambda: _enqueue_review_preview(review.pk))
         except ValueError as exc:
             messages.error(request, str(exc))
             return redirect('external_media_project_subtitle_reviews', public_id=public_id)
-        transaction.on_commit(lambda: _enqueue_review_preview(review.pk))
         request.session['subtitle_review_created_link'] = request.build_absolute_uri(
             reverse('public_subtitle_review', args=[token]),
         )
@@ -271,7 +272,7 @@ class ProjectSubtitleReviewRenderView(ExternalMediaRequiredMixin, View):
             project.status = ExternalMediaProject.Status.PENDING
             project.progress = 84
             project.current_step = 'Atualização adicionada à fila'
-            project.celery_task_id = task_id
+            project.celery_task_id = task_id or ''
             project.stage_started_at = timezone.now()
             project.finished_at = None
             project.save(update_fields=[
@@ -279,9 +280,12 @@ class ProjectSubtitleReviewRenderView(ExternalMediaRequiredMixin, View):
             ])
             if review:
                 SubtitleReviewService.log(review, 'RENDER_REQUESTED', self.member)
-            transaction.on_commit(lambda: _enqueue_review_render(
-                project.pk, review.pk if review else None, task_id,
-            ))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                _enqueue_review_render(project.pk, review.pk if review else None, task_id)
+            else:
+                transaction.on_commit(lambda: _enqueue_review_render(
+                    project.pk, review.pk if review else None, task_id,
+                ))
         messages.success(request, 'Atualização do vídeo iniciada. Apenas as legendas serão renderizadas novamente.')
         return redirect('external_media_project_detail', public_id=public_id)
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import signal
 import re
 import subprocess
 import time
@@ -52,14 +54,15 @@ class FFmpegRunner:
             item for item in command
             if isinstance(item, RemoteMediaSource) or self._is_signed_remote_url(item)
         ]
+        from website.processing_costs.instrumentation import measure
         try:
-            result = subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=timeout if timeout is not None else settings.EXTERNAL_MEDIA_FFMPEG_TIMEOUT,
-            )
+            with measure('ffprobe_subprocess' if 'ffprobe' in Path(str(command[0])).name.lower() else 'ffmpeg_subprocess', scope='subprocess_wall'):
+                effective_timeout = timeout if timeout is not None else settings.EXTERNAL_MEDIA_FFMPEG_TIMEOUT
+                cancel_event = getattr(self, 'cancel_event', None)
+                if cancel_event is None:
+                    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=effective_timeout)
+                else:
+                    result = self._run_cancellable(command, effective_timeout, cancel_event)
             self._log_io_metrics(command, remote_inputs, started)
             return result
         except FileNotFoundError as exc:
@@ -87,6 +90,44 @@ class FFmpegRunner:
                 # unsupported codec can be fixed without guessing.
                 message = f'{message} Detalhe do FFmpeg: {detail}'
             raise ExternalMediaError(message) from None
+
+    @staticmethod
+    def _run_cancellable(command, timeout, cancelled):
+        if cancelled.is_set():
+            raise ExternalMediaError('Processamento interrompido: reserva do proxy indisponível.')
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   start_new_session=True)
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                if cancelled.is_set():
+                    logger.warning('shared_proxy_subprocess_cancelled reason=lease_lost_or_unverifiable')
+                    raise ExternalMediaError('Processamento interrompido: reserva do proxy indisponível.')
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(.25, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+            return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.communicate()
 
     @staticmethod
     def _failure_detail(stderr):
@@ -130,16 +171,14 @@ class FFmpegRunner:
             except OSError:
                 pass
         logger.info(
-            'ffmpeg_io input_mode=%s remote_inputs=%s bytes_read_from_s3_estimate=%s '
-            'remote_read_duration_seconds=%.3f remote_seek_count=%s output_bytes=%s '
-            'local_temp_peak_usage=%s processing_duration_seconds=%.3f',
+            'ffmpeg_io input_mode=%s remote_inputs=%s source_size_hint_bytes=%s '
+            'seek_arguments=%s local_output_size_bytes=%s '
+            'subprocess_wall_seconds=%.3f',
             'S3_STREAM' if remote_inputs else 'LOCAL',
             len(remote_inputs),
             sum(getattr(item, 'size_bytes', 0) for item in remote_inputs),
-            elapsed if remote_inputs else 0,
             sum(1 for item in command if str(item) == '-ss') if remote_inputs else 0,
             output_bytes,
-            FFmpegRunner._workspace_usage(),
             elapsed,
         )
 

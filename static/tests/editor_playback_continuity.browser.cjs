@@ -33,6 +33,7 @@ const slice=(start,end)=>template.slice(template.indexOf(start),template.indexOf
   for(const file of ['external_media_preview_source.js','external_media_preview_audio.js'])await page.addScriptTag({content:fs.readFileSync(path.join(root,'static',file),'utf8')});
   await page.addScriptTag({content:`
    let video=document.getElementById('main'),activeClip=null,globalMs=0,loading=false,draggingTimelineNeedle=false;
+   const isIOSPreview=false;
    const clip=(id,source,start,end,local)=>({asset_id:source,id,timeline_in_ms:start,timeline_out_ms:end,source_in_ms:local,source_out_ms:local+end-start});
    let timeline={sequence:{duration_ms:2400,fps:30},clips:[clip('a','a',0,600,0),clip('a-cut','a',600,1200,1000),clip('b','b',1200,1800,0),clip('c','c',1800,2400,0)]};
    const sourceFor=clip=>clip?'/'+clip.asset_id+'.webm':'',clipAt=ms=>timeline.clips.find(c=>ms>=c.timeline_in_ms&&ms<c.timeline_out_ms)||timeline.clips.at(-1),nextClipAfter=c=>timeline.clips[timeline.clips.indexOf(c)+1],useReviewMaster=()=>false,frameDurationMs=()=>1000/30;
@@ -56,6 +57,15 @@ const slice=(start,end)=>template.slice(template.indexOf(start),template.indexOf
   assert.equal(result.transitions.filter(t=>t.phase==='cold').length,1,JSON.stringify(result));
   assert.equal(result.transitions.filter(t=>t.phase==='swap').length,3,JSON.stringify(result));
   assert.ok(result.transitions.every(t=>t.phase!=='swap'||Math.abs(t.actualTime-t.time)<=1/30));
+  const playbackMetrics=await page.evaluate(()=>{
+   const frames=presentedFrames,elapsedMs=frames.length>1?frames.at(-1).at-frames[0].at:0;
+   const decoders=[...document.querySelectorAll('video')].map(node=>{
+    const quality=node.getVideoPlaybackQuality?.();
+    return quality?{total:quality.totalVideoFrames,dropped:quality.droppedVideoFrames}:null;
+   });
+   return {presentedFrames:frames.length,elapsedMs,callbackFps:elapsedMs?1000*(frames.length-1)/elapsedMs:null,decoders};
+  });
+  console.log('Decoder measurements (synthetic 160x90 VP8, callback FPS):',JSON.stringify(playbackMetrics));
   const frameGaps=await page.evaluate(()=>presentedFrames.slice(1).flatMap((frame,index)=>{const previous=presentedFrames[index];return frame.decoder!==previous.decoder||frame.source!==previous.source?[Math.max(0,frame.at-previous.at-1000/30)]:[]}));console.log('Prepared handoff excess callback gaps (ms; excludes the already revealed still):',JSON.stringify(frameGaps.map(ms=>Math.round(ms))));
   const swaps=result.transitions.filter(t=>t.phase==='swap');assert.ok(swaps.every(t=>t.musicPlaying),JSON.stringify(result));assert.equal(new Set(swaps.map(t=>t.musicPauses)).size,1,'healthy handoffs must not pause music');
   console.log('PASS continuous music through prepared swaps');

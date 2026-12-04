@@ -56,6 +56,7 @@ from .external_media import (
     ProjectBrollAsset,
     ProjectOverlay,
     ProjectSourceProxy,
+    SharedSourceProxy,
     ProjectPreviewArtifact,
     ProjectPipelineStep,
     PreviewSession,
@@ -82,3 +83,7 @@ from .take_analysis import SourceTakeAnalysis
 from .media_team_service import MediaTeamActivity, MediaTeamService, MediaTeamServiceActivity
 from .schedule_assistant import ScheduleAssistantState, ScheduleOccurrence, ScheduleOccurrenceTeam
 from .schedule_availability import ScheduleAvailability, ScheduleAvailabilityOccurrence, ScheduleAvailabilityCoverage
+from .processing_costs import ProcessingAttempt, ProcessingRate, ProcessingRun, ProcessingImportCheckpoint, ProcessingInvoice
+from .processing_costs import ProcessingExchangeRate, ProxyUsageEvent, ProcessingMetric, ProcessingAlertRule, ProcessingAlert
+
+from .media_segmentation import MediaSegmentationAsset, MediaSegmentationRequest, MediaSegmentationReservation

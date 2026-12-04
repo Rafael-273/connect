@@ -58,11 +58,9 @@ def import_missing_template_brolls(project):
                 from .render_workflow import enqueue_video_work
 
                 if settings.RENDER_WORKFLOW_ENABLED:
-                    transaction.on_commit(lambda pk=asset.pk: enqueue_video_work('broll-preview', pk), robust=True)
+                    enqueue_video_work('broll-preview', asset.pk)
                 else:
-                    from .tasks import create_project_broll_preview
-
-                    transaction.on_commit(lambda pk=asset.pk: create_project_broll_preview.delay(pk), robust=True)
+                    enqueue_video_work('broll-preview', asset.pk)
     logger.info('template_broll_import project=%s imported=%s', project.public_id, count)
 
 
@@ -861,14 +859,18 @@ class BrollRenderService:
             and str((item.get('motion') or {}).get('type', 'NONE')).upper() != 'NONE'
         )
         modern = 'transitions' in item
+        expanded_framing = mode == 'FULLSCREEN' and transform.get('framing_version') == 2
         base_scale = None
         if modern and mode == 'FULLSCREEN':
+            zoom = min(2, max(1, float(transform.get('scale') or 1)))
+            scaled_width = max(2, round(width * zoom / 2) * 2) if expanded_framing else width
+            scaled_height = max(2, round(height * zoom / 2) * 2) if expanded_framing else height
             chain.extend([
                 f'trim=start={source_in}:duration={segment_duration}', 'setpts=PTS-STARTPTS',
-                f'scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos',
+                f'scale={scaled_width}:{scaled_height}:force_original_aspect_ratio=increase:flags=lanczos',
                 f"crop={width}:{height}:x='(iw-ow)*{focus_x}':y='(ih-oh)*{focus_y}',setsar=1",
             ])
-            base_scale = str(min(2, max(1, float(transform.get('scale') or 1))))
+            base_scale = None if expanded_framing else str(zoom)
             motion = item.get('motion') or {}
             kind = motion.get('type')
             if kind in ('ZOOM_IN', 'ZOOM_OUT'):
@@ -877,12 +879,15 @@ class BrollRenderService:
                     progress = f'(1-{progress})'
                 initial = float(motion.get('from_scale') or 1)
                 final = float(motion.get('to_scale') or 1.06)
-                base_scale = f'({base_scale}*({initial}+({final-initial})*{progress}))'
+                base_scale = f'({base_scale or 1}*({initial}+({final-initial})*{progress}))'
         elif is_moving_image:
             motion = str((item.get('motion') or {}).get('type')).upper()
             frames = max(1, round(item_duration * 30))
             offset_frames = max(0, round((segment_start_ms - item_start_ms) / 1000 * 30))
             base_scale = min(2, max(1, float(transform.get('scale') or 1)))
+            source_scale = base_scale if expanded_framing else 1
+            if expanded_framing:
+                base_scale = 1
             if motion == 'ZOOM_OUT':
                 zoom = f'{base_scale}*(1.06-0.06*(on+{offset_frames})/{frames})'
             elif motion in {'PAN_LEFT', 'PAN_RIGHT'}:
@@ -904,7 +909,7 @@ class BrollRenderService:
             # Previously the first crop was always centred, so X/Y could only
             # move through the tiny (4-6%) zoom margin and appeared ignored.
             chain.append(
-                f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
+                f"scale={round(width * 2 * source_scale / 2) * 2}:{round(height * 2 * source_scale / 2) * 2}:force_original_aspect_ratio=increase,"
                 f"crop={width * 2}:{height * 2}:"
                 f"x='(iw-ow)*{focus_x}':y='(ih-oh)*{focus_y}',"
                 f"zoompan=z='{zoom}':x='{x}':"
@@ -929,7 +934,7 @@ class BrollRenderService:
                     f"crop={width}:{height}:x='(iw-ow)*{focus_x}':y='(ih-oh)*{focus_y}',setsar=1"
                 )
             else:
-                target_w = max(80, round(width * min(.9, max(.08, float(transform.get('scale') or .28)))))
+                target_w = max(80, round(width * min(2, max(.08, float(transform.get('scale') or .28)))))
                 chain.append(f'scale={target_w}:-2')
         if modern:
             transition = TransitionFilters(item, item_start_ms, item_end_ms, segment_start_ms, width / 1920,

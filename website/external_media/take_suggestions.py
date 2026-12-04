@@ -10,6 +10,8 @@ import logging
 import uuid
 from urllib.request import urlopen
 
+from website.processing_costs.instrumentation import profiled
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
@@ -167,6 +169,7 @@ def apply_automatic_suggestions(cache):
         )
 
 
+@profiled('take_analysis')
 def analyze_source(media_id):
     """Hash original, claim cache lease, checkpoint chunks, then make optional suggestions."""
     from .services import AudioExtractor, TranscriptionService, TranslationService, VideoAssemblyService

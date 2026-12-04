@@ -1442,6 +1442,27 @@ class ProjectOverlay(BaseModel):
         return f'{self.project}: {self.overlay_id}'
 
 
+def shared_source_proxy_path(instance, filename):
+    return f'external_media/shared-proxies/{instance.key}/{uuid.uuid4().hex}.mp4'
+
+
+class SharedSourceProxy(models.Model):
+    """Derived source media; project authorisation remains on the source endpoints."""
+    key = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=16, default='PENDING')
+    lease_token = models.CharField(max_length=64, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True)
+    source_identity = models.JSONField(default=dict)
+    recipe = models.JSONField(default=dict)
+    file = models.FileField(upload_to=shared_source_proxy_path, storage=get_external_media_storage,
+                            max_length=500, blank=True)
+    source_duration_ms = models.PositiveBigIntegerField(null=True, blank=True)
+    duration_ms = models.PositiveBigIntegerField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+
 class ProjectSourceProxy(BaseModel):
     class Status(models.TextChoices):
         PENDING = 'PENDING', 'Preparando'

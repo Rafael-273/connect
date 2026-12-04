@@ -15,15 +15,38 @@
             this.entries = items.map((item, order) => ({item, order, start:Number(start(item)), end:Number(end(item))}))
                 .filter(entry => Number.isFinite(entry.start) && Number.isFinite(entry.end))
                 .sort((a,b) => a.start-b.start || a.order-b.order);
+            // A prefix maximum makes a long-running overlay keep every later
+            // expired item in the scan. A max-end tree skips expired ranges.
             let maximum = -Infinity;
             this.ends = this.entries.map(entry => maximum = Math.max(maximum, entry.end));
+            this.treeSize = 1;
+            while (this.treeSize < this.entries.length) this.treeSize *= 2;
+            this.maxEnd = new Float64Array(this.treeSize * 2).fill(-Infinity);
+            this.entries.forEach((entry, index) => { this.maxEnd[this.treeSize + index] = entry.end; });
+            for (let node = this.treeSize - 1; node > 0; node--) {
+                this.maxEnd[node] = Math.max(this.maxEnd[node * 2], this.maxEnd[node * 2 + 1]);
+            }
         }
         at(time) {
             let low=0, high=this.entries.length;
             while(low<high) { const middle=(low+high)>>>1; if(this.entries[middle].start<=time)low=middle+1;else high=middle; }
-            const active=[];
-            for(let index=low-1;index>=0&&this.ends[index]>time;index--) {
-                const entry=this.entries[index];if(entry.end>time)active.push(entry);
+            let active=[], index=low-1, scanned=0;
+            // Typical short, non-overlapping clips are cheaper as a short scan.
+            while(index>=0 && this.ends[index]>time && scanned<32) {
+                const entry=this.entries[index--]; scanned++;
+                if(entry.end>time) active.push(entry);
+            }
+            if(index<0 || this.ends[index]<=time) {
+                return active.sort((a,b)=>a.order-b.order).map(entry=>entry.item);
+            }
+            active=[];
+            const stack=[[1,0,this.treeSize]];
+            while(stack.length) {
+                const [node, start, end] = stack.pop();
+                if(start>=low || this.maxEnd[node]<=time) continue;
+                if(end-start===1) { active.push(this.entries[start]); continue; }
+                const middle=(start+end)>>>1;
+                stack.push([node*2,start,middle],[node*2+1,middle,end]);
             }
             // Preserve compositor/language precedence from the canonical array.
             return active.sort((a,b)=>a.order-b.order).map(entry=>entry.item);

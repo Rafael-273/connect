@@ -71,3 +71,17 @@ test('automatic master clocks map back to edited time and hand off to a manually
  assert.deepEqual(h.seeks,[[1000,true]]);
  assert.equal(resolve(h.context.second).inMs,1000);
 });
+
+test('automatic and manual sections of one source avoid master handoff',()=>{
+ const framing=require('../external_media_preview_framing.js');
+ const timeline={sequence:{width:100,height:180},framing_master_url:'/master',decisions:[
+  {type:'reframe',source_id:'take',metadata:{},plan_reference:{analysis_width:320,analysis_height:180,plan:{crop_width:100,crop_height:180,keyframes:[{time_seconds:0,x:110,y:0}]}}},
+  {type:'reframe',source_id:'take',metadata:{segment_start_ms:1000,segment_end_ms:2000,manual_transform:{scale:1.4}}},
+ ]};
+ const first={asset_id:'take',timeline_in_ms:0,source_in_ms:0,source_out_ms:1000,master_in_ms:0,master_out_ms:1000};
+ const second={asset_id:'take',timeline_in_ms:1000,source_in_ms:1000,source_out_ms:2000,master_in_ms:1000,master_out_ms:2000};
+ const original={url:'/source-proxy'};
+ const a=framing.playback(timeline,first,original),b=framing.playback(timeline,second,original);
+ assert.equal(a.url,b.url);assert.equal(a.outMs,b.inMs);
+ assert.equal(a.mode,'source');assert.equal(b.automatic,false);
+});

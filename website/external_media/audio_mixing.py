@@ -5,6 +5,8 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from website.processing_costs.instrumentation import profiled
+
 from django.conf import settings
 
 from .audio_utils import (
@@ -663,6 +665,7 @@ class AudioMixingService:
         )
         return [*measured_dbs, *([fallback] * (len(speech_blocks) - len(measured_dbs)))], measured
 
+    @profiled('audio_processing')
     def mix(
         self, video_path: Path, music_path: Path, output_path: Path, *,
         music_volume: float, duration_ms: int, speech_blocks=None, protected_ranges=None,

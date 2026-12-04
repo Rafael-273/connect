@@ -194,6 +194,7 @@ from .views.admin_panel import (
     AdminExternalMediaSpeechFillerTermDeleteView, AdminExternalMediaSpeechFillerTermSaveView,
     AdminExternalMediaSubtitleStyleDeleteView, AdminExternalMediaSubtitleStyleSaveView,
 )
+from .views.admin_panel.processing_costs import AdminProcessingCostsView, AdminProcessingProjectView, AdminProcessingSyncView, AdminProcessingInvoiceView, AdminProcessingRateView, AdminProcessingAlertRuleView
 from .views.prosperar import (
     ProsperarCompanyRegisterView,
     ProsperarCompanyRegisterSuccessView,
@@ -294,6 +295,10 @@ from .views.subtitle_review import (
     PublicSubtitleReviewPreviewView,
     PublicSubtitleReviewSubmitView,
     PublicSubtitleReviewView,
+)
+
+from website.views.media_segmentation import (
+    SegmentationEditView, SegmentationMaskView, SegmentationRequestView, SegmentationStatusView,
 )
 
 urlpatterns = [
@@ -433,6 +438,10 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/preview/session/', ExternalMediaProjectPreviewSessionView.as_view(), name='external_media_project_preview_session'),
     path('member/media/projects/<uuid:public_id>/preview/undo/', ExternalMediaProjectPreviewHistoryView.as_view(), name='external_media_project_preview_undo'),
     path('member/media/projects/<uuid:public_id>/preview/redo/', ExternalMediaProjectPreviewRedoView.as_view(), name='external_media_project_preview_redo'),
+    path('member/media/projects/<uuid:public_id>/preview/recorte/', SegmentationRequestView.as_view(), name='external_media_segmentation_request'),
+    path('member/media/projects/<uuid:public_id>/preview/recorte/edit/', SegmentationEditView.as_view(), name='external_media_segmentation_edit'),
+    path('member/media/projects/<uuid:public_id>/preview/recorte/<int:request_id>/', SegmentationStatusView.as_view(), name='external_media_segmentation_status'),
+    path('member/media/projects/<uuid:public_id>/preview/recorte/<int:request_id>/<int:asset_id>.mp4', SegmentationMaskView.as_view(), name='external_media_segmentation_mask'),
     path('member/media/projects/<uuid:public_id>/preview/approve/', ExternalMediaProjectPreviewApproveView.as_view(), name='external_media_project_preview_approve'),
     path('member/media/projects/<uuid:public_id>/subtitles/reviews/', ProjectSubtitleReviewsView.as_view(), name='external_media_project_subtitle_reviews'),
     path('member/media/projects/<uuid:public_id>/subtitles/apply/', ProjectSubtitleReviewRenderView.as_view(), name='external_media_project_subtitle_render'),
@@ -586,6 +595,12 @@ urlpatterns = [
     path('admin-panel/media-overlay-presets/', AdminExternalMediaOverlayPresetListView.as_view(), name='admin_external_media_overlay_presets'),
     path('admin-panel/media-overlay-presets/<int:preset_id>/', AdminExternalMediaOverlayPresetListView.as_view(), name='admin_external_media_overlay_preset_edit'),
     path('admin-panel/media-overlay-presets/<int:preset_id>/delete/', AdminExternalMediaOverlayPresetDeleteView.as_view(), name='admin_external_media_overlay_preset_delete'),
+    path('admin-panel/media-costs/', AdminProcessingCostsView.as_view(), name='admin_external_media_costs'),
+    path('admin-panel/media-costs/sync/', AdminProcessingSyncView.as_view(), name='admin_external_media_costs_sync'),
+    path('admin-panel/media-costs/rate/', AdminProcessingRateView.as_view(), name='admin_external_media_costs_rate'),
+    path('admin-panel/media-costs/alert-rule/', AdminProcessingAlertRuleView.as_view(), name='admin_external_media_costs_alert_rule'),
+    path('admin-panel/media-costs/invoice/', AdminProcessingInvoiceView.as_view(), name='admin_external_media_costs_invoice'),
+    path('admin-panel/media-costs/projects/<int:project_id>/', AdminProcessingProjectView.as_view(), name='admin_external_media_costs_project'),
     path('admin-panel/media-glossary/', AdminExternalMediaGlossaryView.as_view(), name='admin_external_media_glossary'),
     path('admin-panel/media-glossary/<int:term_id>/edit/', AdminExternalMediaGlossaryUpdateView.as_view(), name='admin_external_media_glossary_edit'),
     path('admin-panel/media-glossary/<int:term_id>/delete/', AdminExternalMediaGlossaryDeleteView.as_view(), name='admin_external_media_glossary_delete'),

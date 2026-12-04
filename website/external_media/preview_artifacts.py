@@ -12,6 +12,7 @@ from threading import Thread
 from django.conf import settings
 from django.core.files import File
 from django.db import transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 
@@ -91,29 +92,35 @@ class PreviewArtifactService:
             artifact = ProjectPreviewArtifact.objects.select_for_update().get(pk=artifact.pk)
             if artifact.status == 'READY' and artifact.file:
                 return artifact
-            if not created and artifact.requested_at > timezone.now() - timedelta(minutes=10):
+            if not created and artifact.status == 'ERROR':
                 return artifact
+            if not created:
+                from website.models.processing_costs import ProcessingRun
+                from website.processing_costs.sync import TERMINAL
+                # Never replace a potentially accepted remote job merely
+                # because the cache lease aged out.
+                active = ProcessingRun.objects.filter(project=project, operation='preview-artifact',
+                    primary_id=str(artifact.pk)).filter(
+                    Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |
+                    (Q(external_id__isnull=False) & ~Q(status__in=TERMINAL))).exists()
+                if active or artifact.requested_at > timezone.now() - timedelta(minutes=10):
+                    return artifact
             artifact.lease = uuid.uuid4().hex
             artifact.status = 'PENDING'
             artifact.error = ''
             artifact.requested_at = timezone.now()
             artifact.save(update_fields=['lease', 'status', 'error', 'requested_at'])
-            transaction.on_commit(lambda: cls.enqueue(artifact.pk, artifact.lease))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                from .render_workflow import enqueue_video_work
+                enqueue_video_work('preview-artifact', artifact.pk, artifact.lease)
+            else:
+                cls.enqueue(artifact.pk, artifact.lease)
             return artifact
 
     @staticmethod
     def enqueue(artifact_id, lease):
-        def dispatch():
-            try:
-                if settings.RENDER_WORKFLOW_ENABLED:
-                    from .render_workflow import enqueue_video_work
-                    enqueue_video_work('preview-artifact', artifact_id, lease)
-                else:
-                    from .tasks import create_preview_artifact
-                    create_preview_artifact.apply_async(args=(artifact_id, lease), queue='media_previews', retry=False, ignore_result=True)
-            except Exception:
-                logger.warning('Falha ao agendar cache de preview %s.', artifact_id, exc_info=True)
-        Thread(target=dispatch, name=f'preview-artifact-{artifact_id}', daemon=True).start()
+        from .render_workflow import enqueue_video_work
+        return enqueue_video_work('preview-artifact', artifact_id, lease)
 
     @staticmethod
     def pending_response(artifact):
@@ -135,18 +142,30 @@ class PreviewArtifactService:
             artifact.save(update_fields=['status', 'requested_at'])
         storage = get_external_media_storage()
         name = None
+        receipt_written = False
         try:
             field = StoredMediaFile(storage, artifact.source['name'])
             source = media_input_factory(field).get_ffmpeg_input()
             with JobWorkspace(artifact.project_id, f'preview-cache-{artifact.pk}', estimated_bytes=32 * 1024 * 1024) as workspace:
                 output = render_artifact(artifact.kind, source, artifact.options, workspace, PreviewArtifactRunner())
+                from website.processing_costs.artifact_recovery import digest_fileobj, write_receipt
+                with output.open('rb') as handle:
+                    digest, size = digest_fileobj(handle)
+                if size == 0:
+                    raise ValueError('Empty preview artifact')
                 with output.open('rb') as handle:
                     name = storage.save(f'external_media/preview_artifacts/{artifact.project_id}/{artifact.key}{output.suffix}', File(handle))
+                write_receipt(artifact, storage, name, digest, size)
+                receipt_written = True
             updated = ProjectPreviewArtifact.objects.filter(pk=artifact_id, lease=lease, status='PROCESSING').update(status='READY', file=name, error='')
             if not updated:
-                storage.delete(name)
+                # Recovery may have published the same receipt concurrently.
+                # Never delete an object already attached to the current row.
+                current = ProjectPreviewArtifact.objects.filter(pk=artifact_id).values('lease', 'status', 'file').first()
+                if not current or current['lease'] != lease or current['status'] != 'READY' or current['file'] != name:
+                    storage.delete(name)
         except Exception as error:
-            if name:
+            if name and not receipt_written:
                 storage.delete(name)
-            ProjectPreviewArtifact.objects.filter(pk=artifact_id, lease=lease).update(status='ERROR', error=str(error)[:255])
+            ProjectPreviewArtifact.objects.filter(pk=artifact_id, lease=lease, status='PROCESSING').update(status='ERROR', error=str(error)[:255])
             logger.warning('Falha ao preparar cache de preview %s.', artifact_id, exc_info=True)

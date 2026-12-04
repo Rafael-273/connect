@@ -78,6 +78,36 @@ class VideoMoveTests(EditorFixture, TestCase):
         self.assertEqual((revision.timeline['brolls'][0]['start_ms'], revision.timeline['brolls'][0]['end_ms']), (8000, 9000))
         self.assertEqual(revision.timeline['brolls'][0]['source_in_ms'], 200)
 
+    def test_manual_broll_follows_cut_and_keeps_source_frames(self):
+        parent = self.original
+        TimelineRevisionService._create(
+            self.project, parent.source_manifest, parent.edit_decision_set, 'B-roll', self.member, parent,
+            brolls=[{'id': 'b', 'type': 'BROLL', 'media_type': 'VIDEO', 'source': 'USER',
+                     'start_ms': 2000, 'end_ms': 8000, 'source_in_ms': 500,
+                     'entry': {'type': 'FADE'}, 'exit': {'type': 'FADE'}}],
+        )
+        revision = TimelineRevisionService.create_manual_cut(self.project, self.member, 3000, 6000)
+        parts = revision.timeline['brolls']
+        self.assertEqual([(p['start_ms'], p['end_ms'], p['source_in_ms']) for p in parts],
+                         [(2000, 3000, 500), (3000, 5000, 4500)])
+        self.assertEqual(parts[0]['exit']['type'], 'NONE')
+        self.assertEqual(parts[1]['entry']['type'], 'NONE')
+        self.assertEqual(revision.timeline['broll_tracks'][0]['clips'], parts)
+        self.assertEqual(next(t for t in revision.timeline['video_tracks'] if t['id'] == 'V2')['clips'], parts)
+        self.assertEqual(len({p['id'] for p in parts}), 2)
+        restored = TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+        self.assertEqual((restored.timeline['brolls'][0]['start_ms'], restored.timeline['brolls'][0]['end_ms']), (2000, 8000))
+
+    def test_manual_broll_moves_with_video(self):
+        parent = self.original
+        TimelineRevisionService._create(
+            self.project, parent.source_manifest, parent.edit_decision_set, 'B-roll', self.member, parent,
+            brolls=[{'id': 'b', 'type': 'BROLL', 'source': 'USER', 'start_ms': 3500,
+                     'end_ms': 4500, 'source_in_ms': 100}],
+        )
+        revision = self.move_middle_to_end()
+        self.assertEqual((revision.timeline['brolls'][0]['start_ms'], revision.timeline['brolls'][0]['end_ms']), (7500, 8500))
+
     def test_move_survives_other_edits_splits_reload_and_undo_redo(self):
         self.move_middle_to_end()
         split = TimelineRevisionService.create_video_split(self.project, self.member, 4500)

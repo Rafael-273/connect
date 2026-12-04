@@ -248,6 +248,21 @@ def cached_preview_response(request, project, kind, field, *, version='', option
     from ..external_media.preview_artifacts import PreviewArtifactService
     artifact = PreviewArtifactService.request(project, kind, field, version=version, options=options)
     if artifact.status != 'READY' or not artifact.file:
+        if request.GET.get('cache_status') == '1':
+            try:
+                from website.processing_costs.artifact_recovery import recover_artifact
+                if recover_artifact(artifact):
+                    artifact.refresh_from_db()
+            except Exception:
+                logger.warning('artifact_receipt_recovery_unavailable', exc_info=False)
+        if artifact.status == 'READY' and artifact.file:
+            return JsonResponse({'status': 'READY', 'key': artifact.key}, headers={'Cache-Control': 'no-store'})
+        if request.GET.get('cache_status') == '1' and artifact.status in {'PENDING', 'PROCESSING'}:
+            try:
+                from website.processing_costs.on_demand import recover_media_status
+                recover_media_status(project_id=project.pk, operation='preview-artifact', primary_id=artifact.pk)
+            except Exception:
+                logger.warning('artifact_recovery_unavailable', exc_info=False)
         return PreviewArtifactService.pending_response(artifact)
     if request.GET.get('cache_status') == '1':
         return JsonResponse({'status': 'READY', 'key': artifact.key}, headers={'Cache-Control': 'no-store'})
@@ -361,12 +376,12 @@ class VideoMasteringCreateView(ExternalMediaRequiredMixin, ExternalMediaContextM
             if settings.RENDER_WORKFLOW_ENABLED:
                 task_id = enqueue_video_work('mastering-analyze', job.pk)
             else:
-                task_id = analyze_video_mastering.delay(job.pk).id
-            job.celery_task_id = task_id
+                task_id = enqueue_video_work('mastering-analyze', job.pk)
+            job.celery_task_id = task_id or ''
             job.save(update_fields=['celery_task_id', 'update_at'])
         except Exception:
             job.status = VideoMasteringJob.Status.ERROR
-            job.error_message = 'Não foi possível acessar a fila. Verifique o Redis e o worker.'
+            job.error_message = 'Não foi possível iniciar o processamento no Render Workflows.'
             job.save(update_fields=['status', 'error_message', 'update_at'])
         return redirect('external_media_mastering_detail', public_id=job.public_id)
 
@@ -411,7 +426,10 @@ class VideoMasteringRunView(ExternalMediaRequiredMixin, View):
                 'mastering_profile', 'status', 'progress', 'current_step', 'error_message',
                 'finished_at', 'update_at',
             ])
-            transaction.on_commit(lambda: self._enqueue(job.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                self._enqueue(job.pk)
+            else:
+                transaction.on_commit(lambda: self._enqueue(job.pk))
         return redirect('external_media_mastering_detail', public_id=public_id)
 
     @staticmethod
@@ -419,13 +437,13 @@ class VideoMasteringRunView(ExternalMediaRequiredMixin, View):
         try:
             task_id = (
                 enqueue_video_work('mastering-render', job_id)
-                if settings.RENDER_WORKFLOW_ENABLED else master_video.delay(job_id).id
+                if settings.RENDER_WORKFLOW_ENABLED else enqueue_video_work('mastering-render', job_id)
             )
-            VideoMasteringJob.objects.filter(pk=job_id).update(celery_task_id=task_id)
+            VideoMasteringJob.objects.filter(pk=job_id).update(celery_task_id=task_id or '')
         except Exception:
             VideoMasteringJob.objects.filter(pk=job_id).update(
                 status=VideoMasteringJob.Status.ERROR,
-                error_message='Não foi possível acessar a fila. Verifique o Redis e o worker.',
+                error_message='Não foi possível iniciar o processamento no Render Workflows.',
             )
 
 
@@ -500,7 +518,10 @@ class ExternalMediaCreateView(ExternalMediaRequiredMixin, ExternalMediaContextMi
         if not project.is_free:
             for block in project.template_version.blocks.prefetch_related('default_brolls'):
                 for asset in copy_template_brolls(project, block):
-                    transaction.on_commit(lambda asset=asset: ExternalMediaProjectBrollUploadView._enqueue_preview(asset))
+                    if settings.RENDER_WORKFLOW_ENABLED:
+                        ExternalMediaProjectBrollUploadView._enqueue_preview(asset)
+                    else:
+                        transaction.on_commit(lambda asset=asset: ExternalMediaProjectBrollUploadView._enqueue_preview(asset))
         if project.is_free:
             TimelineRevisionService.ensure_initial(project, self.member)
             return redirect('external_media_project_preview', public_id=project.public_id)
@@ -857,6 +878,10 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
         storages = {}
 
         def remember(field_file):
+            # Shared derivatives have an independent lifetime and may be
+            # referenced by another project; never delete them here.
+            if field_file and field_file.name and field_file.name.startswith('external_media/shared-proxies/'):
+                return
             if field_file and field_file.name:
                 files.append((field_file.storage, field_file.name))
                 storages[id(field_file.storage)] = field_file.storage
@@ -958,19 +983,22 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
                 task_id = enqueue_video_work('project-preview', item.pk)
                 ProjectBlockMedia.objects.filter(pk=item.pk).update(preview_error='')
                 return task_id
-            return create_project_preview.delay(item.pk).id
+            return enqueue_video_work('project-preview', item.pk)
         except Exception:
             ProjectBlockMedia.objects.filter(pk=item.pk).update(
                 preview_status=ProjectBlockMedia.PreviewStatus.ERROR,
                 preview_error=(
                     'Não foi possível iniciar a prévia no worker de vídeo do Render.'
                     if settings.RENDER_WORKFLOW_ENABLED else
-                    'Não foi possível iniciar a prévia no worker Celery.'
+                    'O Render Workflows não está habilitado.'
                 ),
             )
             return None
         finally:
-            transaction.on_commit(lambda: enqueue_source_analysis(item.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                enqueue_source_analysis(item.pk)
+            else:
+                transaction.on_commit(lambda: enqueue_source_analysis(item.pk))
 
     @classmethod
     def _enqueue_editor_upload(cls, item):
@@ -982,7 +1010,10 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
             finally:
                 connections.close_all()
 
-        transaction.on_commit(lambda: Thread(target=enqueue, daemon=True).start())
+        if settings.RENDER_WORKFLOW_ENABLED:
+            cls._enqueue_preview(item)
+        else:
+            transaction.on_commit(lambda: Thread(target=enqueue, daemon=True).start())
 
     @staticmethod
     def _error_response(request, public_id, detail):
@@ -1789,14 +1820,14 @@ class ExternalMediaProjectBrollUploadView(ExternalMediaRequiredMixin, View):
                 task_id = enqueue_video_work('broll-preview', asset.pk)
                 ProjectBrollAsset.objects.filter(pk=asset.pk).update(preview_error='')
                 return task_id
-            return create_project_broll_preview.delay(asset.pk).id
+            return enqueue_video_work('broll-preview', asset.pk)
         except Exception:
             ProjectBrollAsset.objects.filter(pk=asset.pk).update(
                 preview_status=ProjectBrollAsset.PreviewStatus.ERROR,
                 preview_error=(
                     'Não foi possível iniciar a prévia no worker de vídeo do Render.'
                     if settings.RENDER_WORKFLOW_ENABLED else
-                    'Não foi possível iniciar a prévia no worker Celery.'
+                    'O Render Workflows não está habilitado.'
                 ),
             )
             return None
@@ -1824,7 +1855,10 @@ class ExternalMediaProjectBrollUploadView(ExternalMediaRequiredMixin, View):
                 if project.broll_assets.filter(block=block).exists():
                     return self._error_response(request, project, 'Este bloco já possui elementos. A importação está disponível para blocos sem elementos.')
                 for asset in copy_template_brolls(project, block):
-                    transaction.on_commit(lambda asset=asset: self._enqueue_preview(asset))
+                    if settings.RENDER_WORKFLOW_ENABLED:
+                        self._enqueue_preview(asset)
+                    else:
+                        transaction.on_commit(lambda asset=asset: self._enqueue_preview(asset))
             messages.success(request, 'B-rolls do modelo adicionados ao bloco.')
             return redirect('external_media_project_detail', public_id=public_id)
         form = ProjectBrollAssetForm(request.POST, request.FILES)
@@ -1883,7 +1917,8 @@ class ExternalMediaProjectBrollDeleteView(ExternalMediaRequiredMixin, View):
         )
         project = asset.project
         asset.file.delete(save=False)
-        asset.preview_file.delete(save=False)
+        if not asset.preview_file.name.startswith('external_media/shared-proxies/'):
+            asset.preview_file.delete(save=False)
         asset.delete()
         # Defensive: an asset removed here (rather than through the review's
         # own remove-broll action) can leave a stale decision baked into the
@@ -1908,6 +1943,13 @@ class ExternalMediaProjectBrollPreviewView(ExternalMediaRequiredMixin, View):
 class ExternalMediaProjectBrollStatusView(ExternalMediaRequiredMixin, View):
     def get(self, request, public_id, asset_id):
         asset = get_object_or_404(ProjectBrollAsset, project__public_id=public_id, public_id=asset_id)
+        if asset.preview_status == ProjectBrollAsset.PreviewStatus.PENDING:
+            try:
+                from website.processing_costs.on_demand import recover_media_status
+                recover_media_status(project_id=asset.project_id, operation='broll-preview', primary_id=asset.pk)
+                asset.refresh_from_db()
+            except Exception:
+                logger.warning('broll_status_recovery_unavailable', exc_info=False)
         return JsonResponse({
             'status': asset.preview_status,
             'error': asset.preview_error,
@@ -1960,12 +2002,26 @@ class ExternalMediaProjectMediaPreviewView(ExternalMediaRequiredMixin, View):
             if not item.thumbnail:
                 raise Http404('Miniatura indisponível.')
             return protected_file_response(request, item.thumbnail)
-        return protected_file_response(request, preview, force_stream=request.GET.get('filmstrip') == '1')
+        return protected_file_response(request, preview, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1')
 
 
 class ExternalMediaProjectMediaStatusView(ExternalMediaRequiredMixin, View):
     def get(self, request, public_id, media_id):
         item = get_object_or_404(ProjectBlockMedia, pk=media_id, project__public_id=public_id)
+        if item.preview_status == ProjectBlockMedia.PreviewStatus.PENDING:
+            try:
+                from website.processing_costs.on_demand import recover_media_status
+                recover_media_status(project_id=item.project_id, operation='project-preview', primary_id=item.pk)
+                item.refresh_from_db()
+            except Exception:
+                logger.warning('media_status_recovery_unavailable', exc_info=False)
+        if item.take_analysis_status in {'pending', 'running'}:
+            try:
+                from website.processing_costs.on_demand import recover_media_status
+                recover_media_status(project_id=item.project_id, operation='take-analysis', primary_id=item.pk)
+                item.refresh_from_db()
+            except Exception:
+                logger.warning('take_analysis_recovery_unavailable', exc_info=False)
         from website.external_media.take_suggestions import analysis_payload
         return JsonResponse({
             'status': item.preview_status,
@@ -2192,7 +2248,10 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
                 'preview_dirty', 'final_render_outdated', 'configuration', 'editorial_version', 'update_at',
             ])
             project.preview_sessions.update(current_revision=None, undo_stack=[], redo_stack=[])
-            transaction.on_commit(lambda: self._enqueue(project.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                self._enqueue(project.pk)
+            else:
+                transaction.on_commit(lambda: self._enqueue(project.pk))
         messages.success(request, 'Pipeline iniciado em segundo plano.')
         return redirect('external_media_project_detail', public_id=public_id)
 
@@ -2201,11 +2260,9 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
         try:
             if settings.RENDER_WORKFLOW_ENABLED:
                 task_id = enqueue_render_project(project_id, 'run')
-                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id)
+                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id or '')
                 return
-            task_id = str(uuid.uuid4())
-            ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id)
-            run_external_media_project.apply_async(args=[project_id], task_id=task_id)
+            enqueue_render_project(project_id, 'run')
         except Exception:
             ExternalMediaProject.objects.filter(pk=project_id).update(
                 status=ExternalMediaProject.Status.ERROR,
@@ -2213,7 +2270,7 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
                 error_message=(
                     'Não foi possível iniciar o worker de vídeo no Render.'
                     if settings.RENDER_WORKFLOW_ENABLED else
-                    'Verifique se o Redis e o worker Celery estão ativos.'
+                    'Configure o Render Workflows para processar vídeos.'
                 ),
             )
 
@@ -2254,7 +2311,10 @@ class ExternalMediaProjectRenderView(ExternalMediaRequiredMixin, View):
             project.save(update_fields=[
                 'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'stage_started_at', 'update_at',
             ])
-            transaction.on_commit(lambda: self._enqueue(project.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                self._enqueue(project.pk)
+            else:
+                transaction.on_commit(lambda: self._enqueue(project.pk))
         return redirect('external_media_project_detail', public_id=public_id)
 
     @staticmethod
@@ -2263,21 +2323,19 @@ class ExternalMediaProjectRenderView(ExternalMediaRequiredMixin, View):
         try:
             if settings.RENDER_WORKFLOW_ENABLED:
                 task_id = enqueue_render_project(project_id, 'render')
-                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id)
+                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id or '')
                 return
-            task_id = str(uuid.uuid4())
-            ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id)
-            render_external_media_project.apply_async(args=[project_id], task_id=task_id)
+            enqueue_render_project(project_id, 'render')
         except Exception:
             query = ExternalMediaProject.objects.filter(pk=project_id)
             if task_id:
-                query = query.filter(celery_task_id=task_id)
+                query = query.filter(celery_task_id=task_id or '')
             query.update(
                 status=ExternalMediaProject.Status.ERROR,
                 error_message=(
                     'Não foi possível iniciar o worker de vídeo no Render.'
                     if settings.RENDER_WORKFLOW_ENABLED else
-                    'Verifique se o Redis e o worker Celery estão ativos.'
+                    'Configure o Render Workflows para processar vídeos.'
                 ),
             )
 
@@ -2364,77 +2422,19 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             timeline['caption_styles'] = PreviewCompositionService.caption_styles(project)
             for cue in timeline.get('captions', []):
                 cue['is_source'] = cue.get('language') == project.editor_settings.original_language
-        has_reframe_override = any(
-            item.get('type') == 'reframe'
-            and (
-                not item.get('enabled', True)
-                or (item.get('metadata') or {}).get('manual_transform')
-            )
-            for item in revision.edit_decision_set.get('operations', [])
-        )
-        # A manual frame must never fall back to the assembled master: that
-        # master was rendered before the member moved the zoom/position
-        # sliders.  Requiring *every* asset to have a source proxy here made a
-        # missing, unrelated take silently reactivate that stale master after
-        # reload, so the saved adjustment appeared to be lost.  The browser
-        # already resolves each source independently (including trim-range
-        # aliases), therefore keep source playback whenever a manual frame is
-        # present.
-        use_editable_source_proxies = (
-            has_reframe_override or bool(timeline.get('cameras'))
-            or bool(timeline.get('video_reordered')) or project.is_free
-            or has_preview_cuts(timeline)
-        )
-        revision_proxy = ready_proxies.get(ProjectProxyService.timeline_review_proxy_id(revision))
-        if not ProjectProxyService.has_usable_timeline_review_proxy(revision_proxy, revision):
-            revision_proxy = None
-        # A revision proxy is based on the already auto-reframed master and
-        # cannot undo that crop. Manual framing is defined over the original
-        # take, so keep the browser on the per-source proxies in this case.
-        if has_reframe_override:
-            revision_proxy = None
-        if revision_proxy:
-            version = int(revision_proxy.update_at.timestamp() * 1000)
-            timeline['review_master_url'] = reverse(
-                'external_media_project_preview_source',
-                kwargs={'public_id': project.public_id, 'source_id': revision_proxy.source_id},
-            ) + f'?v={version}'
-            # Unlike the source master, this proxy has cuts already applied.
-            # Its browser clock is therefore the edited timeline clock.
-            timeline['review_master_is_edited'] = True
-            timeline['review_proxy_status'] = 'READY'
-            rendered_layers = (revision_proxy.metadata or {}).get('rendered_layers') or []
-            timeline['review_rendered_layers'] = rendered_layers
-            for capability, layer in {
-                'SUBTITLES': 'CAPTIONS', 'BROLL': 'BROLL', 'GRAPHICS': 'OVERLAYS', 'CAMERA_SWITCHES': 'MULTICAM',
-            }.items():
-                if layer in rendered_layers and capability in (timeline.get('fidelity') or {}):
-                    timeline['fidelity'][capability] = 'EXACT'
-            if 'TRANSFORMS' in (timeline.get('fidelity') or {}):
-                timeline['fidelity']['TRANSFORMS'] = 'EXACT'
-        elif not use_editable_source_proxies and ProjectService.file_exists(ProjectProxyService.original_review_master(project)):
-            review_proxy = ready_proxies.get(REVIEW_MASTER_PROXY_ID)
-            if review_proxy:
-                version = int(review_proxy.update_at.timestamp() * 1000)
-                timeline['review_master_url'] = reverse(
-                    'external_media_project_preview_source',
-                    kwargs={'public_id': project.public_id, 'source_id': REVIEW_MASTER_PROXY_ID},
-                ) + f'?v={version}'
-            else:
-                timeline['review_master_url'] = reverse(
-                    'external_media_project_preview_master', kwargs={'public_id': project.public_id},
-                )
-            if 'TRANSFORMS' in (timeline.get('fidelity') or {}):
-                timeline['fidelity']['TRANSFORMS'] = 'EXACT'
-        else:
-            timeline['review_master_url'] = None
-            timeline['review_proxy_status'] = 'PENDING' if timeline.get('video_reordered') and not (
-                project.is_free or has_reframe_override or any(asset.get('upload_preview') for asset in assets)
-            ) else 'SOURCE'
+        # Older snapshots and cached continuous proxies must not override the
+        # current editable timeline or its individual source proxies.
+        timeline['review_master_url'] = None
+        timeline['review_master_is_edited'] = False
+        timeline['review_rendered_layers'] = []
+        timeline['review_proxy_status'] = 'SOURCE'
         timeline = preview_timeline_with_music(project, timeline)
+        hydrate_person_cutouts(project, timeline)
         return render(request, 'member/external_media/preview.html', self.media_context(
             project=project, revision=revision, session=session, timeline=timeline,
             use_s3=settings.USE_S3,
+            person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
+            person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
         ))
 
@@ -2464,6 +2464,11 @@ class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
             name = ready_thumbnail(proxy)
             if not name:
                 TimelineThumbnailService.request(proxy)
+                try:
+                    from website.processing_costs.on_demand import recover_media_status
+                    recover_media_status(project_id=proxy.project_id, operation='timeline-thumbnail', primary_id=proxy.pk)
+                except Exception:
+                    logger.warning('thumbnail_recovery_unavailable', exc_info=False)
                 return JsonResponse({'status': 'PENDING'}, status=202, headers={'Cache-Control': 'no-store', 'Retry-After': '5'})
             request.GET = request.GET.copy()
             request.GET['preview'] = '1'
@@ -2478,7 +2483,7 @@ class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
         # filmstrip requests same-origin; normal player playback can still use
         # the efficient signed-storage redirect.
         return protected_file_response(
-            request, proxy.proxy_file, force_stream=request.GET.get('filmstrip') == '1',
+            request, proxy.proxy_file, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1',
         )
 
 
@@ -2495,7 +2500,7 @@ class ExternalMediaProjectPreviewMasterView(ExternalMediaRequiredMixin, View):
         request.GET = request.GET.copy()
         request.GET['preview'] = '1'
         return protected_file_response(
-            request, master, force_stream=request.GET.get('filmstrip') == '1',
+            request, master, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1',
         )
 
 
@@ -2506,68 +2511,16 @@ class ExternalMediaProjectPreviewRevisionProxyView(ExternalMediaRequiredMixin, V
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         revision = project.current_timeline_revision
         if not revision:
-            return JsonResponse({'status': 'PENDING'})
-        has_reframe_override = any(
-            item.get('type') == 'reframe'
-            and (
-                not item.get('enabled', True)
-                or (item.get('metadata') or {}).get('manual_transform')
-            )
-            for item in revision.edit_decision_set.get('operations', [])
-        )
-        if has_reframe_override:
-            return JsonResponse({'status': 'SOURCE', 'revision': revision.revision})
-        proxy = ProjectSourceProxy.objects.filter(
-            project=project, source_id=ProjectProxyService.timeline_review_proxy_id(revision),
-        ).order_by('-update_at').first()
-        if not proxy:
-            return JsonResponse({'status': 'PENDING', 'revision': revision.revision})
-        if not ProjectProxyService.has_usable_timeline_review_proxy(proxy, revision):
-            if proxy.status == ProjectSourceProxy.Status.ERROR:
-                return JsonResponse({
-                    'status': 'ERROR', 'revision': revision.revision, 'error': proxy.error_message,
-                })
-            return JsonResponse({'status': 'PENDING', 'revision': revision.revision})
-        version = int(proxy.update_at.timestamp() * 1000)
-        return JsonResponse({
-            'status': 'READY', 'revision': revision.revision,
-            'url': reverse(
-                'external_media_project_preview_source',
-                kwargs={'public_id': project.public_id, 'source_id': proxy.source_id},
-            ) + f'?v={version}',
-            'rendered_layers': (proxy.metadata or {}).get('rendered_layers') or [],
-        })
+            return JsonResponse({'status': 'SOURCE'})
+        return JsonResponse({'status': 'SOURCE', 'revision': revision.revision})
 
     def post(self, request, public_id):
-        """Retry only the lightweight review proxy after a transient failure."""
-        project = get_object_or_404(
-            ExternalMediaProject.objects.select_related(
-                'render_job', 'template_version__preview_proxy_profile',
-            ),
-            public_id=public_id,
-        )
+        """Older editor sessions should fall back to existing source previews."""
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         revision = project.current_timeline_revision
         if not revision:
             return JsonResponse({'error': 'Não há uma revisão para preparar.'}, status=409)
-        job = project.render_job
-        if not job or not job.original_video:
-            return JsonResponse({'error': 'O vídeo-base para o preview contínuo não está disponível.'}, status=409)
-        proxy, _ = ProjectSourceProxy.objects.get_or_create(
-            project=project,
-            source_id=ProjectProxyService.timeline_review_proxy_id(revision),
-            profile=ProjectProxyService._profile(project),
-            defaults={'source_storage_name': job.original_video.name},
-        )
-        previous_status, previous_error = proxy.status, proxy.error_message
-        proxy.status = ProjectSourceProxy.Status.PENDING
-        proxy.error_message = ''
-        proxy.source_storage_name = job.original_video.name
-        proxy.save(update_fields=['status', 'error_message', 'source_storage_name', 'update_at'])
-        if not TimelineRevisionService._enqueue_timeline_review_proxy(project.pk, revision.pk):
-            proxy.status, proxy.error_message = previous_status, previous_error
-            proxy.save(update_fields=['status', 'error_message', 'update_at'])
-            return JsonResponse({'error': 'Não foi possível agendar o preview contínuo agora.'}, status=503)
-        return JsonResponse({'status': 'PENDING', 'revision': revision.revision})
+        return JsonResponse({'status': 'SOURCE', 'revision': revision.revision})
 
 
 class ExternalMediaProjectPreviewMusicView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
@@ -2697,6 +2650,12 @@ class ExternalMediaProjectPreviewMusicView(ExternalMediaRequiredMixin, PreviewMu
         return preview_revision_response(project, self.member, revision, music_name=track.name)
 
 
+def hydrate_person_cutouts(project, timeline):
+    if settings.PERSON_SEGMENTATION_ENABLED and timeline.get('person_cutouts'):
+        from ..external_media.segmentation import timeline_mask_payload
+        timeline['person_masks'] = timeline_mask_payload(project, timeline)
+
+
 def preview_revision_response(project, member, revision, *, status=200, **extra):
     """Keep preview mutations and history navigation on the same response shape."""
     timeline = preview_timeline_with_music(project, revision.timeline)
@@ -2730,30 +2689,11 @@ def preview_revision_response(project, member, revision, *, status=200, **extra)
             'external_media_project_preview_source',
             kwargs={'public_id': project.public_id, 'source_id': source_proxy.source_id},
         ) + f'?v={version}'
-    proxy = ProjectSourceProxy.objects.filter(
-        project=project, source_id=ProjectProxyService.timeline_review_proxy_id(revision),
-        status=ProjectSourceProxy.Status.READY,
-    ).first()
-    has_reframe_override = any(
-        item.get('type') == 'reframe'
-        and (
-            not item.get('enabled', True)
-            or (item.get('metadata') or {}).get('manual_transform')
-        )
-        for item in revision.edit_decision_set.get('operations', [])
-    )
-    if not has_reframe_override and ProjectProxyService.has_usable_timeline_review_proxy(proxy, revision):
-        version = int(proxy.update_at.timestamp() * 1000)
-        timeline['review_master_url'] = reverse(
-            'external_media_project_preview_source',
-            kwargs={'public_id': project.public_id, 'source_id': proxy.source_id},
-        ) + f'?v={version}'
-        timeline['review_master_is_edited'] = True
-        timeline['review_proxy_status'] = 'READY'
-        timeline['review_rendered_layers'] = (proxy.metadata or {}).get('rendered_layers') or []
-    else:
-        timeline['review_master_url'] = None
-        timeline['review_proxy_status'] = 'SOURCE' if has_reframe_override or project.is_free or any(asset.get('upload_preview') for asset in timeline.get('assets', [])) else 'PENDING'
+    timeline['review_master_url'] = None
+    timeline['review_master_is_edited'] = False
+    timeline['review_rendered_layers'] = []
+    timeline['review_proxy_status'] = 'SOURCE'
+    hydrate_person_cutouts(project, timeline)
     return JsonResponse({
         'revision': revision.revision,
         'timeline': timeline,
@@ -2772,6 +2712,11 @@ def has_preview_cuts(timeline):
 def preview_timeline_with_music(project, timeline):
     """Add browser-only music metadata without mutating a stored revision."""
     timeline = deepcopy(timeline or {})
+    # Legacy snapshots may have advertised baked layers as exact.
+    timeline['fidelity'] = {
+        key: PreviewCompositionService.FIDELITY.get(key, value)
+        for key, value in (timeline.get('fidelity') or {}).items()
+    }
     # A manual take uses its original source. Keep the normalized master
     # available independently so untouched takes retain their automatic crop.
     timeline['framing_master_url'] = (
@@ -3221,7 +3166,7 @@ class ExternalMediaProjectPreviewBrollAssetView(ExternalMediaRequiredMixin, View
         request.GET = request.GET.copy()
         request.GET['preview'] = '1'
         return protected_file_response(
-            request, selected, force_stream=request.GET.get('filmstrip') == '1',
+            request, selected, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1',
         )
 
 
@@ -3317,7 +3262,10 @@ class ExternalMediaProjectPreviewApproveView(ExternalMediaRequiredMixin, Preview
             project.stage_started_at = timezone.now()
             project.finished_at = None
             project.save(update_fields=['status', 'progress', 'current_step', 'stage_started_at', 'finished_at', 'update_at'])
-            transaction.on_commit(lambda: ExternalMediaProjectRenderView._enqueue(project.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                ExternalMediaProjectRenderView._enqueue(project.pk)
+            else:
+                transaction.on_commit(lambda: ExternalMediaProjectRenderView._enqueue(project.pk))
         return JsonResponse({
             'approved_revision': revision.revision,
             'redirect_url': reverse('external_media_project_detail', kwargs={'public_id': project.public_id}),
@@ -3327,6 +3275,17 @@ class ExternalMediaProjectPreviewApproveView(ExternalMediaRequiredMixin, Preview
 class ExternalMediaProjectStatusView(ExternalMediaRequiredMixin, View):
     def get(self, request, public_id):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        if project.status in {project.Status.PENDING, project.Status.ASSEMBLING, project.Status.PROCESSING}:
+            try:
+                from website.models.processing_costs import ProcessingRun
+                from website.processing_costs.on_demand import recover_one
+                run = ProcessingRun.objects.filter(project=project, operation__in=['project-run', 'project-render', 'review-render'],
+                    created_at__gte=project.started_at or project.created_at).order_by('-created_at').first()
+                if run:
+                    recover_one(project_id=project.pk, run_id=run.pk)
+                    project.refresh_from_db()
+            except Exception:
+                logger.warning('project_status_recovery_unavailable', exc_info=False)
         elapsed_seconds, estimated_remaining_seconds, estimate_source = project_processing_estimate(project)
         steps = list(project.pipeline_steps.order_by('order', 'pk').values(
             'code', 'label', 'status', 'progress', 'message',
@@ -3378,9 +3337,10 @@ class ExternalMediaProjectDuplicateView(ExternalMediaRequiredMixin, View):
 
 
 class ExternalMediaProjectPremiereExportView(ExternalMediaRequiredMixin, View):
+    @transaction.atomic
     def post(self, request, public_id):
         project = get_object_or_404(
-            ExternalMediaProject.objects.select_related('render_job'), public_id=public_id,
+            ExternalMediaProject.objects.select_for_update(of=('self',)).select_related('render_job'), public_id=public_id,
         )
         if not project.render_job_id or project.status != ExternalMediaProject.Status.FINISHED:
             messages.error(request, 'Finalize o processamento antes de exportar para o Premiere.')
@@ -3419,14 +3379,14 @@ class ExternalMediaProjectPremiereExportView(ExternalMediaRequiredMixin, View):
         try:
             task_id = (
                 enqueue_video_work('premiere-export', export.pk)
-                if settings.RENDER_WORKFLOW_ENABLED else export_premiere_project.delay(export.pk).id
+                if settings.RENDER_WORKFLOW_ENABLED else enqueue_video_work('premiere-export', export.pk)
             )
-            export.celery_task_id = task_id
+            export.celery_task_id = task_id or ''
             export.save(update_fields=['celery_task_id', 'update_at'])
             messages.success(request, 'A exportação editável foi iniciada em segundo plano.')
         except Exception:
             export.status = ExternalMediaProjectExport.Status.ERROR
-            export.error_message = 'Não foi possível acessar a fila. Verifique o Redis e o worker.'
+            export.error_message = 'Não foi possível iniciar o processamento no Render Workflows.'
             export.save(update_fields=['status', 'error_message', 'update_at'])
         return redirect('external_media_project_detail', public_id=public_id)
 
@@ -3436,6 +3396,13 @@ class ExternalMediaProjectExportStatusView(ExternalMediaRequiredMixin, View):
         item = get_object_or_404(
             ExternalMediaProjectExport, public_id=export_public_id, project__public_id=public_id,
         )
+        if item.status not in {item.Status.FINISHED, item.Status.ERROR}:
+            try:
+                from website.processing_costs.on_demand import recover_media_status
+                recover_media_status(project_id=item.project_id, operation='premiere-export', primary_id=item.pk)
+                item.refresh_from_db()
+            except Exception:
+                logger.warning('export_status_recovery_unavailable', exc_info=False)
         return JsonResponse({
             'status': item.status,
             'status_label': item.get_status_display(),
@@ -3588,7 +3555,10 @@ class ExternalMediaRenderView(ExternalMediaRequiredMixin, View):
             job.started_at = timezone.now()
             job.finished_at = None
             job.save(update_fields=['status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'update_at'])
-            transaction.on_commit(lambda: self._enqueue(job.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                self._enqueue(job.pk)
+            else:
+                transaction.on_commit(lambda: self._enqueue(job.pk))
         messages.success(request, 'Renderização iniciada em segundo plano.')
         return redirect('external_media_detail', public_id=public_id)
 
@@ -3597,14 +3567,14 @@ class ExternalMediaRenderView(ExternalMediaRequiredMixin, View):
         try:
             task_id = (
                 enqueue_video_work('legacy-render', job_id)
-                if settings.RENDER_WORKFLOW_ENABLED else render_external_media.delay(job_id).id
+                if settings.RENDER_WORKFLOW_ENABLED else enqueue_video_work('legacy-render', job_id)
             )
-            ExternalMediaJob.objects.filter(pk=job_id).update(celery_task_id=task_id)
+            ExternalMediaJob.objects.filter(pk=job_id).update(celery_task_id=task_id or '')
         except Exception:
             ExternalMediaJob.objects.filter(pk=job_id).update(
                 status=ExternalMediaJob.Status.ERROR,
                 current_step='Não foi possível acessar a fila de renderização',
-                error_message='Verifique se o Redis e o worker Celery estão ativos.',
+                error_message='Configure o Render Workflows para processar vídeos.',
             )
 
 
@@ -3623,7 +3593,10 @@ class ExternalMediaRetryView(ExternalMediaRequiredMixin, View):
             job.current_step = 'Processamento adicionado novamente à fila'
             job.error_message = ''
             job.save(update_fields=['status', 'progress', 'current_step', 'error_message', 'update_at'])
-            transaction.on_commit(lambda: self._enqueue(job.pk))
+            if settings.RENDER_WORKFLOW_ENABLED:
+                self._enqueue(job.pk)
+            else:
+                transaction.on_commit(lambda: self._enqueue(job.pk))
         messages.success(request, 'Processamento reenviado para a fila.')
         return redirect('external_media_detail', public_id=public_id)
 
@@ -3632,14 +3605,14 @@ class ExternalMediaRetryView(ExternalMediaRequiredMixin, View):
         try:
             task_id = (
                 enqueue_video_work('legacy-prepare', job_id)
-                if settings.RENDER_WORKFLOW_ENABLED else prepare_external_media.delay(job_id).id
+                if settings.RENDER_WORKFLOW_ENABLED else enqueue_video_work('legacy-prepare', job_id)
             )
-            ExternalMediaJob.objects.filter(pk=job_id).update(celery_task_id=task_id)
+            ExternalMediaJob.objects.filter(pk=job_id).update(celery_task_id=task_id or '')
         except Exception:
             ExternalMediaJob.objects.filter(pk=job_id).update(
                 status=ExternalMediaJob.Status.ERROR,
                 current_step='Não foi possível acessar a fila de processamento',
-                error_message='Verifique se o Redis e o worker Celery estão ativos.',
+                error_message='Configure o Render Workflows para processar vídeos.',
             )
 
 

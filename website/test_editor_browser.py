@@ -224,6 +224,13 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
         self.preset.height = 1920
         self.preset.save(update_fields=['width', 'height'])
         self.assertFalse(any(item['type'] == 'reframe' for item in self.project.current_timeline_revision.timeline['decisions']))
+        from website.models.external_media import ProjectSourceProxy
+        from website.external_media.preview import ProjectProxyService
+        item = self.project.block_media.first()
+        ProjectSourceProxy.objects.create(project=self.project, source_id=f'project-media-{item.pk}',
+                                          profile=ProjectProxyService._profile(self.project),
+                                          source_storage_name=item.file.name, proxy_file='fixture-proxy.mp4',
+                                          status=ProjectSourceProxy.Status.READY, duration_ms=10000)
         TimelineRevisionService.create_video_split(self.project, self.member, 5000)
         self.browser_check('editor_framing.browser.cjs')
 

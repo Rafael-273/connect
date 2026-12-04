@@ -52,9 +52,10 @@
             </button>
         </header>
 
-        <nav class="flex items-center gap-1 border-b border-gray-200 mb-6" aria-label="Seções de edição">
+        <nav class="flex items-center gap-1 border-b border-gray-200 mb-6 overflow-x-auto whitespace-nowrap" aria-label="Seções de edição">
             <a href="{% url 'admin_external_media_templates' %}" class="editor-tab">Templates</a>
             <a href="{% url 'admin_external_media_glossary' %}" class="editor-tab active">Glossário</a>
+                {% if request.user.is_superuser or request.user.user_type == 'admin' %}<a href="{% url 'admin_external_media_costs' %}" class="editor-tab">Custos e Processamento</a>{% endif %}
         </nav>
 
         <div class="flex items-center gap-2 mb-6">

@@ -20,6 +20,8 @@ from pathlib import Path
 from struct import error as StructError, unpack
 from tempfile import TemporaryDirectory
 
+from website.processing_costs.instrumentation import profiled
+
 from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import storages
@@ -78,7 +80,7 @@ logger = logging.getLogger(__name__)
 # Persist the timing implementation independently of framing/geometry. Existing
 # review assets keep their original clock until explicitly rebuilt; a new final
 # render must not be mistaken for proof that those old assets were regenerated.
-ASSEMBLY_TIMING_VERSION = 4
+ASSEMBLY_TIMING_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ class AssemblySource:
     trim_start_ms: int = 0
     trim_end_ms: int | None = None
     temporary_storage_name: str = ''
+    timeline_duration_ms: int | None = None
 
 
 class timed_step:
@@ -274,14 +277,46 @@ class TranscriptionService:
     def group_for_subtitles(cls, detailed, block_boundaries_ms=None):
         if not detailed:
             return detailed
+        boundaries = sorted({int(value) for value in (block_boundaries_ms or []) if value and value > 0})
         if not all(item.granularity == 'word' for item in detailed):
-            return detailed
-        cues = []
-        for bucket in cls._bucket_by_boundaries(detailed, block_boundaries_ms):
-            # Grouping each block's words independently guarantees no cue can straddle
-            # a block boundary, so the last cue of a block never leaks into the next one's speech.
-            cues.extend(cls._group_words(bucket))
-        return cues
+            bounded = []
+            for item in detailed:
+                index = bisect.bisect_right(boundaries, (item.start_ms + item.end_ms) / 2)
+                start = max(item.start_ms, boundaries[index - 1] if index else 0)
+                end = min(item.end_ms, boundaries[index] if index < len(boundaries) else item.end_ms)
+                bounded.append(TranscriptionSegment(start, end, item.text, item.granularity))
+            return bounded
+        bounded = []
+        for bucket in cls._bucket_by_boundaries(detailed, boundaries):
+            index = bisect.bisect_right(boundaries, (bucket[0].start_ms + bucket[0].end_ms) / 2)
+            for cue in cls._group_words(bucket):
+                start = max(cue.start_ms, boundaries[index - 1] if index else 0)
+                end = min(cue.end_ms, boundaries[index] if index < len(boundaries) else cue.end_ms)
+                bounded.append(TranscriptionSegment(start, end, cue.text, cue.granularity))
+        return bounded
+
+    @staticmethod
+    def recover_cached_words(detailed, cached_words):
+        """Replace a segment only when cached words reproduce it completely."""
+        def normalized(text):
+            return re.findall(r'\w+|[^\w\s]', text.casefold(), re.UNICODE)
+
+        result = []
+        for item in detailed:
+            if item.granularity == 'word':
+                result.append(item)
+                continue
+            words = [
+                word for word in cached_words
+                if word.granularity == 'word'
+                and item.start_ms <= word.start_ms < word.end_ms <= item.end_ms
+            ]
+            expected = normalized(item.text)
+            if expected and normalized(' '.join(word.text for word in words)) == expected:
+                result.extend(words)
+            else:
+                result.append(item)
+        return result
 
     @staticmethod
     def exclude_protected_ranges(items, protected_ranges):
@@ -2152,7 +2187,11 @@ class VideoAssemblyService:
             # Rebase every normalized stream in a concat filter instead: its
             # resulting clock is the same one subtitles and the editor use.
             if source_intervals is None:
-                self._concat_normalized(normalized, assembled, workdir)
+                intervals = [
+                    {'start_ms': 0, 'end_ms': entry['end_ms'] - entry['start_ms']}
+                    for entry in self.last_block_ranges
+                ]
+                self._concat_normalized(normalized, assembled, workdir, intervals=intervals)
             else:
                 # Cut in each take's own clock, before concatenation. Container
                 # durations and AAC padding from previous takes must never
@@ -2321,6 +2360,7 @@ class VideoAssemblyService:
             'preserve_framing': bool(job.get('preserve_framing')),
         }, sort_keys=True, default=str)
 
+    @profiled('concat')
     def _concat_normalized(self, paths, output_path, workdir, intervals=None):
         """Join normalized clips with a bounded number of FFmpeg inputs.
 
@@ -2341,9 +2381,17 @@ class VideoAssemblyService:
             while len(current) > batch_size:
                 next_paths = []
                 next_intervals = [] if current_intervals is not None else None
+                batch_start_ms = 0
                 for batch_index, offset in enumerate(range(0, len(current), batch_size)):
                     destination = workdir / f'concat-{pass_index:02d}-{batch_index:03d}.mp4'
                     batch_intervals = current_intervals[offset:offset + batch_size] if current_intervals is not None else None
+                    if batch_intervals:
+                        batch_intervals = [
+                            dict(interval) if isinstance(interval, dict)
+                            else {'start_ms': interval[0], 'end_ms': interval[1]}
+                            for interval in batch_intervals
+                        ]
+                        batch_intervals[0]['frame_phase_ms'] = (batch_start_ms * 30 % 1000) / 30
                     self._concat_group(
                         current[offset:offset + batch_size], destination,
                         intervals=batch_intervals,
@@ -2353,6 +2401,7 @@ class VideoAssemblyService:
                     if next_intervals is not None:
                         duration = sum(end - start for start, end in map(self._concat_interval_bounds, batch_intervals))
                         next_intervals.append({'start_ms': 0, 'end_ms': duration})
+                        batch_start_ms += duration
                 current = next_paths
                 # Each batch starts at zero and has its own planned duration.
                 # Carry it forward to discard frame rounding and AAC padding.
@@ -2391,7 +2440,7 @@ class VideoAssemblyService:
                     if intervals is not None
                     else sum(SpeechEditService(self.runner).duration_ms(path) for path in paths)
                 )
-                key = cache.key('concat', {'sources': [cache.identity(path) for path in paths], 'intervals': intervals})
+                key = cache.key('concat', {'sources': cache.identities_for_batch(paths), 'intervals': intervals})
             except Exception:
                 logger.info('render_checkpoint_identity_unavailable')
         if cache.restore(key, output_path, expected_duration) is not None:
@@ -2470,7 +2519,8 @@ class VideoAssemblyService:
                 f'[{index}:a:0]{audio_trim}{audio_clock}[a{index}]',
             ])
             concat_inputs.append(f'[v{index}][a{index}]')
-        video_output = 'fps=30'
+        phase = float(intervals[0].get('frame_phase_ms', 0)) if intervals and isinstance(intervals[0], dict) else 0
+        video_output = f'setpts=PTS-{phase / 1000:.9f}/TB,fps=30,setpts=PTS-STARTPTS' if phase else 'fps=30'
         if intervals is not None:
             duration_ms = sum(end - start for start, end in map(self._concat_interval_bounds, intervals))
             frame_count = max(1, (duration_ms * 30 + 500) // 1000)
@@ -2510,9 +2560,11 @@ class VideoAssemblyService:
         return video, audio
 
     def create_proxy(self, source, destination, trim_start_ms=0, trim_end_ms=None, profile=None):
-        source_width, source_height = self._video_dimensions(source)
+        source_width, source_height = self._video_dimensions(source, display_aspect=True)
+        from website.processing_costs.instrumentation import update_comparison_context
+        update_comparison_context(width=source_width, height=source_height)
         max_width = int(getattr(profile, 'max_width', 0) or settings.EXTERNAL_MEDIA_PROXY_WIDTH)
-        proxy_width = min(source_width, max_width)
+        proxy_width = self._even(min(source_width, max_width))
         proxy_height = self._even(proxy_width * source_height / source_width)
         fps = int(getattr(profile, 'fps', 0) or 30)
         crf = int(getattr(profile, 'video_crf', 0) or settings.EXTERNAL_MEDIA_PROXY_CRF)
@@ -2522,19 +2574,21 @@ class VideoAssemblyService:
             f'scale={proxy_width}:{proxy_height}:flags=fast_bilinear', f'fps={fps}', 'setsar=1',
         ]
         audio_filters = [
-            *self._timeline_trim_filters(trim_start_ms, trim_end_ms, 'atrim'),
-            'aresample=async=1000:first_pts=0',
+            *self._audio_timeline_filters(source, trim_start_ms, trim_end_ms),
             # Keep video authoritative for -shortest. Without padding, AAC
             # packet cadence can drop a video frame or truncate audio again
             # on the extra proxy encode, accumulating drift across takes.
             'apad',
         ]
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(source)]
+        duration_ms = self._duration_ms(source)
+        end_ms = min(duration_ms, int(trim_end_ms)) if trim_end_ms else duration_ms
+        output_duration_ms = max(1, end_ms - max(0, int(trim_start_ms or 0)))
         command.extend([
             '-vf', ','.join(video_filters),
             '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264',
             '-preset', settings.EXTERNAL_MEDIA_PROXY_PRESET,
-            '-crf', str(crf),
+            '-crf', str(crf), '-g', str(fps * 2), '-keyint_min', str(fps * 2),
             '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', f'{audio_bitrate}k',
             # Every proxy has a zero-based, 48 kHz audio timeline.  This makes the
             # proxy reliable for analysis and prevents timestamp drift when it is
@@ -2543,7 +2597,8 @@ class VideoAssemblyService:
             # which is not enough for VFR phone recordings after CFR video
             # normalization. 1000 keeps speech locked to the 30 fps clock.
             '-af', ','.join(audio_filters),
-            '-ar', '48000', '-ac', '2', '-shortest', '-avoid_negative_ts', 'disabled',
+            '-ar', '48000', '-ac', '2', '-t', f'{output_duration_ms / 1000:.3f}',
+            '-shortest', '-avoid_negative_ts', 'disabled',
             '-movflags', '+faststart', str(destination),
         ])
         self.runner.run(command)
@@ -2558,6 +2613,7 @@ class VideoAssemblyService:
         proxy_height = self._even(proxy_width * height / width)
         return SimpleNamespace(width=proxy_width, height=proxy_height)
 
+    @profiled('normalization')
     def _normalize(self, *args, **kwargs):
         from .render_cache import digest_file
         cache = self._render_checkpoints()
@@ -2702,8 +2758,9 @@ class VideoAssemblyService:
             # every source passes through before concat. A VFR upload converted
             # to 30 fps otherwise retains timestamps that make speech drift.
             '-af', ','.join([
-                *self._timeline_trim_filters(trim_start_ms, trim_end_ms, 'atrim'),
-                'aresample=async=1000:first_pts=0', 'apad',
+                *(self._audio_timeline_filters(source, trim_start_ms, trim_end_ms)
+                  if has_audio else self._timeline_trim_filters(trim_start_ms, trim_end_ms, 'atrim')),
+                'apad',
             ]),
             '-ar', '48000', '-ac', '2', '-colorspace', 'bt709', '-color_primaries', 'bt709',
             '-color_trc', 'bt709', '-shortest', '-avoid_negative_ts', 'disabled', str(destination),
@@ -2737,13 +2794,15 @@ class VideoAssemblyService:
             raise ExternalMediaError('Não foi possível identificar a duração do vídeo.') from exc
 
     def _effective_duration_ms(self, source_item):
+        if source_item.timeline_duration_ms is not None:
+            return max(1, int(source_item.timeline_duration_ms))
         duration = self._duration_ms(source_item.path)
         start = max(0, int(source_item.trim_start_ms or 0))
         end = int(source_item.trim_end_ms) if source_item.trim_end_ms else duration
         end = min(duration, max(start + 1, end))
         return max(1, end - start)
 
-    def _video_dimensions(self, source):
+    def _video_dimensions(self, source, *, display_aspect=False):
         # Mobile/Reels uploads are frequently MOV/HEVC or MP4 files with their
         # metadata atom at the end of a large object. Give ffprobe enough data to
         # identify the stream and use JSON instead of the locale/format-sensitive
@@ -2751,8 +2810,10 @@ class VideoAssemblyService:
         output = self.runner.run([
             settings.FFPROBE_BINARY, '-v', 'error', '-probesize', '50M', '-analyzeduration', '50M',
             '-select_streams', 'v:0',
-            '-show_entries', 'stream=width,height:stream_tags=rotate:stream_side_data=rotation',
-            '-of', 'json',
+            # Older ffprobe versions do not expose stream_side_data as a
+            # selectable section. Full stream JSON includes display matrices
+            # across versions without probing every packet or frame.
+            '-show_streams', '-of', 'json',
             FFmpegRunner.input_arg(source),
         ])
         try:
@@ -2776,6 +2837,17 @@ class VideoAssemblyService:
                 rotation = int(round(float(rotation or 0))) % 360
             except (TypeError, ValueError):
                 rotation = 0
+            if display_aspect:
+                # Apply sample aspect ratio to the encoded horizontal axis
+                # before accounting for the display matrix rotation.
+                from fractions import Fraction
+                try:
+                    sar = Fraction(str(stream.get('sample_aspect_ratio') or '1:1').replace(':', '/'))
+                    if sar <= 0:
+                        sar = Fraction(1, 1)
+                except (ValueError, ZeroDivisionError):
+                    sar = Fraction(1, 1)
+                width = max(2, round(width * sar))
             if rotation in {90, 270}:
                 width, height = height, width
             return width, height
@@ -2818,6 +2890,30 @@ class VideoAssemblyService:
                 options.append(f'end={max(start_ms + 1, end_ms) / 1000:.3f}')
             filters.append(f"{filter_name}={':'.join(options)}")
             filters.append(reset)
+        return filters
+
+    def _audio_timeline_filters(self, source, trim_start_ms=0, trim_end_ms=None):
+        output = self.runner.run([
+            settings.FFPROBE_BINARY, '-v', 'error', '-show_entries',
+            'stream=codec_type,start_time', '-of', 'json', FFmpegRunner.input_arg(source),
+        ])
+        try:
+            streams = json.loads(output).get('streams') or []
+            video = next(stream for stream in streams if stream.get('codec_type') == 'video')
+            audio = next((stream for stream in streams if stream.get('codec_type') == 'audio'), None)
+            offset = float(audio.get('start_time') or 0) - float(video.get('start_time') or 0) if audio else 0
+            if not math.isfinite(offset):
+                raise ValueError('invalid stream start time')
+        except (ValueError, TypeError, StopIteration, json.JSONDecodeError) as exc:
+            raise ExternalMediaError('Não foi possível identificar os timestamps das faixas de mídia.') from exc
+        filters = [f'asetpts=PTS-STARTPTS+({offset:.6f})/TB', 'aresample=async=1000:first_pts=0']
+        start_ms = max(0, int(trim_start_ms or 0))
+        end_ms = int(trim_end_ms) if trim_end_ms else None
+        if start_ms or end_ms is not None:
+            bounds = [f'start={start_ms / 1000:.3f}']
+            if end_ms is not None:
+                bounds.append(f'end={max(start_ms + 1, end_ms) / 1000:.3f}')
+            filters.extend([f"atrim={':'.join(bounds)}", f'asetpts=PTS-{start_ms / 1000:.3f}/TB'])
         return filters
 
     def _consistent_portrait_body_plans(self, analysis_sources, output_width, output_height, config):
@@ -2953,7 +3049,7 @@ class ExternalMediaProjectPipeline:
                 if wants_subtitles:
                     self._update(project, ExternalMediaProject.Status.ASSEMBLING, 10, 'Preparando seus vídeos')
                     assembly_sources = self._create_proxies(
-                        sources, workdir,
+                        sources, workdir, project=project,
                         on_progress=lambda completed, total: self._update(
                             project,
                             ExternalMediaProject.Status.ASSEMBLING,
@@ -3308,11 +3404,67 @@ class ExternalMediaProjectPipeline:
         state.apply()
         project.save(update_fields=['configuration', 'update_at'])
 
-    def _create_proxies(self, sources, workdir, on_progress=None):
+    def _create_proxies(self, sources, workdir, on_progress=None, *, project=None):
         proxies = []
+        source_fields = {}
+        shared_profile = None
+        if project and self._source_manifest:
+            try:
+                from .preview import ProjectProxyService
+                profile = ProjectProxyService._profile(project)
+                # A reused source must have exactly the recipe used by this
+                # preparation step; a different profile remains a cache miss.
+                if (int(profile.max_width or settings.EXTERNAL_MEDIA_PROXY_WIDTH) == settings.EXTERNAL_MEDIA_PROXY_WIDTH
+                        and int(profile.fps or 30) == 30
+                        and int(profile.video_crf or settings.EXTERNAL_MEDIA_PROXY_CRF) == settings.EXTERNAL_MEDIA_PROXY_CRF
+                        and int(profile.audio_bitrate_kbps or 96) == 96):
+                    shared_profile = profile
+                    source_fields = {str(item['id']): item for item in self._source_manifest.get('sources', [])}
+            except Exception:
+                logger.warning('shared_analysis_proxy_configuration_unavailable', exc_info=True)
         try:
             for index, source in enumerate(sources):
                 source_item = VideoAssemblyService._coerce_source(source)
+                # A trimmed source is intentionally re-encoded: applying trim
+                # before or after CFR conversion can shift boundaries by a frame.
+                reused_source = None
+                if shared_profile and not source_item.trim_start_ms and source_item.trim_end_ms is None:
+                    try:
+                        from .source_proxies import SharedSourceProxyService
+                        manifest_item = source_fields.get(str(source_item.label))
+                        if manifest_item:
+                            field = SourceManifestBuilder.resolve_field(project, manifest_item)
+                            source_matches = (
+                                isinstance(source_item.path, RemoteMediaSource)
+                                and source_item.path.storage_name == field.name
+                            ) or (
+                                not isinstance(source_item.path, RemoteMediaSource)
+                                and Path(source_item.path).resolve() == Path(field.path).resolve()
+                            )
+                            if source_matches:
+                                shared = SharedSourceProxyService.resolve(field, shared_profile, project.public_id,
+                                    project_id=project.pk, operation='project-run')
+                                proxy_input = self.storage.ffmpeg_input(shared.file)
+                                reused_source = AssemblySource(
+                                    proxy_input, label=source_item.label, block_id=source_item.block_id,
+                                    block_key=source_item.block_key, block_name=source_item.block_name,
+                                    skip_extra_processing=source_item.skip_extra_processing,
+                                    remove_background_voice=source_item.remove_background_voice,
+                                    trim_start_ms=0, trim_end_ms=None,
+                                )
+                    except Exception:
+                        # Preserve the old path if identity, storage or the
+                        # shared-cache service is unavailable.
+                        logger.warning('shared_analysis_proxy_reuse_unavailable', exc_info=True)
+                        if settings.USE_S3:
+                            # Do not turn an origin-version or conditional-read
+                            # failure into an unpinned remote input.
+                            raise
+                if reused_source is not None:
+                    proxies.append(reused_source)
+                    if on_progress:
+                        on_progress(index + 1, len(sources))
+                    continue
                 proxy = workdir / f'proxy_{index:03d}.mp4'
                 self.assembly.create_proxy(
                     source_item.path,
@@ -3338,6 +3490,10 @@ class ExternalMediaProjectPipeline:
                     trim_start_ms=0,
                     trim_end_ms=None,
                     temporary_storage_name=temporary_name,
+                    timeline_duration_ms=(
+                        max(1, source_item.trim_end_ms - source_item.trim_start_ms)
+                        if source_item.trim_end_ms is not None else None
+                    ),
                 ))
                 if on_progress:
                     on_progress(index + 1, len(sources))
@@ -3474,6 +3630,8 @@ class ExternalMediaProjectPipeline:
 
     def _prepare_final_master(self, project, workdir):
         revision = project.approved_timeline_revision or project.current_timeline_revision
+        from .person_composition import require_masks_for_export
+        cutout_masks = require_masks_for_export(project, revision)
         assembled, music_path, source_intervals, preflight_report = self._assemble_revision_base(project, workdir, revision)
         version = project_editor_settings(project)
         configuration = project.configuration or {}
@@ -3617,22 +3775,6 @@ class ExternalMediaProjectPipeline:
                         project.public_id, expected_duration_ms, timing_report.metrics.get('duration_ms'))
             timing_report.require_ok()
         brolls = list((revision.timeline if revision else {}).get('brolls') or [])
-        if brolls:
-            self._update(project, ExternalMediaProject.Status.PROCESSING, 88, 'Aplicando B-rolls')
-            broll_output = workdir / 'project_master_broll.mp4'
-            metadata = RenderService(self.assembly.runner).probe_video(final_path)
-            canvas_width = version.preset.width or metadata.width or 1920
-            canvas_height = version.preset.height or metadata.height or 1080
-            with timed_step('render_timeline_broll', count=len(brolls)):
-                with self.storage.staged_processing_input(
-                    final_path, f'project-{project.public_id}-broll',
-                ) as processing_input:
-                    final_path = BrollRenderService(
-                        self.assembly.runner, self.storage,
-                    ).apply(
-                        project, processing_input, broll_output, brolls,
-                        canvas_width, canvas_height, duration_ms=expected_duration_ms,
-                    )
         overlays = list((revision.timeline if revision else {}).get('overlays') or [])
         if not revision:
             from .overlays import OverlayTimelineService
@@ -3647,21 +3789,104 @@ class ExternalMediaProjectPipeline:
                 if item.get('block_id')
             ]
             overlays = OverlayTimelineService.compose(project, overlay_clips, expected_duration_ms)
-        if overlays:
+
+        # A staged input may have been removed from local scratch. Keep its
+        # temporary S3 object until the pass actually replaces the input.
+        def apply_visual_pass(path, namespace, render):
+            if not cutout_masks:
+                with self.storage.staged_processing_input(path, namespace) as processing_input:
+                    return render(processing_input)
+            retained = list(getattr(path, 'retained_temporary_names', ()))
+            processing_input, staged_name = (
+                self.storage.stage_temporary(path, namespace) if isinstance(path, Path) else (path, None)
+            )
+            if staged_name:
+                retained.append(staged_name)
+            result = None
+            try:
+                result = render(processing_input)
+                if result is processing_input and retained:
+                    result.retained_temporary_names = tuple(retained)
+                return result
+            finally:
+                if result is not processing_input:
+                    for name in retained:
+                        self.storage.delete_temporary(name)
+
+        def compose_brolls(path, items, suffix=""):
+            if not items:
+                return path
+            self._update(project, ExternalMediaProject.Status.PROCESSING, 88, 'Aplicando B-rolls')
+            metadata = RenderService(self.assembly.runner).probe_video(path)
+            canvas_width = version.preset.width or metadata.width or 1920
+            canvas_height = version.preset.height or metadata.height or 1080
+            with timed_step('render_timeline_broll', count=len(items)):
+                return apply_visual_pass(path, f'project-{project.public_id}-broll', lambda input_path:
+                    BrollRenderService(self.assembly.runner, self.storage).apply(
+                        project, input_path, workdir / f'project_master_broll{suffix}.mp4',
+                        items, canvas_width, canvas_height, duration_ms=expected_duration_ms,
+                    ))
+
+        def compose_overlays(path, items, suffix=""):
+            if not items:
+                return path
             from .overlays import OverlayRenderService
 
             self._update(project, ExternalMediaProject.Status.PROCESSING, 89, 'Aplicando elementos visuais')
-            overlay_output = workdir / 'project_master_overlays.mp4'
-            metadata = RenderService(self.assembly.runner).probe_video(final_path)
+            metadata = RenderService(self.assembly.runner).probe_video(path)
             canvas_width = version.preset.width or metadata.width or 1920
             canvas_height = version.preset.height or metadata.height or 1080
-            with timed_step('render_timeline_overlays', count=len(overlays)):
-                with self.storage.staged_processing_input(
-                    final_path, f'project-{project.public_id}-overlays',
-                ) as processing_input:
-                    final_path = OverlayRenderService(self.assembly.runner).apply(
-                        processing_input, overlay_output, overlays, canvas_width, canvas_height, workdir,
-                    )
+            with timed_step('render_timeline_overlays', count=len(items)):
+                return apply_visual_pass(path, f'project-{project.public_id}-overlays', lambda input_path:
+                    OverlayRenderService(self.assembly.runner).apply(
+                        input_path, workdir / f'project_master_overlays{suffix}.mp4',
+                        items, canvas_width, canvas_height, workdir,
+                    ))
+
+        def compose_depth(original, composition, rear_brolls, rear_overlays):
+            # Front and rear share the same original-backed master. The rear
+            # service may move its input onto S3 to free scratch, so stage it
+            # here once and keep that object through foreground restoration.
+            temp_names = list(getattr(original, 'retained_temporary_names', ()))
+            source, staged_name = (
+                self.storage.stage_temporary(original, f'project-{project.public_id}-depth-source')
+                if isinstance(original, Path) else (original, None)
+            )
+            if staged_name:
+                temp_names.append(staged_name)
+            if temp_names:
+                # Prevent the rear pass from releasing this shared input.
+                source.retained_temporary_names = ()
+            result = None
+            try:
+                behind = compose_overlays(compose_brolls(source, rear_brolls, '_behind'), rear_overlays, '_behind')
+                if behind is source:
+                    result = source
+                    if temp_names:
+                        result.retained_temporary_names = tuple(temp_names)
+                    return result
+                canvas = RenderService(self.assembly.runner).probe_video(source)
+                with timed_step('render_person_depth', count=len(composition)):
+                    result = apply_visual_pass(behind, f'project-{project.public_id}-depth-background',
+                        lambda input_path: restore_foreground(self.assembly.runner, input_path, source,
+                            workdir / 'project_master_depth.mp4', composition, canvas.width, canvas.height))
+                    return result
+            finally:
+                if result is not source:
+                    for name in temp_names:
+                        self.storage.delete_temporary(name)
+
+        if cutout_masks:
+            from .person_composition import placements, restore_foreground, split_depth
+            timeline = revision.timeline
+            composition = list(placements(timeline, cutout_masks, source_intervals or (),
+                                          getattr(self.assembly, 'last_reframe_plans', ())))
+            if composition:
+                rear_brolls, brolls = split_depth(timeline, 'broll', brolls)
+                rear_overlays, overlays = split_depth(timeline, 'overlay', overlays)
+                if rear_brolls or rear_overlays:
+                    final_path = compose_depth(final_path, composition, rear_brolls, rear_overlays)
+        final_path = compose_overlays(compose_brolls(final_path, brolls), overlays)
         silent_mix = {'allow_silence': True} if getattr(project, 'is_free', False) else {}
         quality_report = self.quality.validate_media(
             final_path,
@@ -4441,6 +4666,12 @@ class ExternalMediaPipeline:
                         self._transcription_language(job),
                         preserve_disfluencies=preserve_disfluencies,
                     )
+                    if project and any(item.granularity != 'word' for item in detailed):
+                        cached_words = cached_project_transcript(
+                            project, self._transcription_language(job),
+                            source=video_path, allow_partial=True,
+                        ) or []
+                        detailed = self.transcription.recover_cached_words(detailed, cached_words)
                 # Off-context detection reasons about the raw, un-edited transcript
                 # (same timeline as the freshly assembled master) so its suggested
                 # cuts line up with `remove_segment` operations at final render.
@@ -4462,6 +4693,23 @@ class ExternalMediaPipeline:
                 segments = self.transcription.group_for_subtitles(detailed, boundaries)
                 self._update(job, ExternalMediaJob.Status.GENERATING_SUBTITLES, 52, 'Sincronizando as legendas')
                 source_track = self._save_source_track(job, segments)
+                if project and not source_track.human_reviewed:
+                    ambiguous = [
+                        item for item in detailed
+                        if item.granularity != 'word'
+                        and any(item.start_ms < boundary < item.end_ms for boundary in boundaries)
+                    ]
+                    review_cues = [
+                        {'index': index, 'text': segment.text, 'start_ms': segment.start_ms, 'end_ms': segment.end_ms}
+                        for index, segment in enumerate(segments, 1)
+                        if any(segment.text == item.text and segment.start_ms >= item.start_ms
+                               and segment.end_ms <= item.end_ms for item in ambiguous)
+                    ]
+                    project.configuration = {
+                        **(project.configuration or {}),
+                        'caption_timing_review': {'job_id': job.pk, 'cues': review_cues},
+                    }
+                    project.save(update_fields=['configuration', 'update_at'])
                 targets = [language for language in job.output_languages if language != job.original_language]
                 for index, language in enumerate(targets):
                     progress = 58 + round((index / max(1, len(targets))) * 22)
@@ -4643,13 +4891,17 @@ class ExternalMediaPipeline:
         if not project:
             return []
         ranges = (project.configuration or {}).get('block_ranges') or []
-        boundaries = {
-            int(item.get('end_ms') or 0)
-            for item in ranges
+        valid = [
+            item for item in ranges
             if int(item.get('end_ms') or 0) > int(item.get('start_ms') or 0)
-        }
-        boundaries.discard(0)
-        return sorted(boundaries)
+        ]
+        boundaries = []
+        for left, right in zip(valid, valid[1:]):
+            left_identity = (left.get('block_id'), left.get('block_key'))
+            right_identity = (right.get('block_id'), right.get('block_key'))
+            if left_identity != right_identity or left_identity == (None, None):
+                boundaries.append(int(left['end_ms']))
+        return sorted(set(boundaries))
 
     @staticmethod
     def _transcription_language(job):

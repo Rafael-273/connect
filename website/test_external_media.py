@@ -1928,7 +1928,7 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertNotContains(response, 'Escolha a trilha pelo número')
         self.assertNotContains(response, 'prompt(')
 
-    def test_finished_project_preview_uses_continuous_master_until_manual_framing(self):
+    def test_finished_project_preview_uses_source_proxies(self):
         project = self.make_project()
         job = self.make_job()
         media = ProjectBlockMedia.objects.create(
@@ -1951,10 +1951,10 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         response = self.client.get(reverse('external_media_project_preview', args=[project.public_id]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertIsNotNone(response.context['timeline']['review_master_url'])
+        self.assertIsNone(response.context['timeline']['review_master_url'])
         self.assertEqual(response.context['timeline']['sequence']['duration_ms'], 2000)
 
-    def test_revision_proxy_status_exposes_a_failed_continuous_preview(self):
+    def test_revision_proxy_status_uses_source_after_failed_continuous_preview(self):
         project = self.make_project()
         project.configuration = {
             'source_manifest': {'schema': 'connect.source_manifest.v1', 'sources': []},
@@ -1978,12 +1978,11 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            'status': 'ERROR', 'revision': revision.revision,
-            'error': 'Áudio do proxy não inicia sincronizado.',
+            'status': 'SOURCE', 'revision': revision.revision,
         })
 
     @patch('website.external_media.preview.TimelineRevisionService._enqueue_timeline_review_proxy', return_value=True)
-    def test_retry_revision_proxy_marks_it_pending_before_enqueueing(self, enqueue):
+    def test_retry_revision_proxy_uses_source_without_enqueueing(self, enqueue):
         project = self.make_project()
         job = self.make_job()
         profile = ProjectProxyService._profile(project)
@@ -2009,11 +2008,10 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['status'], 'PENDING')
+        self.assertEqual(response.json()['status'], 'SOURCE')
         proxy.refresh_from_db()
-        self.assertEqual(proxy.status, ProjectSourceProxy.Status.PENDING)
-        self.assertEqual(proxy.error_message, '')
-        enqueue.assert_called_once_with(project.pk, revision.pk)
+        self.assertEqual(proxy.status, ProjectSourceProxy.Status.ERROR)
+        enqueue.assert_not_called()
 
     def test_revision_proxy_claim_reuses_active_lease_and_recovers_stale_lease(self):
         project = self.make_project()
@@ -3973,6 +3971,38 @@ class TranscriptionGroupingTests(SimpleTestCase):
         self.assertEqual(cues[1].text, 'Vamos começar')
         self.assertEqual(cues[1].start_ms, 950)
 
+    def test_crossing_word_is_shown_once_within_assigned_block(self):
+        words = [
+            TranscriptionSegment(700, 900, 'primeira', 'word'),
+            TranscriptionSegment(950, 1120, 'agora', 'word'),
+            TranscriptionSegment(1180, 1300, 'segunda', 'word'),
+        ]
+        cues = TranscriptionService.group_for_subtitles(words, block_boundaries_ms=[1000])
+        self.assertEqual([(cue.start_ms, cue.end_ms, cue.text) for cue in cues], [
+            (700, 900, 'primeira'), (1000, 1300, 'agora segunda'),
+        ])
+
+    def test_internal_take_boundary_does_not_split_block(self):
+        job = SimpleNamespace(project=SimpleNamespace(configuration={'block_ranges': [
+            {'start_ms': 0, 'end_ms': 1000, 'block_id': 1, 'block_key': 'a'},
+            {'start_ms': 1000, 'end_ms': 2000, 'block_id': 1, 'block_key': 'a'},
+            {'start_ms': 2000, 'end_ms': 3000, 'block_id': 2, 'block_key': 'b'},
+        ]}))
+        self.assertEqual(ExternalMediaPipeline._block_boundaries_ms(job), [2000])
+
+    def test_cached_words_replace_only_complete_matching_segments(self):
+        segments = [
+            TranscriptionSegment(100, 900, 'Bom dia!', 'segment'),
+            TranscriptionSegment(1000, 1800, 'Outra frase', 'segment'),
+        ]
+        words = [
+            TranscriptionSegment(120, 300, 'Bom', 'word'),
+            TranscriptionSegment(350, 800, 'dia!', 'word'),
+            TranscriptionSegment(1100, 1500, 'Outra', 'word'),
+        ]
+        result = TranscriptionService.recover_cached_words(segments, words)
+        self.assertEqual(result, words[:2] + segments[1:])
+
     def test_group_for_subtitles_ignores_boundaries_far_from_any_word(self):
         words = [
             TranscriptionSegment(0, 300, 'Bom', 'word'),
@@ -3982,10 +4012,10 @@ class TranscriptionGroupingTests(SimpleTestCase):
         self.assertEqual(len(cues), 1)
         self.assertEqual(cues[0].text, 'Bom dia')
 
-    def test_group_for_subtitles_keeps_segment_level_transcripts_untouched(self):
+    def test_group_for_subtitles_keeps_segment_text_inside_assigned_block(self):
         segments = [TranscriptionSegment(0, 900, 'Bom dia igreja', 'segment')]
         cues = TranscriptionService.group_for_subtitles(segments, block_boundaries_ms=[400])
-        self.assertEqual(cues, segments)
+        self.assertEqual(cues, [TranscriptionSegment(400, 900, 'Bom dia igreja', 'segment')])
 
     def test_subtitles_exclude_items_that_touch_an_intact_block(self):
         items = [
@@ -4009,7 +4039,7 @@ class TranscriptionGroupingTests(SimpleTestCase):
             ],
         }))
         boundaries = ExternalMediaPipeline._block_boundaries_ms(job)
-        self.assertEqual(boundaries, [1000, 2500])
+        self.assertEqual(boundaries, [1000])
 
     def test_block_boundaries_ms_returns_empty_without_project(self):
         job = SimpleNamespace(project=None)
@@ -4255,6 +4285,10 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
         runner = Mock()
         service = VideoAssemblyService(runner=runner)
         service._video_dimensions = Mock(return_value=(1920, 1080))
+        service._duration_ms = Mock(return_value=10000)
+        service._audio_timeline_filters = Mock(return_value=[
+            'asetpts=PTS-STARTPTS', 'atrim=start=1.250:end=8.250', 'asetpts=PTS-STARTPTS',
+        ])
 
         service.create_proxy(Path('/tmp/take.mov'), Path('/tmp/proxy.mp4'), 1250, 8250)
 
@@ -4308,6 +4342,10 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
         service = VideoAssemblyService(runner=runner)
 
         self.assertEqual(service._video_dimensions(Path('/tmp/phone.mov')), (1080, 1920))
+        self.assertIn('-show_streams', runner.run.call_args.args[0])
+        self.assertNotIn('stream_side_data=rotation', runner.run.call_args.args[0])
+        service._duration_ms = Mock(return_value=1000)
+        service._audio_timeline_filters = Mock(return_value=['asetpts=PTS-STARTPTS'])
         service.create_proxy(Path('/tmp/phone.mov'), Path('/tmp/proxy.mp4'))
 
         command = runner.run.call_args.args[0]
@@ -5754,6 +5792,7 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
         with patch.object(VideoAssemblyService, '_duration_ms', return_value=1000), \
                 patch.object(VideoAssemblyService, '_has_audio', return_value=True), \
                 patch.object(VideoAssemblyService, '_video_dimensions', return_value=(1920, 1080)), \
+                patch.object(VideoAssemblyService, '_audio_timeline_filters', return_value=['asetpts=PTS-STARTPTS']), \
                 patch.object(AutoReframeService, 'analyze') as analyze:
             service = VideoAssemblyService(runner=runner)
             service.assemble(
@@ -5789,6 +5828,7 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
         with patch.object(VideoAssemblyService, '_duration_ms', return_value=2300), \
                 patch.object(VideoAssemblyService, '_has_audio', return_value=True), \
                 patch.object(VideoAssemblyService, '_video_dimensions', return_value=(1920, 1080)), \
+                patch.object(VideoAssemblyService, '_audio_timeline_filters', return_value=['asetpts=PTS-STARTPTS']), \
                 patch.object(AutoReframeService, 'analyze') as analyze:
             service = VideoAssemblyService(runner=runner)
             service.assemble(

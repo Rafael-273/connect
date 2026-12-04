@@ -22,6 +22,14 @@ test('index agrees with a full scan of a large timeline including long overlays'
     for(let time=0;time<800000;time+=3741)assert.deepEqual(index.at(time),items.filter(item=>item.start_ms<=time&&time<item.end_ms));
 });
 
+test('long-lived overlapping items preserve order and half-open ends beyond the short scan',()=>{
+    const long={id:'long',start_ms:0,end_ms:1000000};
+    const items=[long,...Array.from({length:1000},(_,id)=>({id,start_ms:id*10,end_ms:id*10+5}))];
+    const index=new IntervalIndex(items);
+    for(const time of [0,5000,5005,9990,9995,1000000])
+        assert.deepEqual(index.at(time),items.filter(item=>item.start_ms<=time&&time<item.end_ms));
+});
+
 class Parent {
     constructor(nodes){this.nodes=nodes;this.writes=0;this.sync()}
     sync(){this.firstChild=this.nodes[0]||null;this.nodes.forEach((node,index)=>node.nextSibling=this.nodes[index+1]||null)}
