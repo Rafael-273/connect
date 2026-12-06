@@ -365,6 +365,34 @@ class SegmentationAdmissionTests(EditorFixture, TransactionTestCase):
 
 
 class SegmentationCompositionTests(SimpleTestCase):
+    @skipUnless(shutil.which(settings.FFMPEG_BINARY), 'FFmpeg unavailable')
+    def test_mask_extends_only_one_missing_frame_after_clean_decode(self):
+        import numpy as np
+        from time import monotonic
+        from website.external_media.segmentation_worker import write_mask
+
+        class Matte:
+            def reset(self):
+                pass
+
+            def frame(self, _raw, width, height):
+                return np.full((height, width), 180, dtype=np.uint8)
+
+        with TemporaryDirectory() as directory:
+            directory = Path(directory)
+            for frames in (154, 153):
+                source = directory / f'{frames}.mp4'
+                subprocess.run([settings.FFMPEG_BINARY, '-v', 'error', '-y', '-f', 'lavfi',
+                                '-i', 'color=red:s=64x64:r=30', '-frames:v', str(frames),
+                                '-c:v', 'libx264', str(source)], check=True)
+                output = directory / f'mask-{frames}.mp4'
+                if frames == 154:
+                    result = write_mask(Matte(), source, (), 0, 5200, output, (64, 64), monotonic() + 30)
+                    self.assertEqual(result['frames'], 156)
+                else:
+                    with self.assertRaisesMessage(ValueError, 'duração da máscara'):
+                        write_mask(Matte(), source, (), 0, 5200, output, (64, 64), monotonic() + 30)
+
     def test_edited_clock_overlap_and_alternate_camera(self):
         timeline = {'clips':[{'asset_id':'take','timeline_in_ms':4000,'timeline_out_ms':6000,
                              'source_in_ms':10000,'source_out_ms':14000}],

@@ -176,7 +176,7 @@ def write_mask(matte, source, options, start_ms, end_ms, output, dimensions, dea
     decode = [settings.FFMPEG_BINARY, '-nostdin', '-v', 'error', '-threads', '2', '-filter_threads', '1',
               *options, '-ss', seconds(start_ms), '-i', str(source), '-map', '0:v:0', '-an', '-sn',
               '-vf', f'tpad=stop_mode=clone:stop_duration=0.04,fps={fps}:start_time=0,scale={width}:{height}:flags=area,setsar=1',
-              '-t', seconds(end_ms - start_ms), '-frames:v', str(frames), '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
+              '-frames:v', str(frames), '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
     encode = [settings.FFMPEG_BINARY, '-nostdin', '-v', 'error', '-y', '-filter_threads', '1',
               '-f', 'rawvideo', '-pixel_format', 'gray', '-video_size', f'{width}x{height}',
               '-framerate', str(fps), '-i', 'pipe:0',
@@ -188,6 +188,7 @@ def write_mask(matte, source, options, start_ms, end_ms, output, dimensions, dea
     maximum_alpha = 0
     visible_area = 0.0
     count = 0
+    last_mask = None
     with ExitStack() as stack:
         reader = stack.enter_context(subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL))
         stack.callback(lambda: reader.kill() if reader.poll() is None else None)
@@ -212,14 +213,24 @@ def write_mask(matte, source, options, start_ms, end_ms, output, dimensions, dea
                              index, width * height * 3, len(raw), monotonic() >= deadline)
                 raise ValueError('A leitura dos quadros foi interrompida.')
             mask = matte.frame(raw, width, height)
+            last_mask = mask
             maximum_alpha = max(maximum_alpha, int(mask.max()))
             visible_area += float((mask >= 128).mean())
             writer.stdin.write(mask.tobytes())
             count = index + 1
             if count % fps == 0:
                 progress(count)
+        reader_status = reader.wait()
+        # The requested end can fall between source frames. If decoding ended
+        # cleanly exactly one frame early, extend the last mask by one frame,
+        # matching the existing last-picture padding used by the decoder.
+        if reader_status == 0 and count == frames - 1 and last_mask is not None and monotonic() < deadline:
+            writer.stdin.write(last_mask.tobytes())
+            visible_area += float((last_mask >= 128).mean())
+            count += 1
+            logger.info('person_segmentation_extended_last_mask decoded=%s expected=%s', count - 1, frames)
         writer.stdin.close()
-        reader_status, writer_status = reader.wait(), writer.wait()
+        writer_status = writer.wait()
         if reader_status or writer_status or count != frames:
             logger.error('person_segmentation_frame_count decoded=%s expected=%s decoder_exit=%s encoder_exit=%s',
                          count, frames, reader_status, writer_status)
