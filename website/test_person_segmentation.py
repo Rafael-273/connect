@@ -299,8 +299,11 @@ class SegmentationAdmissionTests(EditorFixture, TransactionTestCase):
         run = reservation.run
         ProcessingRun.objects.filter(pk=run.pk).update(dispatch_status='confirmed')
         with patch('website.external_media.segmentation_worker.storage_input', side_effect=OSError('private URL')):
-            with self.assertRaisesMessage(RuntimeError, 'Falha no processamento do recorte'):
-                run_segmentation(reservation.pk,run.intent_id)
+            with self.assertLogs('website.external_media.segmentation_worker', level='ERROR') as logs:
+                with self.assertRaisesMessage(RuntimeError, 'Falha no processamento do recorte'):
+                    run_segmentation(reservation.pk,run.intent_id)
+        self.assertIn('stage=source_input error_type=OSError', logs.output[0])
+        self.assertNotIn('private URL', '\n'.join(logs.output))
         self.assertEqual(run_segmentation(reservation.pk,run.intent_id),{'skipped':True})
         reservation.refresh_from_db()
         self.assertEqual(reservation.status,'failed')

@@ -4,6 +4,7 @@ from datetime import timedelta
 from fractions import Fraction
 import hashlib
 import json
+import logging
 import math
 from pathlib import Path
 import subprocess
@@ -22,6 +23,8 @@ from website.processing_costs.instrumentation import measure
 from .media_input import media_input_factory
 from .segmentation import ACTIVE, RECIPE, WORKER_TIMEOUT
 from .source_proxies import SharedSourceProxyService
+
+logger = logging.getLogger(__name__)
 
 
 def seconds(ms):
@@ -205,6 +208,8 @@ def write_mask(matte, source, options, start_ms, end_ms, output, dimensions, dea
             if not raw:
                 break
             if len(raw) != width * height * 3 or monotonic() >= deadline:
+                logger.error('person_segmentation_frame_incomplete frame=%s expected_bytes=%s actual_bytes=%s deadline_expired=%s',
+                             index, width * height * 3, len(raw), monotonic() >= deadline)
                 raise ValueError('A leitura dos quadros foi interrompida.')
             mask = matte.frame(raw, width, height)
             maximum_alpha = max(maximum_alpha, int(mask.max()))
@@ -214,7 +219,10 @@ def write_mask(matte, source, options, start_ms, end_ms, output, dimensions, dea
             if count % fps == 0:
                 progress(count)
         writer.stdin.close()
-        if reader.wait() or writer.wait() or count != frames:
+        reader_status, writer_status = reader.wait(), writer.wait()
+        if reader_status or writer_status or count != frames:
+            logger.error('person_segmentation_frame_count decoded=%s expected=%s decoder_exit=%s encoder_exit=%s',
+                         count, frames, reader_status, writer_status)
             raise ValueError('A duração da máscara gerada não corresponde à seleção.')
     video = probe(output)['streams'][0]
     if ((video['width'], video['height']) != dimensions or int(video['nb_frames']) != frames
@@ -241,12 +249,15 @@ def run_segmentation(reservation_id, intent_id):
 
     owned = Reservation.objects.filter(pk=reservation_id, executor=token, status='processing')
     deadline = monotonic() + WORKER_TIMEOUT - 30
+    stage = 'source_identity'
     try:
         media = reservation.media
         if not media or SharedSourceProxyService.identity(media.file) != reservation.source_identity:
             raise ValueError('O vídeo mudou antes do processamento.')
+        stage = 'source_input'
         source, options = storage_input(media.file, reservation.source_identity)
         input_kind = 'original'
+        stage = 'probe'
         with measure('segmentation_probe'):
             original = probe(source, options)['streams'][0]
             dimensions, geometry = source_geometry(original)
@@ -254,6 +265,7 @@ def run_segmentation(reservation_id, intent_id):
             if candidate:
                 source, options = candidate
                 input_kind = 'shared_proxy'
+        stage = 'model_init'
         with measure('segmentation_model_init'):
             matte = PersonMatte(settings.PERSON_SEGMENTATION_MODEL_PATH)
         with TemporaryDirectory(prefix='person-mask-') as directory:
@@ -266,15 +278,18 @@ def run_segmentation(reservation_id, intent_id):
                     reservation.masks.filter(pk=asset.pk, status='processing').update(
                         metadata={'frames': count})
 
+                stage = 'decode_infer_encode'
                 with measure('segmentation_decode_infer_encode'):
                     metadata = write_mask(matte, source, options, asset.start_ms, asset.end_ms,
                                           output, dimensions, deadline, progress)
                 if not owned.filter(deadline__gt=timezone.now()).exists():
                     raise ValueError('A reserva de processamento expirou.')
                 name = f'external_media/person-masks/{asset.source_key}/{asset.pk}-{token}.mp4'
+                stage = 'upload'
                 with measure('segmentation_upload'):
                     with output.open('rb') as handle:
                         name = asset.file.storage.save(name, File(handle))
+                stage = 'publish_mask'
                 with transaction.atomic():
                     if not owned.select_for_update().filter(deadline__gt=timezone.now()).first():
                         raise ValueError('A reserva expirou antes da publicação.')
@@ -283,6 +298,7 @@ def run_segmentation(reservation_id, intent_id):
                         metadata={**metadata, 'source_geometry': geometry, 'input_kind': input_kind},
                     )
                 output.unlink()
+        stage = 'publish_reservation'
         stats = list(reservation.masks.filter(status='ready').values('start_ms', 'end_ms', 'metadata', 'bytes'))
         with transaction.atomic():
             if not owned.select_for_update().filter(deadline__gt=timezone.now()).first():
@@ -298,7 +314,11 @@ def run_segmentation(reservation_id, intent_id):
             run.save(update_fields=['comparison_context', 'updated_at'])
             owned.update(status='ready')
         return {'reservation': reservation.pk, 'status': 'ready'}
-    except Exception:
+    except Exception as exc:
+        # Exception messages and tracebacks can contain signed media URLs or
+        # HTTP headers. Log only a fixed stage and exception class for diagnosis.
+        logger.error('person_segmentation_failed reservation=%s stage=%s error_type=%s',
+                     reservation_id, stage, type(exc).__name__)
         with transaction.atomic():
             if owned.select_for_update().first():
                 error = 'Não foi possível gerar a máscara para este intervalo.'
