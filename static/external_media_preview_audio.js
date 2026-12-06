@@ -129,7 +129,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
                 return;
             }
             const target = position.active ? position.active.find(item => item.index === index).local : index === position.index ? position.local : (position.nextLocal ?? Math.max(0, position.local - this.duration(index) + position.overlap));
-            if (Math.abs(channel.currentTime - target) > (force ? .025 : .55)) channel.currentTime = target;
+            if (Math.abs(channel.currentTime - target) > (force ? .025 : .12)) channel.currentTime = target;
             if (this.isPlaying && channel.paused) channel.play().catch(() => {});
         });
     }

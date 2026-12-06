@@ -21,6 +21,14 @@ test('scheduled preview uses real handles, equal power and source sync across se
     }
     c.sync(config,4000);assert.ok(Math.abs(c.channels[0].volume-.5/Math.sqrt(2))<1e-10);
 });
+test('preview corrects soundtrack drift without seeking for small clock differences',()=>{
+    const {controller:c,config}=setup();
+    c.sync(config,1000,{force:true});
+    c.channels[0].currentTime=1.08;c.sync(config,1000);
+    assert.equal(c.channels[0].currentTime,1.08);
+    c.channels[0].currentTime=1.2;c.sync(config,1000);
+    assert.equal(c.channels[0].currentTime,1);
+});
 test('duration edits preserve loaded channels; removal restores the hard cut immediately',()=>{
     const {controller:c,config}=setup(),channels=[...c.channels];
     config.tracks[1].audio_transition.duration_ms=1000;c.configure(config);c.sync(config,4000);
@@ -166,6 +174,24 @@ test('keyboard cut targets the selected music clip instead of cutting the video'
     context.inspectorSelection={kind:'video',id:'take'};context.splitSelectedAtPlayhead();
     assert.deepEqual(calls[1],['video',6000]);
     assert.match(html,/if\(modified&&key==='k'\)\{event.preventDefault\(\);splitSelectedAtPlayhead\(\);return\}/);
+});
+
+test('cutting a legacy music clip preserves source position and the following transition',async()=>{
+    const html=fs.readFileSync(path.join(__dirname,'../../templates/member/external_media/preview.html'),'utf8');
+    const source=html.slice(html.indexOf('    async function splitMusicClip('),html.indexOf('    function splitSelectedAtPlayhead('));
+    const tracks=[{clip_id:'legacy-7',track_id:7,start_ms:1000,end_ms:9000,source_in_ms:500,volume:.5},
+        {clip_id:'next',track_id:8,start_ms:9000,end_ms:12000,audio_transition:{type:'CONSTANT_POWER',from_clip_id:'legacy-7',duration_ms:1000}}];
+    let saved,local,flushed=false;
+    const context=vm.createContext({editorPersistence:{flushScheduled:()=>{flushed=true}},snapToFrame:x=>x,
+        currentMusicTracks:()=>structuredClone(tracks),applyLocalMusicTracks:value=>{local=structuredClone(value)},
+        api:async(_url,payload)=>{saved=structuredClone(payload.tracks);return {}},applyTimeline:()=>{},alert:()=>{throw Error('unexpected error')},renderEditorTimeline:()=>{}});
+    vm.runInContext(source,context);await context.splitMusicClip('legacy-7',5000);
+    assert.equal(flushed,true);assert.equal(saved.length,3);
+    assert.equal(saved[0].end_ms,5000);assert.equal(saved[1].start_ms,5000);
+    assert.equal(saved[1].source_in_ms,4500);assert.equal(saved[1].volume,.5);
+    assert.equal(saved[2].audio_transition.from_clip_id,saved[1].clip_id);
+    assert.deepEqual(local,saved);
+    assert.match(html,/clipId:track\.clip_id\|\|`legacy-\$\{track\.id\}`/);
 });
 
 test('deleting one cut removes only its clip and dependent transition, preserving other music timing and gain',async()=>{
