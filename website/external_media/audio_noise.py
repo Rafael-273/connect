@@ -218,6 +218,12 @@ class FFmpegAfftdnProvider:
     def __init__(self, runner=None):
         self.runner = runner or FFmpegRunner()
 
+    @staticmethod
+    def timing_preserving_filter(nr):
+        # afftdn shifts the signal by 25 ms without advancing its timestamps.
+        # Pad before filtering to flush the last samples, then remove the delay.
+        return f'apad=pad_dur=0.025,afftdn=nf=-25:nr={nr}:nt=w,atrim=start=0.025,asetpts=PTS-0.025/TB'
+
     def reduce(
         self,
         input_path: Path,
@@ -228,7 +234,7 @@ class FFmpegAfftdnProvider:
         end_ms: int | None = None,
     ):
         nr = self.STRENGTH_NR.get(strength, self.STRENGTH_NR[ReductionStrength.LIGHT])
-        audio_filter = f'afftdn=nf=-25:nr={nr}:nt=w'
+        audio_filter = self.timing_preserving_filter(nr)
         if start_ms is not None and end_ms is not None and end_ms > start_ms:
             start_s = max(0, start_ms / 1000)
             end_s = end_ms / 1000
@@ -657,7 +663,7 @@ class AudioCleanupService:
         # the original timestamp and duration exactly intact.
         filter_complex = (
             f'[0:a]atrim=0:{start_s},asetpts=PTS-STARTPTS[head];'
-            f'[0:a]atrim={start_s}:{end_s},asetpts=PTS-STARTPTS,afftdn=nf=-25:nr={nr}:nt=w[body];'
+            f'[0:a]atrim={start_s}:{end_s},asetpts=PTS-STARTPTS,{FFmpegAfftdnProvider.timing_preserving_filter(nr)}[body];'
             f'[0:a]atrim={end_s}:{duration_s},asetpts=PTS-STARTPTS[tail];'
             '[head][body][tail]concat=n=3:v=0:a=1,aresample=async=1:first_pts=0[aout]'
         )
@@ -681,7 +687,8 @@ class AudioCleanupService:
         DiskCapacityGuard.require_capacity(max(audio_bytes * 2, audio_bytes + video_size) + 1024 * 1024, Path(wav_path).parent)
         self.runner.run([
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(media_path),
-            '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le', '-rf64', 'auto', str(wav_path),
+            '-vn', '-af', 'aresample=48000:async=1:first_pts=0',
+            '-ac', '2', '-ar', '48000', '-c:a', 'pcm_f32le', '-rf64', 'auto', str(wav_path),
         ])
 
     def _mux_audio(self, video_path, audio_path, output_path):

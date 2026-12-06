@@ -7382,6 +7382,24 @@ Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,TESTE
 
 
 class AudioNoiseCleanupUnitTests(SimpleTestCase):
+    def test_noise_reduction_keeps_the_audio_sample_aligned_with_the_picture(self):
+        import array
+        import shutil
+        from website.external_media.audio_noise import FFmpegAfftdnProvider
+
+        if not shutil.which(settings.FFMPEG_BINARY):
+            self.skipTest('FFmpeg is required to measure filter latency')
+        result = subprocess.check_output([
+            settings.FFMPEG_BINARY, '-v', 'error', '-f', 'lavfi',
+            '-i', r'aevalsrc=if(eq(n\,4800)\,0.8\,0):s=48000:d=0.5',
+            '-af', FFmpegAfftdnProvider.timing_preserving_filter(8),
+            '-f', 'f32le', '-',
+        ], timeout=15)
+        samples = array.array('f')
+        samples.frombytes(result)
+        self.assertEqual(len(samples), 24000)
+        self.assertEqual(max(range(len(samples)), key=lambda i: abs(samples[i])), 4800)
+
     def test_cleanup_keeps_remote_input_when_all_local_suggestions_fail(self):
         service = AudioCleanupService()
         decision = NoiseReductionDecision(

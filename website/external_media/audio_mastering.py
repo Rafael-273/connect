@@ -121,7 +121,7 @@ class AudioMasteringService:
         filters.append(self._loudnorm_filter(target, measured, effective_target))
         if target.limiter_enabled:
             limit = max(0.0001, min(1.0, linear_gain_from_db(target.true_peak_db)))
-            filters.append(f'alimiter=limit={limit:.4f}:attack=5:release=50')
+            filters.append(f'alimiter=limit={limit:.4f}:attack=5:release=50:latency=1')
         return filters
 
     def _measure(self, input_path: Path, target: MasteringTarget) -> dict:
