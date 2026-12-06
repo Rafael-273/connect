@@ -102,6 +102,23 @@ class OutboxTests(TransactionTestCase):
         run.refresh_from_db()
         self.assertEqual(run.dispatch_status, 'expired')
 
+    def test_withdrawn_unsent_intent_does_not_block_a_new_request(self):
+        withdrawn = self.intent()
+        ProcessingRun.objects.filter(pk=withdrawn.pk).update(dispatch_status='expired')
+        with patch('website.processing_costs.dispatch.requests.post', return_value=self.response()) as post:
+            self.assertEqual(enqueue_video_work('project-preview', 12345), 'remote-1')
+        self.assertNotEqual(post.call_args.kwargs['json']['idempotencyKey'], str(withdrawn.idempotency_key))
+
+    def test_expired_intent_with_an_attempt_still_blocks_a_new_request(self):
+        uncertain = self.intent()
+        ProcessingRun.objects.filter(pk=uncertain.pk).update(
+            dispatch_status='expired', dispatch_attempts=1, dispatch_first_sent_at=timezone.now(),
+        )
+        with patch('website.processing_costs.dispatch.requests.post') as post:
+            self.assertIsNone(enqueue_video_work('project-preview', 12345))
+        post.assert_not_called()
+        self.assertEqual(ProcessingRun.objects.count(), 1)
+
     def test_imported_history_merges_attempts_once(self):
         run = self.intent()
         imported = ProcessingRun.objects.create(provider='render', external_id='remote-1', operation='unidentified', stage='unidentified')

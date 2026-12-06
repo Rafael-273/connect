@@ -77,6 +77,11 @@ def enqueue_video_work(operation, primary_id, secondary_id=None):
         existing = existing_runs.filter(
             Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |
             (Q(external_id__isnull=False) & ~Q(status__in=TERMINAL))
+        ).exclude(
+            # A manually withdrawn intent that never attempted an HTTP
+            # request cannot have a remote execution to reconcile.
+            dispatch_status='expired', dispatch_attempts=0,
+            dispatch_first_sent_at__isnull=True, external_id__isnull=True,
         ).order_by('-created_at').first()
         if existing:
             return existing.external_id
