@@ -411,8 +411,8 @@ class MulticamRenderService:
             if not grade:
                 return crop
             brightness = min(100, max(-100, float(grade.get('brightness') or 0))) / 200
-            contrast = min(200, max(0, float(grade.get('contrast') or 100))) / 100
-            saturation = min(200, max(0, float(grade.get('saturation') or 100))) / 100
+            contrast = min(200, max(0, float(grade.get('contrast', 100)))) / 100
+            saturation = min(200, max(0, float(grade.get('saturation', 100)))) / 100
             temperature = min(100, max(-100, float(grade.get('temperature') or 0))) / 100
             red = float(grade.get('red') or 0) + float(grade.get('yellow') or 0) + float(grade.get('magenta') or 0)
             green = float(grade.get('green') or 0) + float(grade.get('yellow') or 0) + float(grade.get('cyan') or 0)
@@ -421,8 +421,8 @@ class MulticamRenderService:
             green = max(0.0, min(2.0, 1 + ((green / 300)) * .28))
             blue = max(0.0, min(2.0, 1 + ((blue / 300) - temperature) * .28))
             return crop + (
-                f',eq=brightness={brightness:.4f}:contrast={contrast:.4f}:saturation={saturation:.4f}'
                 f',colorchannelmixer=rr={red:.4f}:gg={green:.4f}:bb={blue:.4f}'
+                f',eq=brightness={brightness:.4f}:contrast={contrast:.4f}:saturation={saturation:.4f}'
             )
         # Bound simultaneously opened decoders even for long edits. Each pass
         # paints up to eight selections and stream-copies the master audio.

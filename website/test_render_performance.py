@@ -66,6 +66,19 @@ class RenderPerformanceTests(SimpleTestCase):
         np.testing.assert_allclose(left, right, atol=1e-6)
         self.assertTrue(any('-accurate_seek' in command for command in self.runner.commands))
 
+    def test_zero_saturation_survives_delivery_assembly(self):
+        output = self.root / 'monochrome.mp4'
+        VideoAssemblyService(runner=self.runner).assemble(
+            [AssemblySource(self.source, label='take')], output,
+            SimpleNamespace(width=160, height=120), self.root,
+            source_intervals=[{'source_index': 0, 'start_ms': 0, 'end_ms': 1000}],
+            source_color_adjustments={'take': {'saturation': 0, 'temperature': 40}},
+        )
+        luma_pixels = 160 * 120
+        frames = np.frombuffer(self.decode(output, pixel_format='yuv420p'), 'u1')
+        chroma = frames.reshape(-1, luma_pixels * 3 // 2)[:, luma_pixels:].astype('int16')
+        self.assertLessEqual(np.abs(chroma - 128).max(), 1)
+
     @override_settings(EXTERNAL_MEDIA_CONCAT_BATCH_SIZE=3)
     def test_approved_cuts_keep_preview_audio_samples_with_delayed_source_and_batches(self):
         self.runner.run([

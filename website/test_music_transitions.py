@@ -88,3 +88,47 @@ class MusicTransitionTests(SimpleTestCase):
     def test_empty_revision_playlist_does_not_restore_template_music(self):
         from website.external_media.services import MusicService
         self.assertEqual(MusicService.selected_tracks(object(), {'music_tracks': []}), [])
+
+    def test_final_mix_preserves_cut_positions_and_does_not_repeat_the_lane(self):
+        import array
+        import shutil
+        import subprocess
+        import tempfile
+        from django.conf import settings
+
+        ffmpeg = settings.FFMPEG_BINARY
+        if not shutil.which(ffmpeg) or not shutil.which(settings.FFPROBE_BINARY):
+            self.skipTest('FFmpeg/ffprobe required for rendered audio parity')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, second, bed, video, output = (
+                root / name for name in ('a.wav', 'b.wav', 'bed.wav', 'video.mp4', 'final.mp4')
+            )
+
+            def encode(*args):
+                subprocess.run([ffmpeg, '-v', 'error', *map(str, args)], check=True, timeout=30)
+
+            encode('-f', 'lavfi', '-i', 'sine=f=440:r=48000:d=4', source)
+            encode('-f', 'lavfi', '-i', 'sine=f=880:r=48000:d=2', second)
+            encode('-f', 'lavfi', '-i', 'color=s=64x64:r=30:d=6',
+                   '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=6',
+                   '-c:v', 'libx264', '-c:a', 'aac', video)
+            mixer = AudioMixingService()
+            mixer.build_playlist(
+                [source, source, second], bed,
+                clip_positions_ms=[(500, 1000), (1500, 2000), (2500, 3000)],
+                clip_source_in_ms=[0, 1000, 0], sequence_duration_ms=3500,
+            )
+            mixer.mix(video, bed, output, music_volume=1, duration_ms=6000,
+                      ducking_enabled=False, scheduled_music=True)
+            samples = array.array('f')
+            samples.frombytes(subprocess.check_output([
+                ffmpeg, '-v', 'error', '-i', str(output),
+                '-vn', '-ac', '1', '-ar', '48000', '-f', 'f32le', '-',
+            ], timeout=30))
+            for at in (.75, 1.75, 2.75):
+                start = int(at * 48000)
+                self.assertGreater(max(abs(v) for v in samples[start:start + 4800]), .015)
+            for at in (.2, 1.2, 2.2, 3.2, 4.25, 5.25):
+                start = int(at * 48000)
+                self.assertLess(max(abs(v) for v in samples[start:start + 4800]), .001)

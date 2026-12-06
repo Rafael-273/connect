@@ -415,6 +415,8 @@ class AudioMixingService:
                 paths, output_path, transitions, durations_ms, scheduled_positions, clip_source_in_ms,
                 clip_transitions, clip_ids, sequence_duration_ms, clip_volumes,
             )
+        if any(position is not None for position in clip_positions_ms):
+            raise ExternalMediaError('A trilha contém clipes com posições inválidas. Revise os tempos da música na timeline.')
         if len(paths) == 1:
             return paths[0]
         source_durations = [self._probe_duration_s(path) for path in paths]
@@ -526,7 +528,7 @@ class AudioMixingService:
             except (TypeError, ValueError, IndexError):
                 source_start_s = 0
             chain = (
-                f'[{index}:a]aresample=48000,aformat=channel_layouts=stereo,'
+                f'[{index}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
                 f'atrim=start={source_start_s:.3f}:duration={duration_s:.3f},asetpts=N/SR/TB'
             )
             try:
@@ -670,7 +672,7 @@ class AudioMixingService:
         self, video_path: Path, music_path: Path, output_path: Path, *,
         music_volume: float, duration_ms: int, speech_blocks=None, protected_ranges=None,
         settings_: DuckingSettings = None, ducking_enabled: bool = True, spectral_enabled: bool = False,
-        music_keyframes=None,
+        music_keyframes=None, scheduled_music=False,
     ) -> AudioMixResult:
         self._validate_music_input(music_path)
         settings_ = settings_ or DuckingSettings()
@@ -690,6 +692,7 @@ class AudioMixingService:
             loop_metrics = self._mix_flat(
                 video_path, music_path, output_path, music_volume, duration_ms=duration_ms,
                 settings_=settings_, music_keyframes=music_keyframes,
+                scheduled_music=scheduled_music,
             )
             metrics['duck_db'] = 0.0
             metrics['mode'] = 'flat'
@@ -714,7 +717,7 @@ class AudioMixingService:
             cut_db = spectral_density * settings_.spectral_max_cut_db
             spectral_windows = build_spectral_windows(speech_blocks, cut_db)
 
-        loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms)
+        loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms, scheduled_music=scheduled_music)
         duration_s = max(0.001, duration_ms / 1000)
         filters = [
             # The dialogue stream can be a few frames shorter than the video after
@@ -752,7 +755,7 @@ class AudioMixingService:
 
         self.runner.run([
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path),
-            '-stream_loop', '-1', '-i', str(music_path), '-filter_complex', ';'.join(filters),
+            *([] if scheduled_music else ['-stream_loop', '-1']), '-i', str(music_path), '-filter_complex', ';'.join(filters),
             '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
             '-movflags', '+faststart', str(output_path),
         ])
@@ -796,7 +799,7 @@ class AudioMixingService:
             )
         return duration_s
 
-    def _build_music_loop_filters(self, music_path: Path, duration_ms: int):
+    def _build_music_loop_filters(self, music_path: Path, duration_ms: int, *, scheduled_music=False):
         """Builds a music bed trimmed to the master duration.
 
         The input itself is looped with FFmpeg's native ``-stream_loop -1``. A fixed
@@ -804,6 +807,10 @@ class AudioMixingService:
         final part of long renders without a music bed.
         """
         duration_s = max(0.001, duration_ms / 1000)
+        if scheduled_music:
+            return [
+                f'[1:a]asetpts=N/SR/TB,apad=whole_dur={duration_s:.3f},atrim=duration={duration_s:.3f}[music_scheduled]',
+            ], '[music_scheduled]', {'music_loop_count': 1, 'music_crossfade_s': 0.0}
         return self._music_loop_plan(duration_s, self._probe_duration_s(music_path))
 
     @staticmethod
@@ -849,17 +856,17 @@ class AudioMixingService:
 
     def _mix_flat(
         self, video_path, music_path, output_path, music_volume, *, duration_ms,
-        settings_=None, music_keyframes=None,
+        settings_=None, music_keyframes=None, scheduled_music=False,
     ):
         settings_ = settings_ or DuckingSettings()
-        loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms)
+        loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms, scheduled_music=scheduled_music)
         duration_s = max(0.001, duration_ms / 1000)
         manual_expression = build_piecewise_expression(
             normalize_volume_keyframes(music_keyframes, duration_ms),
         )
         self.runner.run([
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path),
-            '-stream_loop', '-1', '-i', str(music_path), '-filter_complex',
+            *([] if scheduled_music else ['-stream_loop', '-1']), '-i', str(music_path), '-filter_complex',
             ';'.join([
                 f'[0:a]volume={linear_gain_from_db(settings_.voice_gain_db):.4f},'
                 f'aresample=async=1:first_pts=0,apad=whole_dur={duration_s:.3f},'

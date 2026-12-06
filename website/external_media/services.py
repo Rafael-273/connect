@@ -1960,6 +1960,7 @@ class VideoAssemblyService:
             and not lut_path
             and not music_path
             and not auto_reframe_config
+            and not source_color_adjustments
             and not (preset.width and preset.height)
         ):
             if isinstance(source_paths[0], Path):
@@ -2737,8 +2738,8 @@ class VideoAssemblyService:
                 ])
         if color_adjustment:
             brightness = min(100, max(-100, float(color_adjustment.get('brightness') or 0))) / 200
-            contrast = min(200, max(0, float(color_adjustment.get('contrast') or 100))) / 100
-            saturation = min(200, max(0, float(color_adjustment.get('saturation') or 100))) / 100
+            contrast = min(200, max(0, float(color_adjustment.get('contrast', 100)))) / 100
+            saturation = min(200, max(0, float(color_adjustment.get('saturation', 100)))) / 100
             temperature = min(100, max(-100, float(color_adjustment.get('temperature') or 0))) / 100
             red = float(color_adjustment.get('red') or 0) + float(color_adjustment.get('yellow') or 0) + float(color_adjustment.get('magenta') or 0)
             green = float(color_adjustment.get('green') or 0) + float(color_adjustment.get('yellow') or 0) + float(color_adjustment.get('cyan') or 0)
@@ -2747,8 +2748,8 @@ class VideoAssemblyService:
             green = max(0.0, min(2.0, 1 + (green / 300) * .28))
             blue = max(0.0, min(2.0, 1 + ((blue / 300) - temperature) * .28))
             filters.extend([
-                f'eq=brightness={brightness:.4f}:contrast={contrast:.4f}:saturation={saturation:.4f}',
                 f'colorchannelmixer=rr={red:.4f}:gg={green:.4f}:bb={blue:.4f}',
+                f'eq=brightness={brightness:.4f}:contrast={contrast:.4f}:saturation={saturation:.4f}',
             ])
         command.extend([
             '-vf', ','.join(filters), '-map', '0:v:0', '-map', '0:a:0' if has_audio else '1:a:0',
@@ -3342,7 +3343,7 @@ class ExternalMediaProjectPipeline:
         # Editorial choices are frozen in the approved timeline revision.  The
         # configuration fallback only preserves projects edited before music
         # became a revisioned setting.
-        music_revision = project.approved_timeline_revision or project.current_timeline_revision
+        music_revision = revision or project.approved_timeline_revision or project.current_timeline_revision
         music_timeline = (music_revision.timeline if music_revision else {}) or {}
         music_tracks = self.music.selected_tracks(version, music_timeline, project.configuration or {})
         local_music_tracks = [
@@ -4364,6 +4365,10 @@ class ExternalMediaProjectPipeline:
                         revision_ducking.get('spectral_enabled', version.audio_spectral_ducking_enabled)
                     ),
                     music_keyframes=revision_mix.get('music_keyframes') or [],
+                    scheduled_music=any(
+                        clip.get('start_ms') is not None and clip.get('end_ms') is not None
+                        for clip in (revision_timeline.get('music_tracks') or [])
+                    ),
                 )
             final_path = mix_result.path
             mix_metrics = mix_result.metrics
