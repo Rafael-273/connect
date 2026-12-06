@@ -308,6 +308,29 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         added=next(row for row in after.values() if row['track_id']==124)
         self.assertEqual((added['start_ms'],added['end_ms']),(2000,4000))
 
+    def test_cutting_legacy_template_music_persists_both_clips(self):
+        from website.models.external_media import BackgroundMusicTrack
+
+        version = self.project.template_version
+        version.music_file.save('legacy.wav', SimpleUploadedFile('legacy.wav', b'audio'), save=True)
+        self.addCleanup(version.music_file.delete, save=False)
+        tracks = [
+            {'clip_id': 'legacy-null', 'track_id': 'template', 'start_ms': 0, 'end_ms': 4000},
+            {'clip_id': 'right', 'track_id': 'template', 'start_ms': 4000, 'end_ms': 10000, 'source_in_ms': 4000},
+        ]
+        response = self.client.post(
+            reverse('external_media_project_preview_music', args=[self.project.public_id]),
+            json.dumps({'tracks': tracks}), content_type='application/json',
+            HTTP_X_EDITOR_VERSION=str(self.base), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.project.refresh_from_db()
+        saved = self.project.current_timeline_revision.timeline['music_tracks']
+        self.assertEqual([item['clip_id'] for item in saved], ['legacy-null', 'right'])
+        self.assertEqual(saved[0]['track_id'], saved[1]['track_id'])
+        self.assertEqual(saved[1]['source_in_ms'], 4000)
+        self.assertEqual(BackgroundMusicTrack.objects.get(pk=saved[0]['track_id']).audio_file.name, version.music_file.name)
+
     def test_soundtrack_changes_reuse_video_proxy_without_enqueuing_video_render(self):
         from unittest.mock import patch
         from website.external_media.preview import ProjectProxyService

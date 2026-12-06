@@ -181,17 +181,39 @@ test('cutting a legacy music clip preserves source position and the following tr
     const source=html.slice(html.indexOf('    async function splitMusicClip('),html.indexOf('    function splitSelectedAtPlayhead('));
     const tracks=[{clip_id:'legacy-7',track_id:7,start_ms:1000,end_ms:9000,source_in_ms:500,volume:.5},
         {clip_id:'next',track_id:8,start_ms:9000,end_ms:12000,audio_transition:{type:'CONSTANT_POWER',from_clip_id:'legacy-7',duration_ms:1000}}];
-    let saved,local,flushed=false;
+    let saved,flushed=false;
     const context=vm.createContext({editorPersistence:{flushScheduled:()=>{flushed=true}},snapToFrame:x=>x,
-        currentMusicTracks:()=>structuredClone(tracks),applyLocalMusicTracks:value=>{local=structuredClone(value)},
+        currentMusicTracks:()=>structuredClone(tracks),
         api:async(_url,payload)=>{saved=structuredClone(payload.tracks);return {}},applyTimeline:()=>{},alert:()=>{throw Error('unexpected error')},renderEditorTimeline:()=>{}});
     vm.runInContext(source,context);await context.splitMusicClip('legacy-7',5000);
     assert.equal(flushed,true);assert.equal(saved.length,3);
     assert.equal(saved[0].end_ms,5000);assert.equal(saved[1].start_ms,5000);
     assert.equal(saved[1].source_in_ms,4500);assert.equal(saved[1].volume,.5);
     assert.equal(saved[2].audio_transition.from_clip_id,saved[1].clip_id);
-    assert.deepEqual(local,saved);
     assert.match(html,/clipId:track\.clip_id\|\|`legacy-\$\{track\.id\}`/);
+});
+
+test('implicit template music gets the displayed bounds and remains editable',()=>{
+    const html=fs.readFileSync(path.join(__dirname,'../../templates/member/external_media/preview.html'),'utf8');
+    const source=html.match(/    function currentMusicTracks\(\)\{[^\n]+\}/)[0];
+    const context=vm.createContext({timeline:{sequence:{duration_ms:10000},music:{tracks:[{id:null,start_ms:null,end_ms:null}]}}});
+    vm.runInContext(source,context);
+    const [track]=JSON.parse(vm.runInContext('JSON.stringify(currentMusicTracks())',context));
+    assert.equal(track.clip_id,'legacy-null');assert.equal(track.track_id,'template');
+    assert.equal(track.start_ms,0);assert.equal(track.end_ms,10000);
+});
+
+test('cutting implicit template music sends two scheduled clips',async()=>{
+    const html=fs.readFileSync(path.join(__dirname,'../../templates/member/external_media/preview.html'),'utf8');
+    const current=html.match(/    function currentMusicTracks\(\)\{[^\n]+\}/)[0];
+    const split=html.slice(html.indexOf('    async function splitMusicClip('),html.indexOf('    function splitSelectedAtPlayhead('));
+    let saved;
+    const context=vm.createContext({timeline:{sequence:{duration_ms:10000},music:{tracks:[{id:null,start_ms:null,end_ms:null}]}},
+        editorPersistence:{flushScheduled(){}},snapToFrame:x=>x,api:async(_url,body)=>{saved=structuredClone(body.tracks);return {}},
+        applyTimeline(){},alert(message){throw Error(message)},renderEditorTimeline(){}});
+    vm.runInContext(current+'\n'+split,context);await context.splitMusicClip('legacy-null',4000);
+    assert.deepEqual(saved.map(item=>[item.track_id,item.start_ms,item.end_ms,item.source_in_ms||0]),
+        [['template',0,4000,0],['template',4000,10000,4000]]);
 });
 
 test('deleting one cut removes only its clip and dependent transition, preserving other music timing and gain',async()=>{

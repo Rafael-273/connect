@@ -2629,6 +2629,23 @@ class ExternalMediaProjectPreviewMusicView(ExternalMediaRequiredMixin, PreviewMu
             tracks = payload.get('tracks')
             if not isinstance(tracks, list) or len(tracks) > 32:
                 return JsonResponse({'error': 'A timeline suporta até 32 clipes de música.'}, status=400)
+            if any(isinstance(item, dict) and item.get('track_id') == 'template' for item in tracks):
+                current = project.current_timeline_revision
+                selected = MusicService.selected_tracks(
+                    project.editor_settings, current.timeline if current else {}, project.configuration or {},
+                )
+                template_file = next((item.get('file') for item in selected if item.get('id') is None), None)
+                if not template_file or not ProjectService.file_exists(template_file):
+                    return JsonResponse({'error': 'A música do template não está disponível.'}, status=400)
+                # Legacy template files have no library id. Give the existing
+                # file a library record when it first becomes an editable clip.
+                template_track = BackgroundMusicTrack.objects.filter(audio_file=template_file.name).first()
+                if template_track is None:
+                    template_track = BackgroundMusicTrack.objects.create(
+                        name=Path(template_file.name).stem[:200] or 'Trilha de fundo',
+                        category=BackgroundMusicTrack.Category.OTHER, audio_file=template_file.name,
+                    )
+                tracks = [{**item, 'track_id': template_track.pk} if isinstance(item, dict) and item.get('track_id') == 'template' else item for item in tracks]
             track_ids = []
             for item in tracks:
                 try:
