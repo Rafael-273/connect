@@ -1,0 +1,159 @@
+<dialog id="narration-dialog" class="narration-dialog" aria-labelledby="narration-title"
+    data-library="{% url 'external_media_narration_library' project.public_id %}"
+    data-catalog="{% url 'external_media_narration_catalog' project.public_id %}"
+    data-generate="{% url 'external_media_narration_generate' project.public_id %}"
+    data-script="{% url 'external_media_narration_script' project.public_id %}">
+    <header>
+        <h2 id="narration-title"><i class="fas fa-microphone-lines" aria-hidden="true"></i> Narração com IA</h2>
+        <form method="dialog"><button type="submit" class="editor-tool" aria-label="Fechar narração"><i class="fas fa-xmark" aria-hidden="true"></i></button></form>
+    </header>
+    <nav aria-label="Etapas da narração">
+        <div class="narration-steps" aria-label="Progresso">
+            <span data-step="script" aria-current="step"><b>1</b> Roteiro</span>
+            <span data-step="voice"><b>2</b> Voz</span>
+            <span data-step="settings"><b>3</b> Geração</span>
+            <span data-step="preview"><b>4</b> Prévia</span>
+        </div>
+        <button type="button" data-stage="library">Minhas narrações</button>
+    </nav>
+    <div class="narration-body">
+        <section data-panel="script" aria-label="Roteiro">
+            <label class="narration-field">Roteiro da narração
+                <textarea id="narration-script" rows="7" placeholder="Escreva ou cole seu roteiro aqui." spellcheck="true"></textarea>
+            </label>
+            <output data-script-summary></output>
+            <div class="narration-pause-control">
+                <button type="button" class="media-btn media-muted" data-insert-pause>Inserir separação</button>
+                <span>Posicione o cursor entre frases. A separação sugere uma pausa, que varia conforme a voz e o modelo.</span>
+            </div>
+            <details class="narration-card">
+                <summary>Roteiro com IA</summary>
+                <p class="narration-hint">Descreva o vídeo para criar um roteiro ou use as opções abaixo para melhorar o texto escrito.</p>
+                <div class="narration-grid">
+                    <label class="narration-field">Contexto do vídeo <textarea data-context rows="2" maxlength="1000" placeholder="Sobre o que é o vídeo?"></textarea></label>
+                    <label class="narration-field">Objetivo da narração <textarea data-goal rows="2" maxlength="1000" placeholder="O que você quer comunicar?"></textarea></label>
+                    <label class="narration-field">Duração desejada (segundos) <input type="number" data-seconds min="5" max="300" value="30"></label>
+                    <label class="narration-field">Tom
+                        <select data-tone>
+                            <option>Natural</option><option>Institucional</option><option>Cinematográfico</option>
+                            <option>Emocionante</option><option>Inspirador</option><option>Enérgico</option>
+                            <option>Acolhedor</option><option>Documental</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="narration-actions">
+                    <button type="button" class="media-btn media-muted" data-script-action="generate">Gerar roteiro</button>
+                </div>
+                <div class="narration-refine">
+                    <span>Melhorar roteiro existente</span>
+                    <div class="narration-actions">
+                    <button type="button" class="media-btn media-muted" data-script-action="improve">Melhorar</button>
+                    <button type="button" class="media-btn media-muted" data-script-action="grammar">Corrigir gramática</button>
+                    <button type="button" class="media-btn media-muted" data-script-action="natural">Naturalizar</button>
+                    <button type="button" class="media-btn media-muted" data-script-action="duration">Ajustar duração</button>
+                    </div>
+                </div>
+                <div data-script-suggestion class="narration-card" hidden>
+                    <p data-suggestion-text></p>
+                    <button type="button" class="media-btn media-muted" data-apply-script>Aplicar sugestão ao roteiro</button>
+                </div>
+            </details>
+            <div class="narration-actions"><button type="button" class="media-btn media-primary" data-go="voice">Escolher voz</button></div>
+        </section>
+        <section data-panel="voice" aria-label="Seleção de voz" hidden>
+            <div class="narration-voice-heading"><div><h3>Escolha uma voz</h3><p>Encontre uma voz e ouça a amostra antes de continuar.</p></div></div>
+            <div class="narration-grid narration-grid--voices">
+                <label class="narration-field">Buscar voz <input type="search" data-search maxlength="120" placeholder="Nome ou característica"></label>
+                <label class="narration-field">Idioma da voz
+                    <select data-language>
+                        <option value="">Todos</option><option value="pt">Português</option><option value="en">Inglês</option>
+                        <option value="es">Espanhol</option><option value="fr">Francês</option><option value="it">Italiano</option>
+                        <option value="de">Alemão</option><option value="ja">Japonês</option>
+                    </select>
+                </label>
+                <label class="narration-field">Gênero
+                    <select data-gender><option value="">Todos</option><option value="female">Feminino</option><option value="male">Masculino</option><option value="neutral">Neutro</option></select>
+                </label>
+                <label class="narration-field">Sotaque
+                    <select data-accent><option value="">Todos</option><option value="brazilian">Brasileiro</option></select>
+                </label>
+            </div>
+            <div class="narration-voice-quick-search" aria-label="Busca rápida por característica">
+                <span>Buscar por timbre</span>
+                <button type="button" data-voice-tone="deep" aria-pressed="false">Grave</button>
+                <button type="button" data-voice-tone="resonant" aria-pressed="false">Ressonante</button>
+            </div>
+            <p class="narration-hint">O filtro usa o idioma cadastrado para a voz. Modelos multilíngues também podem narrar em português com outras vozes.</p>
+            <div class="narration-actions narration-voice-tabs" aria-label="Coleções de vozes">
+                <button type="button" data-voices="all" aria-pressed="true">Catálogo</button>
+                <button type="button" data-voices="favorites" aria-pressed="false">Favoritas</button>
+                <button type="button" data-voices="recent" aria-pressed="false">Recentes</button>
+            </div>
+            <p data-voice-selected></p>
+            <p data-voice-feedback role="status"></p>
+            <div data-voice-list class="narration-list"></div>
+            <div class="narration-actions"><button type="button" class="media-btn media-muted" data-more-voices hidden>Mais vozes</button></div>
+            <div class="narration-voice-footer">
+                <audio data-sample controls preload="none" aria-label="Amostra da voz" hidden></audio>
+                <div class="narration-actions">
+                <button type="button" class="media-btn media-muted" data-go="script">Voltar</button>
+                <button type="button" class="media-btn media-primary" data-go="settings">Configurar narração</button>
+                </div>
+            </div>
+        </section>
+        <section data-panel="settings" aria-label="Geração" hidden>
+            <div class="narration-grid">
+                <label class="narration-field">Modelo <select data-model></select></label>
+                <label class="narration-field">Predefinição
+                    <select data-preset>
+                        <option value="natural">Natural</option><option value="cinematic">Cinematográfico</option>
+                        <option value="emotional">Emocional</option><option value="institutional">Institucional</option>
+                        <option value="dynamic">Dinâmico</option><option value="custom">Personalizado</option>
+                    </select>
+                </label>
+            </div>
+            <details class="narration-card" data-advanced>
+                <summary>Configurações avançadas</summary>
+                <div class="narration-grid" data-model-fields></div>
+            </details>
+            <p data-estimate></p>
+            <p data-generation-cost>Uma nova geração pode consumir créditos adicionais da sua conta ElevenLabs.</p>
+            <div class="narration-actions">
+                <button type="button" class="media-btn media-muted" data-go="voice">Voltar</button>
+                <button type="button" class="media-btn media-primary" data-generate-audio>Gerar narração</button>
+            </div>
+        </section>
+        <section data-panel="preview" aria-label="Prévia e aprovação" hidden>
+            <button type="button" class="media-btn media-muted" data-go="settings">Voltar aos ajustes</button>
+            <p data-preview-info></p>
+            <div data-preview-player hidden>
+                <canvas data-waveform height="72" width="660" aria-hidden="true"></canvas>
+                <audio data-result controls preload="metadata" aria-label="Prévia da narração"></audio>
+                <label class="narration-field narration-volume">Volume da prévia <input type="range" min="0" max="1" step=".05" value="1" data-preview-volume></label>
+                <div class="narration-actions">
+                    <button type="button" class="media-btn media-muted" data-load-version>Editar roteiro e ajustes</button>
+                    <button type="button" class="media-btn media-muted" data-go="library">Comparar versões</button>
+                    <button type="button" class="media-btn media-primary" data-approve>Adicionar à timeline</button>
+                </div>
+                <p data-insert-note>A narração começa no playhead e é limitada ao fim do vídeo.</p>
+            </div>
+            <details class="narration-card" data-version-details hidden>
+                <summary>Roteiro desta versão</summary>
+                <p data-version-script></p>
+            </details>
+        </section>
+        <section data-panel="library" aria-label="Minhas narrações" hidden>
+            <label class="narration-field narration-version-filter">
+                <span><input type="checkbox" data-group-only> Mostrar somente versões da narração selecionada</span>
+            </label>
+            <p data-library-feedback role="status"></p>
+            <div data-library-list class="narration-list"></div>
+            <div class="narration-actions">
+                <button type="button" class="media-btn media-muted" data-more-library hidden>Carregar mais</button>
+                <button type="button" class="media-btn media-muted" data-return-flow>Voltar à criação</button>
+                <button type="button" class="media-btn media-primary" data-new>Novo roteiro</button>
+            </div>
+        </section>
+    </div>
+    <footer><p data-narration-status role="status" aria-live="polite"></p></footer>
+</dialog>

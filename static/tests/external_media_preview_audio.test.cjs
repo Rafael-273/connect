@@ -62,3 +62,19 @@ test('iOS audio graph applies the same music gain without relying on media volum
  assert.equal(created[0].gain.value,.05);
  delete window.AudioContext;
 });
+
+test('narration follows the shared clock, uses its source offset and never loops',()=>{
+    const audio = new window.ConnectPreviewAudio({duration: 3}, {loop: false});
+    audio.channels.push({duration: 3});
+    audio.tracks = [
+        {start_ms: 1000, end_ms: 3000, source_in_ms: 500, volume: .5, fade_in_ms: 400, fade_out_ms: 400},
+        {start_ms: 1800, end_ms: 7000, source_in_ms: 500, volume: .8, muted: true},
+    ];
+    assert.equal(audio.positionAt(900).active.length, 0);
+    assert.equal(audio.positionAt(1200).active[0].local, .7);
+    assert.equal(audio.positionAt(1200).active[0].gain, .25);
+    assert.equal(audio.positionAt(2000).active.length, 2);
+    assert.equal(audio.positionAt(2000).active[1].gain, 0);
+    assert.equal(audio.positionAt(2800).active[0].gain, .25);
+    assert.equal(audio.positionAt(4800).active.length, 0);
+});

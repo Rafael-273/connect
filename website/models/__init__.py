@@ -38,6 +38,7 @@ from .media_organization import (
 )
 from .prosperar import ProsperarCompany
 from .external_media import (
+    NarrationPolicy, NarrationVoiceFavorite, ProjectNarration,
     BackgroundMusicTrack,
     ColorLUT,
     ExternalMediaJob,

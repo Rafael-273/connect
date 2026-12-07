@@ -4,7 +4,7 @@ from .models.schedule import ScaleDivision, DivisionMember
 from .models.external_media import (
     ExternalMediaJob, ExternalMediaProject, ExternalMediaProjectExport, GlossaryTerm, MasteringProfile, MediaAsset,
     MediaTemplate, MediaTemplateBlock, MediaTemplatePlugin, MediaTemplateVersion,
-    OverlayPreset, ProjectBlockMedia, ProjectOverlay, ProjectPipelineStep, ProxyProfile, RenderPreset, SubtitleCue, SubtitleStyle,
+    NarrationPolicy, ProjectNarration, OverlayPreset, ProjectBlockMedia, ProjectOverlay, ProjectPipelineStep, ProxyProfile, RenderPreset, SubtitleCue, SubtitleStyle,
     SubtitleTrack, VideoMasteringJob,
 )
 from django.utils import timezone
@@ -430,3 +430,35 @@ class MediaLeadershipItemAdmin(admin.ModelAdmin):
 class MediaResourceAdmin(admin.ModelAdmin):
     list_display = ('name', 'category', 'responsible', 'is_active', 'renewal_date')
     list_filter = ('category', 'is_active')
+
+
+@admin.register(NarrationPolicy)
+class NarrationPolicyAdmin(admin.ModelAdmin):
+    list_display = ('__str__', 'enabled', 'default_model', 'max_characters', 'max_concurrent')
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and not NarrationPolicy.objects.filter(pk=1).exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.pk = 1
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(ProjectNarration)
+class ProjectNarrationAdmin(admin.ModelAdmin):
+    list_display = ('project', 'created_by', 'voice_name', 'version', 'status',
+                    'characters', 'estimated_credits', 'actual_credits', 'reserved_credits', 'created_at')
+    list_filter = ('status', 'model_id', 'created_at')
+    search_fields = ('project__name', 'voice_name', 'provider_request_id')
+    list_select_related = ('project', 'created_by')
+    fields = (*list_display, 'provider_request_id', 'error')
+    readonly_fields = fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

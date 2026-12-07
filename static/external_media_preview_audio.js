@@ -5,9 +5,10 @@
  * seeks and music replacements deterministic and independently testable.
  */
 window.ConnectPreviewAudio = class ConnectPreviewAudio {
-    constructor(audio, {useAudioGraph = false} = {}) {
+    constructor(audio, {useAudioGraph = false, loop = true} = {}) {
         this.audio = audio;
         this.useAudioGraph = useAudioGraph;
+        this.loop = loop;
         this.audioContext = null;
         this.audioNodes = new WeakMap();
         this.channels = [audio];
@@ -57,6 +58,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             this.channels.forEach(channel=>{if(channel.dataset?.loadedSource){channel.removeAttribute('src');channel.load();delete channel.dataset.loadedSource;}});
             this.tracks = [];
             this.signature = '';
+            this.position = {index: -1, local: 0, overlap: 0, active: []};
             this.audio.removeAttribute('src');
             this.audio.dataset.source = '';
             return;
@@ -75,7 +77,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             this.tracks = tracks;
             this.channels = tracks.map((track, index) => index === 0 ? this.audio : new Audio());
             this.channels.forEach((channel, index) => {
-                channel.loop = true;
+                channel.loop = this.loop;
                 channel.playbackRate = this.playbackRate;
                 channel.preload = 'none';
                 channel.dataset.source = tracks[index].url;
@@ -203,7 +205,20 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
                 ranges[offset].gain*=Math.cos(progress*Math.PI/2);
                 ranges[index].gain*=Math.sin(progress*Math.PI/2);
             });
-            const active=ranges.flatMap((range,index)=> this.duration(index)>0&&nowMs>=range.start&&nowMs<range.end ? [{index,local:(range.source+(nowMs-range.start))/1000%this.duration(index),gain:range.gain}]:[]);
+            const active = ranges.flatMap((range, index) => {
+                const duration = this.duration(index);
+                if (!duration || nowMs < range.start || nowMs >= range.end) return [];
+                const track = this.tracks[index];
+                const elapsed = nowMs - range.start;
+                const local = (range.source + elapsed) / 1000;
+                if (!this.loop && local >= duration) return [];
+                const fadeIn = track.fade_in_ms ? Math.min(1, elapsed / track.fade_in_ms) : 1;
+                const fadeOut = track.fade_out_ms ? Math.min(1, (range.end - nowMs) / track.fade_out_ms) : 1;
+                return [{
+                    index, local: this.loop ? local % duration : local,
+                    gain: track.muted ? 0 : range.gain * fadeIn * fadeOut,
+                }];
+            });
             return {index:active[0]?.index??-1,local:active[0]?.local??0,overlap:0,active};
         }
         if(this.channels.some((_,index)=>!this.duration(index)))return null;

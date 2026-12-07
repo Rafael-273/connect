@@ -1673,3 +1673,98 @@ class ExternalMediaProjectExport(BaseModel):
     @property
     def duration_label(self):
         return format_processing_duration(self.duration_seconds)
+
+
+def narration_upload_path(instance, filename):
+    return f'external_media/projects/{instance.project.public_id}/narrations/{instance.public_id}.mp3'
+
+
+class NarrationPolicy(models.Model):
+    """One policy row doubles as the short database lock for credit reservations."""
+
+    enabled = models.BooleanField(default=True, verbose_name='Geração habilitada')
+    default_model = models.CharField(max_length=100, blank=True, verbose_name='ID do modelo padrão')
+    max_characters = models.PositiveIntegerField(
+        default=2000, validators=[MinValueValidator(1), MaxValueValidator(5000)],
+        verbose_name='Caracteres por geração',
+    )
+    max_concurrent = models.PositiveSmallIntegerField(
+        default=2, validators=[MinValueValidator(1), MaxValueValidator(8)],
+        verbose_name='Gerações simultâneas na plataforma',
+    )
+    daily_project_credits = models.PositiveIntegerField(
+        default=12000, validators=[MinValueValidator(1)], verbose_name='Créditos estimados por projeto/dia',
+    )
+    daily_user_credits = models.PositiveIntegerField(
+        default=12000, validators=[MinValueValidator(1)], verbose_name='Créditos estimados por membro/dia',
+    )
+    daily_platform_credits = models.PositiveIntegerField(
+        default=60000, validators=[MinValueValidator(1)], verbose_name='Créditos estimados da plataforma/dia',
+    )
+
+    class Meta:
+        verbose_name = 'Configuração de narração IA'
+        verbose_name_plural = 'Configuração de narração IA'
+
+    def __str__(self):
+        return 'Narração com IA'
+
+
+class ProjectNarration(models.Model):
+    class Status(models.TextChoices):
+        PROCESSING = 'processing', 'Gerando'
+        READY = 'ready', 'Disponível'
+        FAILED = 'failed', 'Falhou'
+
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    project = models.ForeignKey(ExternalMediaProject, on_delete=models.CASCADE, related_name='narrations')
+    created_by = models.ForeignKey(Member, on_delete=models.PROTECT, related_name='project_narrations')
+    group_id = models.UUIDField(default=uuid.uuid4, editable=False)
+    version = models.PositiveIntegerField(default=1)
+    request_key = models.UUIDField(editable=False)
+    request_hash = models.CharField(max_length=64, editable=False)
+    script = models.TextField()
+    voice_id = models.CharField(max_length=100)
+    voice_name = models.CharField(max_length=200)
+    model_id = models.CharField(max_length=100)
+    voice_settings = models.JSONField(default=dict)
+    audio_file = models.FileField(upload_to=narration_upload_path, storage=get_external_media_storage,
+                                  max_length=255, blank=True)
+    duration_ms = models.PositiveIntegerField(default=0)
+    waveform = models.JSONField(default=list, blank=True)
+    alignment = models.JSONField(default=dict, blank=True)
+    characters = models.PositiveIntegerField()
+    estimated_credits = models.PositiveIntegerField(null=True, blank=True)
+    actual_credits = models.PositiveIntegerField(null=True, blank=True)
+    reserved_credits = models.PositiveIntegerField(default=0)
+    provider_request_id = models.CharField(max_length=160, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PROCESSING, db_index=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['project', 'request_key'], name='unique_narration_request'),
+            models.UniqueConstraint(fields=['project', 'group_id', 'version'], name='unique_narration_version'),
+        ]
+        indexes = [
+            models.Index(fields=['created_by', 'created_at'], name='narration_member_day_idx'),
+            models.Index(fields=['project', 'created_at'], name='narration_project_day_idx'),
+            models.Index(fields=['created_at'], name='narration_day_idx'),
+        ]
+        verbose_name = 'Narração IA'
+        verbose_name_plural = 'Narrações IA'
+
+    def __str__(self):
+        return f'{self.voice_name} · v{self.version}'
+
+
+class NarrationVoiceFavorite(models.Model):
+    member = models.ForeignKey(Member, on_delete=models.CASCADE, related_name='narration_voice_favorites')
+    voice_id = models.CharField(max_length=100)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['member', 'voice_id'], name='unique_narration_favorite'),
+        ]

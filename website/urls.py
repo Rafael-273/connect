@@ -203,6 +203,10 @@ from .views.prosperar import (
     ProsperarDashboardView,
     ProsperarProfileView,
 )
+from .views.narration import (
+    NarrationAudioView, NarrationCatalogView, NarrationGenerateView, NarrationLibraryView,
+    NarrationScriptView, NarrationTimelineView,
+)
 from .views.external_media import (
     ExternalMediaAssetDownloadView,
     ExternalMediaCreateView,
@@ -415,6 +419,12 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/preview/sources/<path:source_id>/', ExternalMediaProjectPreviewSourceView.as_view(), name='external_media_project_preview_source'),
     path('member/media/projects/<uuid:public_id>/preview/master/', ExternalMediaProjectPreviewMasterView.as_view(), name='external_media_project_preview_master'),
     path('member/media/projects/<uuid:public_id>/preview/revision-proxy/', ExternalMediaProjectPreviewRevisionProxyView.as_view(), name='external_media_project_preview_revision_proxy'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/', NarrationLibraryView.as_view(), name='external_media_narration_library'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/catalog/', NarrationCatalogView.as_view(), name='external_media_narration_catalog'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/generate/', NarrationGenerateView.as_view(), name='external_media_narration_generate'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/script/', NarrationScriptView.as_view(), name='external_media_narration_script'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/timeline/', NarrationTimelineView.as_view(), name='external_media_narration_timeline'),
+    path('member/media/projects/<uuid:public_id>/preview/narrations/<uuid:narration_id>/audio/', NarrationAudioView.as_view(), name='external_media_narration_audio'),
     path('member/media/projects/<uuid:public_id>/preview/music/', ExternalMediaProjectPreviewMusicView.as_view(), name='external_media_project_preview_music'),
     path('member/media/projects/<uuid:public_id>/preview/decisions/<str:decision_id>/', ExternalMediaProjectPreviewDecisionView.as_view(), name='external_media_project_preview_decision'),
     path('member/media/projects/<uuid:public_id>/preview/noise/apply-all/', ExternalMediaProjectPreviewApplyAllNoiseView.as_view(), name='external_media_project_preview_noise_apply_all'),

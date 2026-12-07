@@ -80,6 +80,7 @@ class AIService:
         max_output_tokens: int | None = None,
         safety_identifier: str | None = None,
         response_schema: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> str:
         """Generate text through the OpenAI Responses API.
 
@@ -110,7 +111,8 @@ class AIService:
             }}
 
         try:
-            response = self.client.responses.create(**request)
+            client = self.client if timeout is None else self.client.with_options(timeout=timeout, max_retries=0)
+            response = client.responses.create(**request)
             text = (response.output_text or "").strip()
             if not text:
                 raise AIServiceError("A OpenAI retornou uma resposta sem texto.")

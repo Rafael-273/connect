@@ -24,6 +24,7 @@
 <div class="editor-header-menu">
     <button type="button" class="media-btn media-muted editor-header-menu__trigger" id="editor-more-actions" aria-expanded="false" aria-controls="editor-more-menu" title="Mais ações"><i class="fas fa-ellipsis"></i><span class="sr-only">Mais ações</span></button>
     <div class="editor-header-menu__popover" id="editor-more-menu" role="menu" hidden>
+        <button type="button" class="editor-header-menu__item" data-open-narration role="menuitem"><i class="fas fa-microphone-lines" aria-hidden="true"></i>Narração com IA</button>
         {% if not project.is_free %}<button type="button" class="editor-header-menu__item" id="btn-reprocess" role="menuitem"><i class="fas fa-rotate"></i>Reprocessar</button>{% endif %}
         <a class="editor-header-menu__item" href="{% url 'external_media_project_subtitle_reviews' project.public_id %}" role="menuitem"><i class="fas fa-paper-plane"></i>Revisar legendas</a>
     </div>
@@ -33,6 +34,7 @@
 
 {% block head %}
 {{ block.super }}
+<link rel="stylesheet" href="{% static 'external_media_narration.css' %}">
 <style>
     @font-face{font-family:'Montserrat';src:url("{% static 'fonts/subtitles/Montserrat-Regular.ttf' %}") format('truetype');font-style:normal;font-weight:400;font-display:swap}
     @font-face{font-family:'Montserrat';src:url("{% static 'fonts/subtitles/Montserrat-SemiBold.ttf' %}") format('truetype');font-style:normal;font-weight:500 600;font-display:swap}
@@ -303,7 +305,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         .preview-shell>.editor-timeline__transport{flex:none;min-height:3.1rem;margin-top:.45rem!important;padding-top:.35rem;padding-bottom:.35rem}
         /* Tracks scroll inside a stable surface. Do not let a short set of
            tracks stretch to fill the workspace when an inspector is opened. */
-        .preview-shell>.editor-timeline{box-sizing:border-box;left:0;flex:0 0 auto;width:calc(100% + 2 * clamp(1rem,3vw,3rem));height:min(var(--timeline-content-height, 12rem), 45dvh, 26rem);min-height:0;max-height:26rem;margin:0 calc(-1 * clamp(1rem,3vw,3rem));padding:0;overflow:hidden}
+        .preview-shell>.editor-timeline{box-sizing:border-box;left:0;flex:0 0 auto;width:calc(100% + 2 * clamp(1rem,3vw,3rem));height:min(var(--timeline-content-height, 12rem), 30dvh, 18rem);min-height:0;max-height:18rem;margin:0 calc(-1 * clamp(1rem,3vw,3rem));padding:0;overflow:hidden}
         .editor-timeline{grid-template-rows:minmax(0,1fr)}
         .editor-timeline__bar,.editor-timeline__scroller{grid-row:1}
         .editor-timeline__scroller{height:100%;min-height:0;overflow:auto;overscroll-behavior:contain}
@@ -360,7 +362,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         .editor-preview-tools button:hover{border-color:#354a61;background:#1a293a;color:#fff}
         .editor-preview-tools button:focus-visible{outline:2px solid #8ec5ff;outline-offset:-2px}
         .editor-preview-tools button[hidden]{display:none}
-        .editor-timeline-actions :is(#add-timeline-media,#add-timeline-element,#add-timeline-camera,#add-timeline-text,#add-timeline-music){display:none}
+        .editor-timeline-actions :is(#add-timeline-media,#add-timeline-element,#add-timeline-camera,#add-timeline-text,#add-timeline-music,#add-timeline-narration){display:none}
         #multicam-panel{position:fixed;z-index:75;top:50%;left:50%;width:min(36rem,calc(100vw - 2rem));max-height:min(80vh,42rem);margin:0;overflow:auto;transform:translate(-50%,-50%);box-shadow:0 24px 70px rgba(0,0,0,.55)}
     }
     .editor-preview-tools{display:none}
@@ -385,7 +387,14 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     /* Timeline surfaces share a quiet, continuous grid; clips carry the color. */
     .editor-timeline{background:#0c1119}
     .editor-timeline__scroller{border:0;border-radius:0;background:transparent;box-shadow:none}
-    .editor-ruler{min-height:2rem;align-items:center;background:#101722;border-bottom:1px solid #293647;color:#8292a8;font-variant-numeric:tabular-nums;letter-spacing:.03em}
+    .editor-ruler{position:sticky;top:0;z-index:30;min-height:2rem;align-items:center;background:#101722;border-bottom:1px solid #293647;color:#8292a8;font-variant-numeric:tabular-nums;letter-spacing:.03em}
+    .editor-ruler > span:first-child{position:sticky;left:0;z-index:2;align-self:stretch;width:calc(100% + .65rem);background:inherit;border-right:1px solid #29292b}
+    .editor-ruler__playhead{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#f04438;transform:translate(-50%,-50%);box-shadow:0 0 7px rgba(240,68,56,.7);pointer-events:none;z-index:1}
+    .editor-playhead:before{display:none}
+    .editor-track__label:before{content:'\f03a';flex:none}
+    .editor-track--camera .editor-track__label:before{content:'\f030';color:#94a3b8}
+    .editor-track--narration .editor-track__label:before{content:'\f130';color:#a3bffa}
+    .editor-track--person-mask .editor-track__label:before{content:'\f007';color:#a78bfa}
     .editor-ruler__scale{padding-right:.65rem}
     .editor-track{background:#111a26;border-color:#273342}
     .editor-track__label{gap:.55rem;background:#111a26;border-right:1px solid #344252;color:#b9c7d9;font-size:.66rem;letter-spacing:.035em}
@@ -489,6 +498,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             <button type="button" data-preview-tool="add-timeline-media"><i class="fas fa-folder-plus" aria-hidden="true"></i><span>Mídia</span></button>
             <button type="button" data-preview-tool="add-timeline-text"><i class="fas fa-font" aria-hidden="true"></i><span>Texto</span></button>
             <button type="button" data-preview-tool="add-timeline-music"><i class="fas fa-music" aria-hidden="true"></i><span>Música</span></button>
+            <button type="button" data-open-narration><i class="fas fa-microphone-lines" aria-hidden="true"></i><span>Narração com IA</span></button>
             <button type="button" data-preview-tool="add-timeline-camera" hidden><i class="fas fa-camera" aria-hidden="true"></i><span>Câmera</span></button>
             <span class="editor-preview-tools__divider" hidden aria-hidden="true"></span>
             {% if person_segmentation_enabled %}<button type="button" data-preview-adjustment="cutout" aria-pressed="false" hidden><i class="fas fa-user" aria-hidden="true"></i><span>Recorte Inteligente</span></button>{% endif %}
@@ -523,7 +533,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     </div>
     <div class="editor-timeline__transport preview-controls"><div class="editor-timeline-actions" role="toolbar" aria-label="Ferramentas da timeline"></div><button type="button" class="preview-transport-step" id="preview-previous" aria-label="Voltar um quadro"><i class="fas fa-backward-step"></i></button><button class="preview-play" id="preview-play" aria-label="Reproduzir"><i class="fas fa-play"></i></button><button type="button" class="preview-transport-step" id="preview-next" aria-label="Avançar um quadro"><i class="fas fa-forward-step"></i></button><span class="text-sm tabular-nums" id="preview-time"><span id="preview-current-time">00:00</span><span class="preview-time-separator"> / </span><span id="preview-total-time">00:00</span></span><input class="preview-range" id="preview-range" type="range" min="0" max="1" value="0" aria-hidden="true" tabindex="-1"><div class="timeline-zoom-control" aria-label="Zoom e visualização da timeline"><button type="button" id="timeline-display-open" aria-label="Visualização da timeline" title="Visualização da timeline" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i></button><button type="button" id="timeline-zoom-decrease" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-magnifying-glass-minus"></i></button><input id="timeline-zoom-range" type="range" min="1" max="16" step=".1" value="1" aria-label="Zoom da timeline"><button type="button" id="timeline-zoom-increase" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-magnifying-glass-plus"></i></button></div></div>
     <p class="editor-mobile-help" id="mobile-gesture-help">Arraste os takes para mover · arraste o espaço vazio para navegar · pinça para zoom</p>
-    <div class="editor-timeline" aria-label="Linha do tempo da edição"><div class="editor-timeline__bar" id="mobile-timeline-tools"><strong class="text-xs uppercase tracking-wider text-gray-500">Timeline</strong><div class="flex items-center gap-2"><button type="button" class="editor-tool is-active" data-tool="select" title="Ferramenta de seleção (V)" aria-label="Ferramenta de seleção"><i class="fas fa-arrow-pointer"></i><span class="sr-only">Seleção</span></button><button type="button" class="editor-tool" data-tool="blade" title="Lâmina: clique em vídeo, música, legenda ou elemento para dividir (B)" aria-label="Ferramenta lâmina"><i class="fas fa-scissors"></i><span class="sr-only">Lâmina</span></button><button type="button" class="editor-tool" id="add-timeline-media" data-open-media title="Adicionar mídia" aria-label="Adicionar mídia"><i class="fas fa-folder-plus" aria-hidden="true"></i><span class="sr-only">Adicionar mídia</span></button><button type="button" class="editor-tool" id="add-timeline-element" title="Adicionar elemento visual" aria-label="Adicionar elemento visual"><i class="fas fa-photo-film"></i><span class="sr-only">Adicionar elemento</span></button><button type="button" class="editor-tool" id="add-timeline-camera" title="Adicionar take de câmera extra no cursor" aria-label="Adicionar câmera extra" hidden><i class="fas fa-camera"></i></button><button type="button" class="editor-tool" id="add-timeline-text" title="Adicionar texto" aria-label="Adicionar texto"><i class="fas fa-font"></i><span class="sr-only">Adicionar texto</span></button><button type="button" class="editor-tool" id="add-timeline-music" title="Adicionar música à timeline" aria-label="Adicionar música à timeline"><i class="fas fa-music"></i><span class="sr-only">Adicionar música</span></button><span class="editor-timeline__tool-divider" aria-hidden="true"></span><button type="button" class="editor-tool" data-timeline-zoom="out" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-minus"></i></button><output class="editor-timeline__zoom-value" id="timeline-zoom-value" aria-live="polite">100%</output><button type="button" class="editor-tool" data-timeline-zoom="in" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-plus"></i><span class="sr-only">Aumentar zoom</span></button><button type="button" class="editor-tool is-active" id="timeline-snap" aria-pressed="true" title="Encaixe magnético (S); Alt suspende durante o arraste" aria-label="Encaixe magnético"><i class="fas fa-magnet"></i></button><button type="button" class="editor-tool" id="timeline-precision" title="Ajustar início e fim por quadro (T)" aria-label="Ajustar tempos por quadro"><i class="fas fa-stopwatch"></i></button><button type="button" class="editor-tool" id="timeline-shortcuts" title="Ajuda e atalhos (?)" aria-label="Ajuda e atalhos"><i class="fas fa-circle-question" aria-hidden="true"></i></button><button type="button" id="delete-segment" disabled class="text-xs font-bold rounded bg-red-600 px-2 py-1 text-white disabled:opacity-40" title="Remover trecho selecionado (Del)" aria-label="Remover trecho selecionado"><i class="fas fa-trash"></i><span class="sr-only">Remover</span></button></div></div><div class="editor-timeline__scroller" id="editor-scroller" title="Use a roda do mouse para ampliar ou reduzir a timeline"><div class="editor-timeline__canvas" id="editor-canvas"><div class="editor-ruler"><span></span><div class="editor-ruler__scale"><span>00:00</span><span id="timeline-middle">00:00</span><span id="timeline-end">00:00</span></div></div><div id="editor-tracks"></div></div></div></div>
+    <div class="editor-timeline" aria-label="Linha do tempo da edição"><div class="editor-timeline__bar" id="mobile-timeline-tools"><strong class="text-xs uppercase tracking-wider text-gray-500">Timeline</strong><div class="flex items-center gap-2"><button type="button" class="editor-tool is-active" data-tool="select" title="Ferramenta de seleção (V)" aria-label="Ferramenta de seleção"><i class="fas fa-arrow-pointer"></i><span class="sr-only">Seleção</span></button><button type="button" class="editor-tool" data-tool="blade" title="Lâmina: clique em vídeo, música, legenda ou elemento para dividir (B)" aria-label="Ferramenta lâmina"><i class="fas fa-scissors"></i><span class="sr-only">Lâmina</span></button><button type="button" class="editor-tool" id="add-timeline-media" data-open-media title="Adicionar mídia" aria-label="Adicionar mídia"><i class="fas fa-folder-plus" aria-hidden="true"></i><span class="sr-only">Adicionar mídia</span></button><button type="button" class="editor-tool" id="add-timeline-element" title="Adicionar elemento visual" aria-label="Adicionar elemento visual"><i class="fas fa-photo-film"></i><span class="sr-only">Adicionar elemento</span></button><button type="button" class="editor-tool" id="add-timeline-camera" title="Adicionar take de câmera extra no cursor" aria-label="Adicionar câmera extra" hidden><i class="fas fa-camera"></i></button><button type="button" class="editor-tool" id="add-timeline-text" title="Adicionar texto" aria-label="Adicionar texto"><i class="fas fa-font"></i><span class="sr-only">Adicionar texto</span></button><button type="button" class="editor-tool" id="add-timeline-music" title="Adicionar música à timeline" aria-label="Adicionar música à timeline"><i class="fas fa-music"></i><span class="sr-only">Adicionar música</span></button><button type="button" class="editor-tool" id="add-timeline-narration" data-open-narration title="Narração com IA" aria-label="Narração com IA"><i class="fas fa-microphone-lines" aria-hidden="true"></i></button><span class="editor-timeline__tool-divider" aria-hidden="true"></span><button type="button" class="editor-tool" data-timeline-zoom="out" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-minus"></i></button><output class="editor-timeline__zoom-value" id="timeline-zoom-value" aria-live="polite">100%</output><button type="button" class="editor-tool" data-timeline-zoom="in" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-plus"></i><span class="sr-only">Aumentar zoom</span></button><button type="button" class="editor-tool is-active" id="timeline-snap" aria-pressed="true" title="Encaixe magnético (S); Alt suspende durante o arraste" aria-label="Encaixe magnético"><i class="fas fa-magnet"></i></button><button type="button" class="editor-tool" id="timeline-precision" title="Ajustar início e fim por quadro (T)" aria-label="Ajustar tempos por quadro"><i class="fas fa-stopwatch"></i></button><button type="button" class="editor-tool" id="timeline-shortcuts" title="Ajuda e atalhos (?)" aria-label="Ajuda e atalhos"><i class="fas fa-circle-question" aria-hidden="true"></i></button><button type="button" id="delete-segment" disabled class="text-xs font-bold rounded bg-red-600 px-2 py-1 text-white disabled:opacity-40" title="Remover trecho selecionado (Del)" aria-label="Remover trecho selecionado"><i class="fas fa-trash"></i><span class="sr-only">Remover</span></button></div></div><div class="editor-timeline__scroller" id="editor-scroller" title="Use a roda do mouse para ampliar ou reduzir a timeline"><div class="editor-timeline__canvas" id="editor-canvas"><div class="editor-ruler"><span></span><div class="editor-ruler__scale"><span>00:00</span><span id="timeline-middle">00:00</span><span id="timeline-end">00:00</span></div></div><div id="editor-tracks"></div></div></div></div>
     <nav class="editor-mobile-actions" aria-label="Ferramentas da edição" aria-describedby="mobile-gesture-help">
         {% if person_segmentation_enabled %}<button type="button" data-mobile-adjustment="cutout" hidden><i class="fas fa-user" aria-hidden="true"></i><span>Recorte Inteligente</span></button>{% endif %}
             <button type="button" data-mobile-adjustment="framing" hidden><i class="fas fa-crop-simple" aria-hidden="true"></i><span>Enquadrar</span></button>
@@ -549,6 +559,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     </div>
 </div>
 
+{% include 'member/external_media/narration.html' %}
 <dialog class="timeline-display-dialog" id="timeline-display" aria-labelledby="timeline-display-title">
     <header><strong id="timeline-display-title">Visualização da timeline</strong><button type="button" data-close-display aria-label="Fechar visualização"><i class="fas fa-xmark" aria-hidden="true"></i></button></header>
     <div class="timeline-display-dialog__mode">
@@ -677,7 +688,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_editor_precision.js' %}"></script>
 <script src="{% static 'external_media_editor_state.js' %}"></script>
 <script src="{% static 'external_media_music_transitions.js' %}"></script>
-<script src="{% static 'external_media_preview_audio.js' %}?v=20261126-ios-mix"></script>
+<script src="{% static 'external_media_preview_audio.js' %}?v=narration-1"></script>
 <script src="{% static 'external_media_cached_media.js' %}"></script>
 <script src="{% static 'external_media_preview_source.js' %}?v=20261126-ios-priority"></script>
 <script src="{% static 'external_media_preview_metrics.js' %}"></script>
@@ -689,6 +700,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_broll_framing.js' %}"></script>
 <script src="{% static 'external_media_preview_framing.js' %}"></script>
 <script src="{% static 'external_media_timeline_selection.js' %}"></script>
+<script src="{% static 'external_media_narration.js' %}"></script>
 <script>
 (() => {
     let timeline = JSON.parse(document.getElementById('preview-timeline').textContent);
@@ -775,8 +787,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     syncInspectorHeight();
     const music = new Audio(); music.loop = true; music.preload = 'auto';
     const musicController = new window.ConnectPreviewAudio(music, {useAudioGraph:isIOSPreview});
+    const narrationController = new window.ConnectPreviewAudio(new Audio(), {useAudioGraph:isIOSPreview, loop:false});
+    const audioControllers = [musicController, narrationController];
+    const soundtrack = {
+        get isPlaying(){return audioControllers.every(controller=>controller.isPlaying)},
+        play:()=>Promise.all(audioControllers.map(controller=>controller.play())),
+        pause:()=>audioControllers.forEach(controller=>controller.pause()),
+        setPlaybackRate:rate=>audioControllers.forEach(controller=>controller.setPlaybackRate(rate)),
+        unlock:()=>audioControllers.forEach(controller=>controller.unlock()),
+    };
+    let narrationAudio=null;
     if(new URLSearchParams(location.search).get('preview_metrics')==='1'){
-        window.connectPreviewMetrics=new window.ConnectPreviewMetrics({getMedia:()=>[...previewStage.querySelectorAll('video'),...musicController.channels,...list.querySelectorAll('audio'),musicPreview]});
+        window.connectPreviewMetrics=new window.ConnectPreviewMetrics({getMedia:()=>[...previewStage.querySelectorAll('video'),...musicController.channels,...narrationController.channels,...list.querySelectorAll('audio'),musicPreview]});
         window.addEventListener('connect:preview-transition',event=>window.connectPreviewMetrics.record('transition',event.detail));
     }
     const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1] || '';
@@ -840,6 +862,24 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const patchKey=!(body instanceof FormData)&&/\/(brolls|subtitles|overlays|transforms|colors)\/[^/]+\/$/.test(url)&&!['delete','split_at_ms','restore','restore_original','restore_auto','reset','move_group'].some(key=>key in body)?`${url}:${body.segment_start_ms??''}:${body.segment_end_ms??''}`:null;
         return editorPersistence.enqueue(url,payload,patchKey);
     };
+    async function editNarration(payload) {
+        editorPersistence.flushScheduled();
+        const data = await api('{% url "external_media_narration_timeline" project.public_id %}', payload);
+        applyTimeline(data,true,false);
+        return data;
+    }
+    const narrationDialog = window.ConnectNarrationDialog(document.getElementById('narration-dialog'), {
+        csrf, operationId:window.ConnectEditorPersistence.operationId, useAudioGraph:isIOSPreview,
+        pauseEditor:()=>{if(!video.paused||sourcePlayer.target?.autoplay)sourcePlayer.pause()},
+        insert:(id,clipId)=>editNarration(clipId
+            ? {action:'replace',narration_id:id,clip_id:clipId}
+            : {action:'add',narration_id:id,start_ms:Math.round(globalMs)}),
+        stateChanged:pending=>document.querySelectorAll('[data-open-narration]').forEach(button=>{
+            button.querySelector('i')?.classList.toggle('fa-spin',pending);
+            button.title=pending?'Narração com IA · gerando':'Narração com IA';
+        }),
+    });
+    document.querySelectorAll('[data-open-narration]').forEach(button=>button.addEventListener('click',()=>narrationDialog.open()));
     const frameLatest=window.ConnectEditorPersistence.frameLatest;
     let timelineResizePending=false;
     let multicamEditor=null;
@@ -1049,12 +1089,31 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(video)video.volume=Math.max(0,Math.min(1,10**(Math.min(0,gainDb)/20)));
     }
     let initialMusicPending=isIOSPreview;
-    function configureMusic(){initialMusicPending=false;musicController.configure(timeline.has_music===false?null:timeline.music);musicController.channels.forEach(channel=>{channel.onloadedmetadata=()=>{requestTimelineRender();if(inspectorSelection?.kind==='music')renderList()}});updateDialogueVolume()}
-    function syncMusicPosition(){musicController.sync(timeline.music,globalMs)}
-    function updateMusicVolume(){musicController.updateVolume(timeline.music,timeline.sequence.duration_ms,globalMs,timeline.captions)}
+    function configureMusic(){
+        initialMusicPending=false;
+        musicController.configure(timeline.has_music===false?null:timeline.music);
+        musicController.channels.forEach(channel=>{channel.onloadedmetadata=()=>{requestTimelineRender();if(inspectorSelection?.kind==='music')renderList()}});
+        const clips=(timeline.narration_clips||[]).filter(clip=>clip.start_ms<timeline.sequence.duration_ms);
+        narrationAudio=clips.length?{volume:1,tracks:clips.map(clip=>{
+            const end=Math.min(clip.end_ms,timeline.sequence.duration_ms),length=end-clip.start_ms;
+            return {...clip,clip_id:clip.id,end_ms:end,
+                fade_in_ms:Math.min(clip.fade_in_ms,length),fade_out_ms:Math.min(clip.fade_out_ms,length)};
+        })}:null;
+        for(const clip of clips)narrationController.setSourceDuration(clip.url,clip.duration_ms);
+        narrationController.configure(narrationAudio);
+        updateDialogueVolume();
+    }
+    function syncMusicPosition(force=false){
+        musicController.sync(timeline.music,globalMs,{force});
+        narrationController.sync(narrationAudio,globalMs,{force});
+    }
+    function updateMusicVolume(){
+        musicController.updateVolume(timeline.music,timeline.sequence.duration_ms,globalMs,timeline.captions);
+        narrationController.sync(narrationAudio,globalMs);
+    }
     function holdPreviewFrame(){if(!video.videoWidth||!video.videoHeight)return;try{const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);previewStage.style.backgroundImage=`url("${canvas.toDataURL('image/jpeg',.82)}")`;previewStage.style.backgroundSize='cover';previewStage.style.backgroundPosition='center';video.style.opacity='0'}catch(_){}}
     function releasePreviewFrame(){video.style.opacity='1';previewStage.style.backgroundImage=''}
-    const soundtrackClock=new window.ConnectPreviewSoundtrackClock(musicController,{sync:()=>musicController.sync(timeline.music,globalMs,{force:true})});
+    const soundtrackClock=new window.ConnectPreviewSoundtrackClock(soundtrack,{sync:()=>syncMusicPosition(true)});
     soundtrackClock.setVideo(video);
     let previewTransition=null,lastPreviewFrame=null;
     function reportPreviewTransition(detail){
@@ -1083,7 +1142,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         // On iOS the play request must happen inside the tap, even if the first frame is still loading.
         if(isIOSPreview&&sourcePlayer.pendingFrameCheck&&sourcePlayer.target?.autoplay&&video.paused)requestVideoPlay();
     }
-    function retryPreview(){if(isIOSPreview){musicController.unlock();updateMusicVolume()}sourcePlayer.retry({autoplay:true});playPendingPreview()}
+    function retryPreview(){if(isIOSPreview){soundtrack.unlock();updateMusicVolume()}sourcePlayer.retry({autoplay:true});playPendingPreview()}
     document.getElementById('preview-load-retry').onclick=retryPreview;
     function warmNextClip(clip){
         if(!clip||useReviewMaster()||(isIOSPreview&&(loading||video.paused)))return;
@@ -1579,17 +1638,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         for(const event of ['seeking','waiting','ratechange','emptied','error'])playerVideo.addEventListener(event,()=>{if(playerVideo===video)cancelPlaybackBoundary()});
         playerVideo.addEventListener('ended',()=>{
             if(playerVideo!==video)return;
-            if(useReviewMaster()||!activeClip){musicController.pause();return}
+            if(useReviewMaster()||!activeClip){soundtrack.pause();return}
             // An `ended` queued by the previous take can arrive after a
             // same-source seek. Only advance when the decoder is also at the
             // end of the take that is currently active.
             if(playerVideo.currentTime*1000<playbackOut(activeClip)-40)return;
             const next=nextClipAfter(activeClip);
-            if(next)seek(next.timeline_in_ms,true);else musicController.pause();
+            if(next)seek(next.timeline_in_ms,true);else soundtrack.pause();
         });
         playerVideo.addEventListener('play',()=>{if(playerVideo!==video)return;play.innerHTML='<i class="fas fa-pause"></i>';play.setAttribute('aria-label','Pausar');configureMusic();syncMusicPosition();updateMusicVolume();updateBrollPlayback(renderBrolls());if(!playerVideo.paused)startPlaybackClock(playerVideo)});
         playerVideo.addEventListener('playing',()=>{if(isIOSPreview&&playerVideo===video)warmNextClip(activeClip)});
-        playerVideo.addEventListener('pause',()=>{if(playerVideo===video){play.innerHTML=brollPlaybackPending?'<i class="fas fa-pause"></i>':'<i class="fas fa-play"></i>';play.setAttribute('aria-label',brollPlaybackPending?'Pausar':'Reproduzir');stopPlaybackClock();musicController.pause();renderBrolls()}});
+        playerVideo.addEventListener('pause',()=>{if(playerVideo===video){play.innerHTML=brollPlaybackPending?'<i class="fas fa-pause"></i>':'<i class="fas fa-play"></i>';play.setAttribute('aria-label',brollPlaybackPending?'Pausar':'Reproduzir');stopPlaybackClock();soundtrack.pause();renderBrolls()}});
     }
     // Bind the initial decoder through the same guarded path used after a
     // source swap. Old, hidden decoder buffers can still emit a final media
@@ -1597,11 +1656,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     // after the next take had already become active.
     bindVideoEvents(video);
     function togglePreviewPlayback(){
-        if(isIOSPreview){musicController.unlock();updateMusicVolume()}
+        if(isIOSPreview){soundtrack.unlock();updateMusicVolume()}
         if(sourcePlayer.failure){retryPreview();return}
         if(brollPlaybackPending){brollPlaybackPending=false;sourcePlayer.pause();play.innerHTML='<i class="fas fa-play"></i>';play.setAttribute('aria-label','Reproduzir');return}
         if(sourcePlayer.target?.autoplay&&(loading||sourcePlayer.waitingForPreload)){
-            sourcePlayer.pause();cancelPlaybackBoundary();musicController.pause();
+            sourcePlayer.pause();cancelPlaybackBoundary();soundtrack.pause();
             play.innerHTML='<i class="fas fa-play"></i>';play.setAttribute('aria-label','Reproduzir');
         }else if(video.paused){
             const clip=clipAt(globalMs),source=useReviewMaster()?timeline.review_master_url:sourceFor(clip);
@@ -1631,6 +1690,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     async function splitTimelineItem(kind,id,point){
         if(kind==='caption')return splitCaption(id,point);
         if(kind==='music')return splitMusicClip(id,point);
+        if(kind==='narration'){
+            try{await editNarration({action:'split',clip_id:id,at_ms:Math.round(snapToFrame(point))})}
+            catch(error){alert(error.message)}
+            return;
+        }
         const cutAt=Math.round(snapToFrame(point));
         const endpoint=kind==='broll'
             ? `{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`
@@ -1675,7 +1739,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         try{applyTimeline(await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks}),true,false)}catch(error){alert(error.message);renderEditorTimeline()}
     }
     function splitSelectedAtPlayhead(){
-        if(['overlay','broll'].includes(inspectorSelection?.kind))return splitTimelineItem(inspectorSelection.kind,inspectorSelection.id,globalMs);
+        if(['overlay','broll','narration'].includes(inspectorSelection?.kind))return splitTimelineItem(inspectorSelection.kind,inspectorSelection.id,globalMs);
         if(inspectorSelection?.kind==='caption')return splitCaption(inspectorSelection.id,globalMs);
         if(inspectorSelection?.kind==='music'){
             const track=(timeline.music?.tracks||[]).find((item,index)=>`music-${item.clip_id||item.id||index}`===String(inspectorSelection.id));
@@ -1701,12 +1765,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             return result;
         },finish(){guide.remove();feedback.remove()}};
     }
-    function selectedTimingClip(){return [...document.querySelectorAll('#editor-tracks .is-selected')].find(node=>['caption','overlay','broll','music'].includes(node._timeline?.kind))}
+    function selectedTimingClip(){return [...document.querySelectorAll('#editor-tracks .is-selected')].find(node=>['caption','overlay','broll','music','narration'].includes(node._timeline?.kind))}
     const precisionDialog=document.getElementById('precision-dialog'),precisionStart=document.getElementById('precision-start'),precisionEnd=document.getElementById('precision-end'),precisionError=document.getElementById('precision-error');
     let precisionTarget=null;
     function precisionFeedback(){precisionError.textContent='';document.getElementById('precision-timecode').textContent=`${ConnectEditorPrecision.timecode(ConnectEditorPrecision.frameMs(precisionStart.value,timeline.sequence.fps),timeline.sequence.fps)} → ${ConnectEditorPrecision.timecode(ConnectEditorPrecision.frameMs(precisionEnd.value,timeline.sequence.fps),timeline.sequence.fps)}`}
     function openPrecisionEditor(){
-        const clip=selectedTimingClip();if(!clip){alert('Selecione uma legenda, elemento visual ou música na timeline.');return}
+        const clip=selectedTimingClip();if(!clip){alert('Selecione uma legenda, elemento visual ou áudio na timeline.');return}
         if(selectedCaptionIds.size>1){alert('Selecione apenas uma legenda para ajustar seus tempos.');return}
         precisionTarget={kind:clip._timeline.kind,item:{...clip._timeline.item}};
         precisionStart.value=ConnectEditorPrecision.frameAt(precisionTarget.item.start,timeline.sequence.fps);precisionEnd.value=ConnectEditorPrecision.frameAt(precisionTarget.item.end,timeline.sequence.fps);
@@ -1720,7 +1784,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(!Number.isInteger(Number(precisionStart.value))||!Number.isInteger(Number(precisionEnd.value))||start<0||end>timeline.sequence.duration_ms||end-start<(kind==='music'?1000:minimumCutMs())){precisionError.textContent='Informe um intervalo válido dentro da sequência'+(kind==='music'?' com pelo menos 1 segundo.':'.');return}
         if(kind==='caption'&&captionTimingOverlaps([{id:item.id,start,end}])){precisionError.textContent='As legendas da mesma faixa não podem se sobrepor.';return}
         precisionDialog.close();
-        if(kind==='music'){editorPersistence.flushScheduled();const tracks=currentMusicTracks();if(!tracks[item.trackIndex])return;tracks[item.trackIndex]={...tracks[item.trackIndex],start_ms:start,end_ms:end,source_in_ms:Math.max(0,Number(item.sourceInMs||0)+(end-item.end===start-item.start?0:start-item.start))};applyLocalMusicTracks(tracks);api('{% url "external_media_project_preview_music" project.public_id %}',{tracks}).then(data=>applyTimeline(data));}
+        if(kind==='narration'){
+            const sourceIn=Math.max(0,item.sourceInMs+(end-item.end===start-item.start?0:start-item.start));
+            try{await editNarration({action:'update',clip_id:item.id,start_ms:start,end_ms:end,source_in_ms:sourceIn})}
+            catch(error){alert(error.message)}
+        }
+        else if(kind==='music'){editorPersistence.flushScheduled();const tracks=currentMusicTracks();if(!tracks[item.trackIndex])return;tracks[item.trackIndex]={...tracks[item.trackIndex],start_ms:start,end_ms:end,source_in_ms:Math.max(0,Number(item.sourceInMs||0)+(end-item.end===start-item.start?0:start-item.start))};applyLocalMusicTracks(tracks);api('{% url "external_media_project_preview_music" project.public_id %}',{tracks}).then(data=>applyTimeline(data));}
         else{const model=(kind==='caption'?timeline.captions:kind==='broll'?timeline.brolls:timeline.overlays).find(value=>String(value.id)===String(item.id));if(!model)return;model.start_ms=start;model.end_ms=end;queueTimelineMove(kind,item.id,start,end);editableLocalPreview();requestPreviewRender();requestTimelineRender();renderList()}
     };
     document.getElementById('timeline-shortcuts').onclick=()=>document.getElementById('shortcuts-dialog').showModal();
@@ -1826,22 +1895,72 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             for(const type of ['pointerup','pointercancel','lostpointercapture'])clip.addEventListener(type,finish);
         });
     }
-    function makeMusicTimelineItemDraggable(clip,lane,item,duration){
-        clip.classList.add('is-timeline-draggable');
-        clip.title+=' · arraste o centro para reposicionar; a extremidade esquerda recorta o início do áudio e a direita define o fim';
-        clip.addEventListener('pointermove',event=>{if(clip.classList.contains('is-timeline-dragging'))return;const box=clip.getBoundingClientRect(),edge=Math.min(14,Math.max(6,box.width*.2)),atStart=event.clientX-box.left<=edge,atEnd=box.right-event.clientX<=edge;clip.classList.toggle('is-resize-start',atStart);clip.classList.toggle('is-resize-end',!atStart&&atEnd);clip.style.cursor=atStart||atEnd?'ew-resize':'grab'});
-        clip.addEventListener('pointerleave',()=>{if(!clip.classList.contains('is-timeline-dragging'))clip.classList.remove('is-resize-start','is-resize-end')});
+    function makeScheduledAudioDraggable(clip){
+        clip.addEventListener('pointermove',event=>{
+            if(clip.classList.contains('is-timeline-dragging'))return;
+            const box=clip.getBoundingClientRect(),edge=event.pointerType==='touch'?timelineTouchEdge(event,box.width):Math.min(14,Math.max(6,box.width*.2));
+            const atStart=event.clientX-box.left<=edge, atEnd=box.right-event.clientX<=edge;
+            clip.classList.toggle('is-resize-start',atStart);
+            clip.classList.toggle('is-resize-end',!atStart&&atEnd);
+            clip.style.cursor=atStart||atEnd?'ew-resize':'grab';
+        });
+        clip.addEventListener('pointerleave',()=>{
+            if(!clip.classList.contains('is-timeline-dragging'))clip.classList.remove('is-resize-start','is-resize-end');
+        });
         clip.addEventListener('pointerdown',event=>{
-            item=clip._timeline.item;duration=clip._timeline.duration;lane=clip.parentElement;
             if(event.button!==0||editTool==='blade')return;
             event.preventDefault();event.stopPropagation();
-            const originalStart=Number(item.start),originalEnd=Number(item.end),length=Math.max(1000,originalEnd-originalStart),box=clip.getBoundingClientRect(),edge=timelineTouchEdge(event,box.width),mode=event.clientX-box.left<=edge?'start':box.right-event.clientX<=edge?'end':'move',laneRect=timelineLaneGeometry(lane),pointerStart=timelinePoint(event,lane,duration,laneRect);
+            const {item,duration,kind}=clip._timeline, lane=clip.parentElement;
+            const narration=kind==='narration';
+            const minimum=narration?Math.min(item.end-item.start,minimumCutMs()):1000;
+            const originalStart=Number(item.start),originalEnd=Number(item.end),length=Math.max(minimum,originalEnd-originalStart);
+            const box=clip.getBoundingClientRect(),edge=timelineTouchEdge(event,box.width);
+            const mode=event.clientX-box.left<=edge?'start':box.right-event.clientX<=edge?'end':'move';
+            const laneRect=timelineLaneGeometry(lane),pointerStart=timelinePoint(event,lane,duration,laneRect);
             const originalSourceIn=Math.max(0,Number(item.sourceInMs||0)),magnetic=beginMagneticGesture(clip,lane,duration);
+            const earliest=narration?Math.max(0,originalStart-originalSourceIn):0;
+            const latest=narration?Math.min(duration,originalStart+item.sourceDurationMs-originalSourceIn):duration;
             let nextStart=originalStart,nextEnd=originalEnd,nextSourceIn=originalSourceIn,moved=false;
-            editorPersistence.beginGesture();clip.setPointerCapture?.(event.pointerId);clip.classList.add('is-timeline-dragging');
+            editorPersistence.beginGesture();
+            clip.setPointerCapture?.(event.pointerId);clip.classList.add('is-timeline-dragging');
             const touchStart={x:event.clientX,y:event.clientY};
-            const move=frameLatest(pointerEvent=>{if(pointerEvent.pointerType==='touch'&&!moved&&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;const delta=timelinePoint(pointerEvent,lane,duration,laneRect)-pointerStart;if(mode==='start'){nextStart=Math.max(0,Math.min(originalEnd-1000,snapToFrame(originalStart+delta)));nextSourceIn=Math.max(0,originalSourceIn+(nextStart-originalStart))}else if(mode==='end')nextEnd=Math.max(originalStart+1000,Math.min(duration,snapToFrame(originalEnd+delta)));else{nextStart=Math.max(0,Math.min(duration-length,snapToFrame(originalStart+delta)));nextEnd=nextStart+length}const aligned=magnetic.align(nextStart,nextEnd,mode,pointerEvent,1000);nextStart=aligned.start;nextEnd=aligned.end;if(mode==='start')nextSourceIn=Math.max(0,originalSourceIn+nextStart-originalStart);moved=moved||Math.abs(nextStart-originalStart)>=minimumCutMs()||Math.abs(nextEnd-originalEnd)>=minimumCutMs();clip.style.left=`${nextStart/duration*100}%`;clip.style.width=`${Math.max(.02,(nextEnd-nextStart)/duration*100)}%`});
-            const finish=async pointerEvent=>{move.flush();clip.removeEventListener('pointermove',move);clip.removeEventListener('pointerup',finish);clip.removeEventListener('pointercancel',finish);if(clip.hasPointerCapture?.(pointerEvent.pointerId))clip.releasePointerCapture(pointerEvent.pointerId);clip.classList.remove('is-timeline-dragging');magnetic.finish();editorPersistence.endGesture();if(pointerEvent.type==='pointercancel'){renderEditorTimeline();return}if(!moved)return;clip.dataset.timelineDrag='1';editorPersistence.flushScheduled();const tracks=currentMusicTracks();if(!tracks[item.trackIndex])return;tracks[item.trackIndex]={...tracks[item.trackIndex],start_ms:Math.round(nextStart),end_ms:Math.round(nextEnd),source_in_ms:Math.round(nextSourceIn)};applyLocalMusicTracks(tracks);try{const data=await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks});applyTimeline(data,true,false);renderEditorTimeline()}catch(error){alert(error.message);renderEditorTimeline()}};
+            const move=frameLatest(pointerEvent=>{
+                if(pointerEvent.pointerType==='touch'&&!moved&&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;
+                const delta=timelinePoint(pointerEvent,lane,duration,laneRect)-pointerStart;
+                if(mode==='start')nextStart=Math.max(earliest,Math.min(originalEnd-minimum,snapToFrame(originalStart+delta)));
+                else if(mode==='end')nextEnd=Math.max(originalStart+minimum,Math.min(latest,snapToFrame(originalEnd+delta)));
+                else{nextStart=Math.max(0,Math.min(duration-length,snapToFrame(originalStart+delta)));nextEnd=nextStart+length}
+                const aligned=magnetic.align(nextStart,nextEnd,mode,pointerEvent,minimum);
+                nextStart=mode==='start'?Math.max(earliest,aligned.start):aligned.start;
+                nextEnd=mode==='end'?Math.min(latest,aligned.end):aligned.end;
+                if(mode==='start')nextSourceIn=Math.max(0,originalSourceIn+nextStart-originalStart);
+                moved=moved||Math.abs(nextStart-originalStart)>=minimumCutMs()||Math.abs(nextEnd-originalEnd)>=minimumCutMs();
+                clip.style.left=`${nextStart/duration*100}%`;
+                clip.style.width=`${Math.max(.02,(nextEnd-nextStart)/duration*100)}%`;
+            });
+            const finish=async pointerEvent=>{
+                move.flush();
+                clip.removeEventListener('pointermove',move);clip.removeEventListener('pointerup',finish);clip.removeEventListener('pointercancel',finish);
+                if(clip.hasPointerCapture?.(event.pointerId))clip.releasePointerCapture(event.pointerId);
+                clip.classList.remove('is-timeline-dragging');magnetic.finish();editorPersistence.endGesture();
+                if(pointerEvent.type==='pointercancel'){renderEditorTimeline();return}
+                if(!moved)return;
+                clip.dataset.timelineDrag='1';
+                const fields={start_ms:Math.round(nextStart),end_ms:Math.round(nextEnd),source_in_ms:Math.round(nextSourceIn)};
+                try{
+                    if(narration)await editNarration({action:'update',clip_id:item.id,...fields});
+                    else{
+                        editorPersistence.flushScheduled();
+                        const tracks=currentMusicTracks();
+                        if(!tracks[item.trackIndex])return;
+                        Object.assign(tracks[item.trackIndex],fields);
+                        applyLocalMusicTracks(tracks);
+                        const data=await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks});
+                        applyTimeline(data,true,false);
+                    }
+                }catch(error){alert(error.message)}
+                renderEditorTimeline();
+            };
             clip.addEventListener('pointermove',move);clip.addEventListener('pointerup',finish);clip.addEventListener('pointercancel',finish);
         });
     }
@@ -2044,6 +2163,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function queueSourceAudioWaveforms(){
         cleanWaveformObservers();document.querySelectorAll('.editor-track--audio .editor-track__clip[data-source-waveform-source]').forEach(clip=>observeWaveform(clip,clip.dataset.sourceWaveformSource,Number(clip.dataset.sourceWaveformStart||0),Number(clip.dataset.sourceWaveformEnd)||null));requestWaveformPaint();
     }
+    function queueNarrationWaveforms(){
+        cleanWaveformObservers();document.querySelectorAll('.editor-track--narration .editor-track__clip[data-narration-waveform-source]').forEach(clip=>observeWaveform(clip,clip.dataset.narrationWaveformSource,Number(clip.dataset.narrationWaveformStart||0),Number(clip.dataset.narrationWaveformEnd)||null));requestWaveformPaint();
+    }
     let timelinePlayheadFrame=0,playheadFollowTarget=null;
     function followTimelinePlayhead(head){
         if(video.paused||draggingTimelineNeedle)return;
@@ -2069,6 +2191,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const canvasBox=canvas.getBoundingClientRect(),laneBox=lane.getBoundingClientRect(),lastLane=canvas.querySelector('.editor-track:last-child .editor-track__lane');
             head.style.top=`${laneBox.top-canvasBox.top-8}px`;if(lastLane)head.style.height=`${lastLane.getBoundingClientRect().bottom-laneBox.top+16}px`;
             head.style.left=`${laneBox.left-canvasBox.left+laneBox.width*Math.min(1,globalMs/duration)}px`;
+            const ruler=canvas.querySelector('.editor-ruler');
+            let marker=ruler.querySelector('.editor-ruler__playhead');
+            if(!marker){marker=document.createElement('i');marker.className='editor-ruler__playhead';marker.setAttribute('aria-hidden','true');ruler.append(marker)}
+            marker.style.left=head.style.left;
             followTimelinePlayhead(head);
         });
     }
@@ -2227,7 +2353,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 }
                 if(isFilmstrip&&source)clip.classList.add('editor-filmstrip');
                 if(kind.includes('source-audio'))clip.classList.add('editor-waveform');
-                if(isSourceSegment||['caption','broll','overlay','music'].includes(selectKind))clip.classList.add('is-timeline-draggable');
+                if(isSourceSegment||['caption','broll','overlay','music','narration'].includes(selectKind))clip.classList.add('is-timeline-draggable');
                 clip.title=`${item.label} · ${fmt(item.start)} — ${fmt(item.end)}${tiny?' · trecho curto: clique para selecionar e pressione Del para remover':''}${isCaption?' · arraste para mover ou redimensionar; clique duplo para editar':''}`;
                 const selectSourceSegment=(openInspector=false)=>{
                     selectedSegment={start:item.start,end:item.end,assetId:item.assetId,masterStartMs:item.masterStartMs,masterEndMs:item.masterEndMs};
@@ -2253,7 +2379,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 };
                 if(isCaption)clip.ondblclick=event=>{event.preventDefault();event.stopPropagation();const cue=timeline.captions.find(value=>value.id===item.id);if(cue)openSubtitleEditor(cue)};
                 if(isSourceSegment)clip.title+=' · arraste para mover vídeo e áudio juntos';
-                if(created){if(isSourceSegment)makeSourceTakeDraggable(clip);else if(selectKind==='music')makeMusicTimelineItemDraggable(clip,lane,item,duration);else if(['caption','broll','overlay'].includes(selectKind))makeTimelineItemDraggable(clip,lane,item,selectKind,duration)}
+                if(created){if(isSourceSegment)makeSourceTakeDraggable(clip);else if(['music','narration'].includes(selectKind))makeScheduledAudioDraggable(clip);else if(['caption','broll','overlay'].includes(selectKind))makeTimelineItemDraggable(clip,lane,item,selectKind,duration)}
                 clip.setAttribute('aria-label',clip.title);
                 if(isMobileEditor())clip.removeAttribute('title');
                 return clip;
@@ -2361,6 +2487,23 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         // The source audio follows the exact editorial cuts of each video take.
         const sourceAudioItems=sourceVideoSegments.map(item=>({...item,inspectorId:item.assetId,label:'Áudio original',audioUrl:asset(item.assetId)?.url||'',sourceEndMs:Number(item.sourceTimeMs||0)+(Number(item.end)-Number(item.start))}));
         makeTrack('Áudio',sourceAudioItems,'editor-track__source-audio',false,false,'audio');
+        const narrationItems=(timeline.narration_clips||[]).filter(clip=>clip.start_ms<duration).map(clip=>({
+            id:clip.id,start:clip.start_ms,end:Math.min(clip.end_ms,duration),label:clip.name,
+            sourceInMs:clip.source_in_ms,sourceDurationMs:clip.duration_ms,muted:clip.muted,audioUrl:clip.url,
+        }));
+        stackElementLayers(narrationItems).forEach((items,index)=>{
+            makeTrack('Narração IA',items,'editor-track__narration',false,false,'narration',true,`narration:${index}`);
+            [...lastRenderedTrack.querySelectorAll('[data-clip-key]')].forEach((node,position)=>{
+                node.classList.toggle('is-muted',items[position].muted);
+                const item=items[position];
+                if(!item.audioUrl)return;
+                node.dataset.narrationWaveformSource=item.audioUrl;
+                node.dataset.narrationWaveformStart=String(item.sourceInMs||0);
+                node.dataset.narrationWaveformEnd=String(Number(item.sourceInMs||0)+item.end-item.start);
+                if(!node.querySelector('.editor-narration-waveform'))node.insertAdjacentHTML('afterbegin','<canvas class="editor-narration-waveform" aria-hidden="true"></canvas>');
+            });
+        });
+
         [...lastRenderedTrack.querySelectorAll('.editor-track__clip')].forEach((clip,index)=>{
             const item=sourceAudioItems[index];if(!item?.audioUrl)return;
             clip.classList.add('has-real-waveform');clip.dataset.sourceWaveformSource=item.audioUrl;clip.dataset.sourceWaveformStart=String(item.sourceTimeMs||0);clip.dataset.sourceWaveformEnd=String(item.sourceEndMs||0);
@@ -2404,7 +2547,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             });
         }
         reconcileChildren(tracks,nextRows);paintCutoutRange();renderTimelineSelection();timelinePresentation.refresh();
-        queueSourceAudioWaveforms();queueMusicWaveforms();
+        queueSourceAudioWaveforms();queueMusicWaveforms();queueNarrationWaveforms();
         let head=timelineCanvas.querySelector('.editor-playhead');
         if(!head){head=document.createElement('i');head.className='editor-playhead';timelineCanvas.append(head)}
         renderTimelinePlayhead();
@@ -2723,6 +2866,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         brollItems.forEach(renderBrollInspector);
         const overlayItems=inspectorSelection?.kind==='overlay'?(timeline.overlays||[]).filter(item=>item.id===inspectorSelection.id):[];
         overlayItems.forEach(item=>{const card=document.createElement('article');card.className='preview-decision';card.dataset.start=item.start_ms;card.dataset.end=item.end_ms;const contentFields=Object.entries(item.content_schema||{});const fields=(contentFields.length?contentFields:Object.entries(item.content||{}).map(([key])=>[key,{label:key}])).map(([key,options])=>`<label class="block text-xs font-bold text-gray-500 mt-2">${esc(options.label||key)}<input data-overlay-content="${esc(key)}" value="${esc(item.content?.[key]||'')}" maxlength="${Number(options.max_length||2048)}" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal"></label>`).join('');card.innerHTML=`<div class="flex items-center justify-between"><div><span class="preview-pill">${item.type==='TEXT'?'Texto':'QR Code'}</span><strong class="block mt-2">${esc(item.purpose||item.preset||'Elemento visual')}</strong></div><button data-jump class="text-red-600"><i class="fas fa-eye"></i></button></div>${fields}<div class="grid grid-cols-2 gap-2 mt-3"><label class="text-xs font-bold text-gray-500">Início (s)<input data-overlay-number="start_ms" type="number" min="0" step=".1" value="${item.start_ms/1000}" class="mt-1 w-full rounded-lg border px-2 py-1"></label><label class="text-xs font-bold text-gray-500">Fim (s)<input data-overlay-number="end_ms" type="number" min=".1" step=".1" value="${item.end_ms/1000}" class="mt-1 w-full rounded-lg border px-2 py-1"></label><label class="text-xs font-bold text-gray-500">Horizontal<input data-overlay-position="x" type="range" min="0" max="1" step=".01" value="${item.position?.x??.5}" class="preview-range"></label><label class="text-xs font-bold text-gray-500">Vertical<input data-overlay-position="y" type="range" min="0" max="1" step=".01" value="${item.position?.y??.82}" class="preview-range"></label></div><label class="block text-xs font-bold text-gray-500 mt-2">Animação<select data-overlay-animation class="mt-1 w-full rounded-lg border px-2 py-1"><option>NONE</option><option>FADE</option><option>SLIDE_UP</option><option>SLIDE_DOWN</option><option>SLIDE_LEFT</option><option>SLIDE_RIGHT</option><option>POP</option></select></label><div class="flex items-center justify-between mt-3"><small class="text-gray-400" data-saved>Salvo</small>${item.source==='MANUAL'?'<button class="text-xs font-bold text-red-600" data-delete-overlay>Remover</button>':''}</div>`;card.querySelector('[data-jump]').onclick=()=>seek(item.start_ms);const animationField=card.querySelector('[data-overlay-animation]');if(canEditTextTransitions(item))animationField.closest('label').remove();else animationField.value=item.animation?.type||'NONE';const queue=event=>{card.querySelector('[data-saved]').textContent='Salvando…';queueOverlaySave(item,card,event.target)};card.querySelectorAll('input,select').forEach(field=>field.oninput=queue);card.querySelector('[data-delete-overlay]')?.addEventListener('click',()=>deleteOverlay(item.id));list.append(card)});
+        if(inspectorSelection?.kind==='narration'){
+            const clip=(timeline.narration_clips||[]).find(item=>item.id===inspectorSelection.id);
+            if(clip)renderNarrationInspector(clip);
+        }
         if(inspectorSelection?.kind==='music'&&timeline.music){
             const config=timeline.music,card=document.createElement('article');
             const selectedMusicClip=(config.tracks||[]).find(track=>String(`music-${track.clip_id||track.id}`)===String(inspectorSelection.id));
@@ -3015,10 +3162,52 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         };
         list.append(card);
     }
+    function renderNarrationInspector(clip){
+        const card=document.createElement('article');
+        card.className='preview-decision narration-inspector';
+        card.innerHTML=`<strong>${esc(clip.name)}</strong>
+            <div class="narration-grid">
+                <label class="narration-field">Volume (%) <input class="preview-input" type="number" min="0" max="100" step="1" data-gain></label>
+                <label class="narration-field">Silenciar <input type="checkbox" data-muted></label>
+                <label class="narration-field">Fade in (s) <input class="preview-input" type="number" min="0" step=".01" data-fade-in></label>
+                <label class="narration-field">Fade out (s) <input class="preview-input" type="number" min="0" step=".01" data-fade-out></label>
+            </div>
+            <div class="narration-actions">
+                <button type="button" class="media-btn media-muted" data-origin>Ver origem e versões</button>
+                <button type="button" class="media-btn media-muted" data-duplicate>Duplicar</button>
+                <button type="button" class="media-btn media-muted" data-remove>Remover</button>
+            </div>
+            <p role="status"></p>`;
+        const update=async payload=>{
+            const note=card.querySelector('[role="status"]');
+            note.textContent='Salvando…';
+            try{
+                await editNarration({clip_id:clip.id,...payload});
+                if(payload.action==='delete')clearInspectorSelection();
+                else note.textContent='Salvo';
+            }catch(error){note.textContent=error.message}
+        };
+        const gain=card.querySelector('[data-gain]');
+        gain.value=Math.round(clip.volume*100);
+        gain.onchange=()=>{if(gain.checkValidity()&&gain.value!=='')update({action:'update',volume:gain.valueAsNumber/100})};
+        const mute=card.querySelector('[data-muted]');
+        mute.checked=clip.muted;
+        mute.onchange=()=>update({action:'update',muted:mute.checked});
+        for(const side of ['in','out']){
+            const control=card.querySelector(`[data-fade-${side}]`),field=`fade_${side}_ms`;
+            control.value=clip[field]/1000;
+            control.max=(clip.end_ms-clip.start_ms)/1000;
+            control.onchange=()=>{if(control.checkValidity()&&control.value!=='')update({action:'update',[field]:Math.round(control.valueAsNumber*1000)})};
+        }
+        card.querySelector('[data-origin]').onclick=()=>narrationDialog.open({narrationId:clip.narration_id,clipId:clip.id});
+        card.querySelector('[data-duplicate]').onclick=()=>update({action:'duplicate'});
+        card.querySelector('[data-remove]').onclick=()=>update({action:'delete'});
+        list.append(card);
+    }
     function renderAdjustmentTabs(){
         list.querySelector('.adjustment-tabs')?.remove();
         const labels={camera:'Alternância',framing:'Enquadramento',color:'Cor',cuts:'Cortes',audio:'Áudio',elements:'Elementos',captions:'Legendas',details:'Detalhes',transitions:'Transições',cutout:'Recorte Inteligente'};
-        const categoryFor=card=>card.hasAttribute('data-person-cutout')?'cutout':card.classList.contains('transition-inspector')?'transitions':['audio','music'].includes(inspectorSelection?.kind)?'audio':card.classList.contains('preview-camera-info')?'camera':card.querySelector('[data-transform]')?'framing':card.querySelector('[data-color]')?'color':card.querySelector('[data-decision]')?'cuts':card.querySelector('[data-music-volume],audio,[data-play]')?'audio':card.querySelector('[data-broll-transform],[data-overlay-content]')?'elements':card.classList.contains('transcript-card')?'captions':'details';
+        const categoryFor=card=>card.hasAttribute('data-person-cutout')?'cutout':card.classList.contains('transition-inspector')?'transitions':['audio','music','narration'].includes(inspectorSelection?.kind)?'audio':card.classList.contains('preview-camera-info')?'camera':card.querySelector('[data-transform]')?'framing':card.querySelector('[data-color]')?'color':card.querySelector('[data-decision]')?'cuts':card.querySelector('[data-music-volume],audio,[data-play]')?'audio':card.querySelector('[data-broll-transform],[data-overlay-content]')?'elements':card.classList.contains('transcript-card')?'captions':'details';
         const cards=[...list.querySelectorAll('.preview-decision')];
         if(!cards.length)return;
         const categories=[];
@@ -3105,6 +3294,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     async function restoreBroll(id){applyTimeline(await api(`{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`,{restore:true}),true,false)}
     function selectedTimelineItemForDeletion(){
         if(inspectorSelection?.kind==='person-mask')return {kind:'person-mask',...inspectorSelection};
+        if(inspectorSelection?.kind==='narration'&&(timeline.narration_clips||[]).some(item=>item.id===inspectorSelection.id)){
+            return {kind:'narration',id:inspectorSelection.id};
+        }
         if(inspectorSelection?.kind==='music'&&inspectorSelection.transitionIndex==null){
             const track=(timeline.music?.tracks||[]).find((item,index)=>`music-${item.clip_id||item.id||index}`===String(inspectorSelection.id));
             if(track)return {kind:'music',id:track.clip_id||(track.id==null?'template-default':`legacy-${track.id}`)};
@@ -3120,7 +3312,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function syncAdjustmentControls(){
         const bar=document.querySelector('.editor-mobile-actions');if(!bar)return;
         const kind=inspectorSelection?.kind;
-        const hasContext=['broll','overlay','person-mask'].includes(kind)||(kind==='video'&&Boolean(selectedSegment))||kind==='audio'||(kind==='music'&&inspectorSelection.id!=null)||(kind==='caption'&&inspectorSelection.id!=null);
+        const hasContext=['broll','overlay','person-mask','narration'].includes(kind)||(kind==='video'&&Boolean(selectedSegment))||kind==='audio'||(kind==='music'&&inspectorSelection.id!=null)||(kind==='caption'&&inspectorSelection.id!=null);
         const categories=new Set([...list.querySelectorAll('.preview-decision[data-adjustment-category]')].map(card=>card.dataset.adjustmentCategory));
         if(list.querySelector('.broll-inspector'))categories.add('framing');
         const direct=new Set(['framing','color','cuts','audio','captions','transitions']);
@@ -3152,7 +3344,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         remove.disabled=!selectedSegment&&!item;
         remove.title=selectedSegment
             ? `Remover trecho selecionado (${fmt(selectedSegment.start)} — ${fmt(selectedSegment.end)})`
-            : item?.kind==='person-mask'?'Remover recorte selecionado':item?.kind==='music'?'Remover trecho de música selecionado':item?.kind==='caption'?'Remover legenda selecionada':item?.kind==='broll'?'Remover elemento selecionado':item?.kind==='overlay'?'Remover texto selecionado':'Selecione um trecho, legenda, elemento ou texto para remover';
+            : item?.kind==='person-mask'?'Remover recorte selecionado':item?.kind==='music'?'Remover trecho de música selecionado':item?.kind==='narration'?'Remover narração selecionada':item?.kind==='caption'?'Remover legenda selecionada':item?.kind==='broll'?'Remover elemento selecionado':item?.kind==='overlay'?'Remover texto selecionado':'Selecione um trecho, legenda, elemento ou texto para remover';
     }
     async function deleteMusicClip(id){
         const original=currentMusicTracks(),tracks=original.filter(track=>String(track.clip_id)!==String(id));
@@ -3187,6 +3379,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 });
                 clearInspectorSelection();applyTimeline(result);
             }catch(error){alert(error.message)}
+            return;
+        }
+        if(item?.kind==='narration'){
+            try{await editNarration({action:'delete',clip_id:item.id});clearInspectorSelection()}
+            catch(error){alert(error.message)}
             return;
         }
         if(item?.kind==='music'){await deleteMusicClip(item.id);return}
@@ -3279,7 +3476,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const width=timelineViewportWidth();
         editorCanvas.style.setProperty('width',`${Math.max(width,Math.round(width*timelineZoom))}px`,'important');
         renderTimelinePlayhead();timelinePresentation.schedule();
-        requestAnimationFrame(()=>{keepTimelinePlayheadInView(viewportX);queueSourceAudioWaveforms();queueMusicWaveforms()});
+        requestAnimationFrame(()=>{keepTimelinePlayheadInView(viewportX);queueSourceAudioWaveforms();queueMusicWaveforms();queueNarrationWaveforms()});
     });
     let observedTimelineWidth=0;
     new ResizeObserver(entries=>{const width=Math.round(entries[0].contentRect.width);if(width===observedTimelineWidth)return;observedTimelineWidth=width;layoutTimelineZoom(null)}).observe(editorScroller);
@@ -3289,12 +3486,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     let timelineHeightFrame=0;
     function updateTimelineHeight(){
         if(isMobileEditor())return;
-        const rulerTop=timelineRuler.getBoundingClientRect().top;
         const lastTrack=timelineTracks.lastElementChild;
-        const bottom=(lastTrack||timelineRuler).getBoundingClientRect().bottom;
+        const tracksHeight=lastTrack ? lastTrack.getBoundingClientRect().bottom-timelineTracks.getBoundingClientRect().top : 0;
         // Reserve room for track edges and the horizontal scrollbar when present.
         const scrollbarHeight=Math.max(0,editorScroller.offsetHeight-editorScroller.clientHeight);
-        const height=Math.max(80,Math.ceil(bottom-rulerTop)+scrollbarHeight+12);
+        const height=Math.max(80,Math.ceil(timelineRuler.getBoundingClientRect().height+tracksHeight)+scrollbarHeight+12);
         const value=String(height)+'px';
         if(timelineSurface.style.getPropertyValue('--timeline-content-height')===value)return;
         timelineSurface.style.setProperty('--timeline-content-height',value);
@@ -3354,7 +3550,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     });
     updateTimelineZoomControls();
     function openDirectAdjustment(category){
-        if(!['video','audio','music','caption','broll','overlay'].includes(inspectorSelection?.kind))return;
+        if(!['video','audio','music','caption','broll','overlay','narration'].includes(inspectorSelection?.kind))return;
         activeAdjustmentTab=category;
         reviewPanel.classList.add('is-direct-adjustment');
         const labels={framing:'Enquadramento',color:'Cor',camera:'Alternância de câmera',cuts:'Cortes',audio:'Áudio',elements:'Elementos',captions:'Legendas',details:'Detalhes',transitions:'Transições',cutout:'Recorte Inteligente'};
@@ -3726,13 +3922,13 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     addCameraButton.onclick=()=>multicamEditor.addAtPlayhead();
     document.querySelectorAll('[data-preview-tool]').forEach(button=>{const target=document.getElementById(button.dataset.previewTool);button.onclick=()=>target?.click();if(button.dataset.previewTool==='add-timeline-camera'){const sync=()=>{button.hidden=target.hidden};sync();new MutationObserver(sync).observe(target,{attributes:true,attributeFilter:['hidden']})}});
     const timelineActions=document.querySelector('.editor-timeline-actions'),wideTimelineActions=window.matchMedia('(min-width:761px)');
-    const relocatedTimelineActions=['[data-tool="select"]','[data-tool="blade"]','#add-timeline-media','#add-timeline-element','#add-timeline-camera','#add-timeline-text','#add-timeline-music','#timeline-snap','#timeline-precision','#delete-segment','#timeline-shortcuts'].map(selector=>{const button=document.querySelector(selector),anchor=document.createComment(selector);button.before(anchor);return {button,anchor}});
+    const relocatedTimelineActions=['[data-tool="select"]','[data-tool="blade"]','#add-timeline-media','#add-timeline-element','#add-timeline-camera','#add-timeline-text','#add-timeline-music','#add-timeline-narration','#timeline-snap','#timeline-precision','#delete-segment','#timeline-shortcuts'].map(selector=>{const button=document.querySelector(selector),anchor=document.createComment(selector);button.before(anchor);return {button,anchor}});
     const placeTimelineActions=()=>relocatedTimelineActions.forEach(({button,anchor})=>{if(wideTimelineActions.matches)timelineActions.append(button);else anchor.after(button)});
     wideTimelineActions.addEventListener('change',placeTimelineActions);placeTimelineActions();
     const mobileControls=[
         ['delete-segment','Excluir','bar'],
         ['add-timeline-media','Adicionar mídia','add'],['add-timeline-text','Texto','add'],
-        ['add-timeline-music','Música','add'],['add-timeline-camera','Câmera','add'],
+        ['add-timeline-music','Música','add'],['add-timeline-narration','Narração com IA','add'],['add-timeline-camera','Câmera','add'],
         ['timeline-precision','Tempos','more'],['timeline-snap','Encaixe','more'],
     ].map(([id,label,section])=>{
         const button=document.getElementById(id),anchor=document.createComment(`mobile-${id}`);

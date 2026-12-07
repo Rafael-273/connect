@@ -3743,6 +3743,7 @@ class ExternalMediaProjectPipeline:
         job = project.render_job
         if (
             music_path
+            or (revision and revision.timeline.get('narration_clips'))
             or version.audio_mastering_enabled
             or version.dialogue_processing_enabled
             or version.audio_noise_cleanup_enabled
@@ -4273,16 +4274,35 @@ class ExternalMediaProjectPipeline:
             return min(final_end, final_start + offset)
         return min(max(0, int(final_duration_ms)), value_ms)
 
-    def _finalize_audio(self, project, job, workdir, video_path, music_path, plan):
-        """Processes dialogue, mixes in music (with adaptive ducking, if enabled), then
-        masters the final mix.
+    def _mix_narrations(self, project, timeline, video_path, workdir):
+        from ..models.external_media import ProjectNarration
+        from .narration import timeline_clips
 
-        The three stages stay independent: dialogue processing only ever sees the
-        dialogue/original track (before any music is blended in), mixing only runs
-        when there is music to blend in, and mastering only ever touches the resulting
-        stereo bed, never looking at dialogue/music separately (see
-        AudioMasteringService).
-        """
+        clips = [clip for clip in timeline_clips(timeline) if not clip['muted'] and clip['volume'] > 0]
+        if not clips:
+            return video_path
+        ids = {clip['narration_id'] for clip in clips}
+        media = {
+            str(item.public_id): item for item in project.narrations.filter(
+                public_id__in=ids, status=ProjectNarration.Status.READY,
+            ).exclude(audio_file='')
+        }
+        if media.keys() != ids:
+            raise ExternalMediaError('Uma narração aprovada está indisponível para renderização.')
+        paths = {}
+        for source_id, narration in media.items():
+            path = workdir / f'narration-{source_id}.mp3'
+            self.storage.copy_to_local(narration.audio_file, path, purpose='narration-render')
+            paths[source_id] = path
+        runner = self.assembly.runner
+        duration_ms = SpeechEditService(runner).duration_ms(video_path)
+        return AudioMixingService(runner).mix_narrations(
+            video_path, [paths[clip['narration_id']] for clip in clips], clips,
+            workdir / 'narration-mixed.mp4', duration_ms,
+        )
+
+    def _finalize_audio(self, project, job, workdir, video_path, music_path, plan):
+        """Process dialogue, mix music and narration, then master the result."""
         version = project_editor_settings(project)
         revision = project.approved_timeline_revision or project.current_timeline_revision
         revision_timeline = (revision.timeline if revision else {}) or {}
@@ -4373,6 +4393,8 @@ class ExternalMediaProjectPipeline:
             final_path = mix_result.path
             mix_metrics = mix_result.metrics
             self._step(project, 'audio_mixing', ProjectPipelineStep.Status.FINISHED)
+        if revision_timeline.get('narration_clips'):
+            final_path = self._mix_narrations(project, revision_timeline, final_path, workdir)
         master_metrics = None
         if version.audio_mastering_enabled and version.mastering_profile:
             mastered_path = workdir / 'audio_mastered.mp4'

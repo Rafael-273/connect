@@ -2190,7 +2190,7 @@ class TimelineRevisionService:
         cls, project, manifest, decisions, reason, member, parent=None,
         overlays=None, brolls=None, music_override_track_id=None, music_tracks=None, music_volume=None, audio_mix=None,
         reuse_review_video=False, hidden_caption_track_ids=None, new_source_id=None, new_source_transcript=None,
-        restored_cut=None,
+        restored_cut=None, narration_clips=None,
     ):
         number = (project.timeline_revisions.aggregate(value=Max('revision'))['value'] or 0) + 1
         # Overlay edits live in the revision itself. Preserve them when another
@@ -2267,6 +2267,10 @@ class TimelineRevisionService:
             music_tracks = deepcopy((parent.timeline or {}).get('music_tracks'))
         if music_tracks is not None:
             timeline['music_tracks'] = deepcopy(music_tracks)
+        if narration_clips is None and parent:
+            narration_clips = parent.timeline.get('narration_clips')
+        if narration_clips is not None:
+            timeline['narration_clips'] = deepcopy(narration_clips)
         if music_volume is None and parent:
             music_volume = (parent.timeline or {}).get('music_volume')
         if music_volume is not None:

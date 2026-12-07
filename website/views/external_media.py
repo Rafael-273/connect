@@ -2742,6 +2742,15 @@ def preview_timeline_with_music(project, timeline):
         and ProjectService.file_exists(ProjectProxyService.original_review_master(project))
         else None
     )
+    if timeline.get('narration_clips'):
+        from ..external_media.narration import timeline_clips
+
+        timeline['narration_clips'] = [
+            {**clip, 'url': reverse('external_media_narration_audio', kwargs={
+                'public_id': project.public_id, 'narration_id': clip['narration_id'],
+            })}
+            for clip in timeline_clips(timeline)
+        ]
     selected_tracks = MusicService.selected_tracks(
         project.editor_settings, timeline, project.configuration or {},
     )

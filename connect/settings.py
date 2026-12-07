@@ -191,6 +191,7 @@ PHILADELPHIA_INSTAGRAM_REEL_URL = os.getenv('PHILADELPHIA_INSTAGRAM_REEL_URL', '
 # OpenAI (texto + transcrição de arquivos). O tradutor ao vivo continua usando
 # Azure Speech; o modelo de texto deve ser escolhido por cada fluxo/view.
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
+ELEVENLABS_API_KEY = os.getenv('ELEVENLABS_API_KEY', '')
 OPENAI_TRANSCRIPTION_MODEL = os.getenv(
     'OPENAI_TRANSCRIPTION_MODEL',
     'whisper-1',

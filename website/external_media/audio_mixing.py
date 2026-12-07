@@ -452,7 +452,39 @@ class AudioMixingService:
         ])
         return Path(output_path)
 
-    def _build_scheduled_playlist(self, paths, output_path, transitions, durations_ms, positions_ms, source_in_ms=None, clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None):
+    def _build_scheduled_playlist(
+        self, paths, output_path, transitions, durations_ms, positions_ms, source_in_ms=None,
+        clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None,
+    ):
+        filters, labels = self._scheduled_clip_filters(
+            paths, transitions, durations_ms, positions_ms, source_in_ms,
+            clip_transitions, clip_ids, clip_volumes,
+        )
+        mix_label = '[music_timeline_mix]' if sequence_duration_ms else '[music_playlist]'
+        filters.append(
+            f'{"".join(labels)}amix=inputs={len(labels)}:duration=longest:'
+            f'dropout_transition=0:normalize=0{mix_label}'
+        )
+        if sequence_duration_ms:
+            # Keep intentional trailing silence in a scheduled music lane.
+            sequence_s = max(.001, int(sequence_duration_ms) / 1000)
+            filters.append(
+                f'{mix_label}apad=whole_dur={sequence_s:.3f},atrim=duration={sequence_s:.3f}[music_playlist]'
+            )
+        command = [settings.FFMPEG_BINARY, '-y']
+        for path in paths:
+            command.extend(['-stream_loop', '-1', '-i', str(path)])
+        command.extend([
+            '-filter_complex', ';'.join(filters), '-map', '[music_playlist]',
+            '-c:a', 'pcm_s16le', str(output_path),
+        ])
+        self.runner.run(command)
+        return Path(output_path)
+
+    def _scheduled_clip_filters(
+        self, paths, transitions, durations_ms, positions_ms, source_in_ms=None,
+        clip_transitions=None, clip_ids=None, clip_volumes=None, *, clip_fades_ms=None, input_offset=0,
+    ):
         """Mix a playlist at the exact editorial positions from the timeline.
 
         A regular ``acrossfade`` concatenates inputs and therefore cannot
@@ -528,7 +560,7 @@ class AudioMixingService:
             except (TypeError, ValueError, IndexError):
                 source_start_s = 0
             chain = (
-                f'[{index}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
+                f'[{index + input_offset}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
                 f'atrim=start={source_start_s:.3f}:duration={duration_s:.3f},asetpts=N/SR/TB'
             )
             try:
@@ -536,6 +568,13 @@ class AudioMixingService:
             except (TypeError, ValueError, IndexError):
                 clip_volume = 1.0
             chain += f',volume={clip_volume:.4f}'
+            if clip_fades_ms is not None:
+                fade_in, fade_out = clip_fades_ms[index]
+                if fade_in:
+                    chain += f',afade=t=in:st=0:d={fade_in / 1000:.3f}'
+                if fade_out:
+                    fade_start = (positions_ms[index][1] - positions_ms[index][0] - fade_out) / 1000
+                    chain += f',afade=t=out:st={fade_start:.3f}:d={fade_out / 1000:.3f}'
             if index in fade_ins:
                 fade_start, fade_duration = fade_ins[index]
                 fade_start, fade_duration = (fade_start - start_ms) / 1000, fade_duration / 1000
@@ -548,30 +587,36 @@ class AudioMixingService:
             chain += f',adelay={start_ms}:all=1{label}'
             filters.append(chain)
             output_labels.append(label)
-        mix_label = '[music_timeline_mix]' if sequence_duration_ms else '[music_playlist]'
-        filters.append(
-            f'{"".join(output_labels)}amix=inputs={len(output_labels)}:duration=longest:'
-            f'dropout_transition=0:normalize=0{mix_label}'
+        return filters, output_labels
+
+    def mix_narrations(self, video_path, paths, clips, output_path, duration_ms):
+        """Mix finite voice clips against the existing dialogue and music mix."""
+        filters, labels = self._scheduled_clip_filters(
+            paths, ['NONE'] * (len(clips) - 1), [],
+            [(clip['start_ms'], clip['end_ms']) for clip in clips],
+            [clip['source_in_ms'] for clip in clips],
+            clip_volumes=[clip['volume'] for clip in clips],
+            clip_fades_ms=[(clip['fade_in_ms'], clip['fade_out_ms']) for clip in clips],
+            input_offset=1,
         )
-        if sequence_duration_ms:
-            # The downstream music mixer loops its input. Include intentional
-            # trailing silence so a scheduled lane cannot restart before the
-            # sequence ends (the browser already treats this range as silence).
-            sequence_s = max(.001, int(sequence_duration_ms) / 1000)
-            filters.append(
-                f'{mix_label}apad=whole_dur={sequence_s:.3f},atrim=duration={sequence_s:.3f}[music_playlist]'
-            )
-        command = [settings.FFMPEG_BINARY, '-y']
+        length = duration_ms * 48
+        filters.append(
+            '[0:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,'
+            f'apad=whole_len={length},atrim=end_sample={length}[program]'
+        )
+        filters.append(
+            f'[program]{"".join(labels)}amix=inputs={len(labels) + 1}:duration=first:'
+            f'dropout_transition=0:normalize=0[a]'
+        )
+        command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
         for path in paths:
-            # Make a resized clip long enough to fill its saved duration. The
-            # final atrim above remains the single source of truth.
-            command.extend(['-stream_loop', '-1', '-i', str(path)])
-        command.extend([
-            '-filter_complex', ';'.join(filters), '-map', '[music_playlist]',
-            '-c:a', 'pcm_s16le', str(output_path),
+            command.extend(['-i', str(path)])
+        self.runner.run([
+            *command, *FFmpegRunner.filter_graph_args(filters, output_path.with_suffix('.filters')),
+            '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac',
+            '-b:a', '192k', '-movflags', '+faststart', str(output_path),
         ])
-        self.runner.run(command)
-        return Path(output_path)
+        return output_path
 
     def measure_mean_volume_db(self, path: Path) -> float | None:
         try:
