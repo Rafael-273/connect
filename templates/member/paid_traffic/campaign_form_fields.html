@@ -1,0 +1,44 @@
+{{ form.non_field_errors }}
+<section class="paid-form-section" aria-labelledby="{{ form.prefix|default:'advanced' }}-campaign-info">
+    <h3 id="{{ form.prefix|default:'advanced' }}-campaign-info">Sobre a divulgação</h3>
+    <p>Comece identificando o que será divulgado e o resultado que você procura.</p>
+    <div class="paid-form-grid">
+        <div class="paid-field paid-field-wide">{{ form.name.label_tag }}{{ form.name }}<small>Use um nome que ajude a identificar esta campanha na listagem.</small>{{ form.name.errors }}</div>
+        <div class="paid-field paid-field-wide">{{ form.objective.label_tag }}{{ form.objective }}<span class="paid-selection" data-selection-for="{{ form.objective.id_for_label }}" hidden></span><small>Escolha o resultado mais importante para a divulgação.</small>{{ form.objective.errors }}</div>
+        <div class="paid-field paid-field-wide">{{ form.event.label_tag }}{{ form.event }}<span class="paid-selection" data-selection-for="{{ form.event.id_for_label }}" hidden></span><small>Opcional. Escolha um culto, conferência ou outro evento já cadastrado na plataforma. Para uma divulgação institucional, deixe sem vínculo.</small>{{ form.event.errors }}</div>
+    </div>
+    <details class="paid-objective-help"><summary>Como escolher o objetivo?</summary>
+        <ul><li><strong>Reconhecimento</strong> ajuda a apresentar a divulgação a mais pessoas.</li>
+        <li><strong>Visitas ao site</strong> direciona pessoas para um endereço na internet.</li>
+        <li><strong>Engajamento</strong> busca interações com o conteúdo divulgado.</li></ul>
+    </details>
+</section>
+<section class="paid-form-section" aria-labelledby="{{ form.prefix|default:'advanced' }}-campaign-budget">
+    <h3 id="{{ form.prefix|default:'advanced' }}-campaign-budget">Período e investimento</h3>
+    <p>Defina o período e o valor que pretende investir.</p>
+    <div class="paid-form-grid">
+        <div class="paid-field">{{ form.starts_at.label_tag }}{{ form.starts_at }}<small>Data e horário para começar a divulgação.</small>{{ form.starts_at.errors }}</div>
+        <div class="paid-field">{{ form.ends_at.label_tag }}{{ form.ends_at }}<small>Data e horário para encerrar a divulgação.</small>{{ form.ends_at.errors }}</div>
+        <div class="paid-field">{{ form.budget_basis.label_tag }}{{ form.budget_basis }}{{ form.budget_basis.errors }}</div>
+        <div class="paid-field">{{ form.budget.label_tag }}{{ form.budget }}{{ form.budget.errors }}</div>
+        <div class="paid-budget-explanation paid-field-wide"><p data-budget-total>Informe o valor para todo o período da campanha.</p><p data-budget-daily hidden>O valor por dia será multiplicado pela quantidade de dias do período para calcular o orçamento total planejado. A veiculação será configurada com orçamento total.</p><p class="paid-budget-preview" data-budget-preview aria-live="polite"></p></div>
+    </div>
+</section>
+<section class="paid-form-section" aria-labelledby="{{ form.prefix|default:'advanced' }}-campaign-context">
+    <h3 id="{{ form.prefix|default:'advanced' }}-campaign-context">{% if guided %}Informações para a pesquisa{% else %}Planejamento{% endif %}</h3>
+    <p>{% if guided %}Essas informações ajudam a pesquisa a considerar a realidade da campanha.{% else %}Registre os detalhes que podem orientar a campanha. Este campo é opcional.{% endif %}</p>
+    <div class="paid-form-grid">
+        <div class="paid-field paid-field-wide">{{ form.strategy.label_tag }}{{ form.strategy }}<small>Descreva o evento, a mensagem ou o público que deseja alcançar.</small>{{ form.strategy.errors }}</div>
+        <div class="paid-field paid-field-wide">{{ form.regions.label_tag }}{{ form.regions }}<small>Digite as cidades separadas por vírgula ou consulte as opções disponíveis na Meta.</small>{{ form.regions.errors }}
+            <div class="paid-location-search" data-location-search data-url="{% url 'paid_location_search' %}">
+                <label for="{{ form.prefix }}-location-query">Buscar cidade ou estado</label>
+                <div class="paid-location-row"><input id="{{ form.prefix }}-location-query" type="search" placeholder="Digite o nome da localidade" autocomplete="off"><button type="button" class="org-btn-secondary" data-location-fetch>Buscar</button></div>
+                <label for="{{ form.prefix }}-location-options">Localidades encontradas</label>
+                <div class="paid-location-row"><select id="{{ form.prefix }}-location-options" data-location-options><option value="">Busque uma localidade</option></select><button type="button" class="org-btn-secondary" data-location-add disabled>Adicionar</button></div>
+                <p class="paid-location-status" role="status" data-location-status></p>
+            </div>
+        </div>
+        {% if guided %}<div class="paid-field paid-field-wide">{{ form.materials.label_tag }}{{ form.materials }}<small>Opcional. Conte à IA se já existem artes, fotos ou vídeos para a campanha. Você poderá selecionar os arquivos dos anúncios depois.</small>{{ form.materials.errors }}</div>
+        {% endif %}
+    </div>
+</section>

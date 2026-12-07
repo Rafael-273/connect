@@ -23,6 +23,7 @@ from website.services.schedule_assistant import (
     PlanningConflict, ensure_regular_occurrences, mutate, period_from_input,
     serialize, start_draft,
 )
+from website.services.paid_traffic.access import allowed, any_paid_access
 from website.services.schedule_visibility import can_manage_media_schedules
 
 
@@ -55,9 +56,19 @@ class StartForm(forms.Form):
                               widget=forms.NumberInput(attrs={'class': 'form-input', 'min': 2020, 'max': 2100}))
 
 
-class MediaSecretariatHome(MediaSecretariatMixin, View):
+class MediaSecretariatHome(LoginRequiredMixin, View):
+    login_url = 'member_login'
+
     def get(self, request):
-        return render(request, 'member/schedule_assistant/secretariat.html', self.context())
+        ministry = media_ministry()
+        schedules = bool(ministry and can_manage_media_schedules(request.user, ministry))
+        paid_traffic = any_paid_access(request.user)
+        if not (schedules or paid_traffic):
+            raise PermissionDenied
+        return render(request, 'member/schedule_assistant/secretariat.html', {
+            'ministry': ministry, 'can_manage_schedules': schedules, 'can_access_paid_traffic': paid_traffic,
+            'can_view_paid_campaigns': allowed(request.user),
+        })
 
 
 class MediaScheduleList(MediaSecretariatMixin, View):

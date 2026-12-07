@@ -1,0 +1,23 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% load static %}
+{% block organization_content %}
+<form method="post" class="org-card paid-form" data-paid-wizard>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <p class="paid-muted" role="status" data-step-status hidden></p>
+    {% for label, fields in form.steps %}
+    <fieldset class="paid-list" data-paid-step>
+        <legend class="mb-3 font-bold">{{ label }}</legend>
+        {% for field in fields %}
+        <div class="paid-field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+        {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <div class="paid-actions">
+        <button class="org-btn-secondary" type="button" data-step-back hidden>Voltar</button>
+        <button class="org-btn-primary" type="button" data-step-next hidden>Continuar</button>
+        <button class="org-btn-primary" type="submit" data-step-submit>Criar rascunho e pesquisar</button>
+    </div>
+</form>
+<script src="{% static 'paid_traffic_wizard.js' %}" defer></script>
+{% endblock %}

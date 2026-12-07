@@ -1,0 +1,35 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% block organization_content %}
+<form method="post" enctype="multipart/form-data" class="org-card paid-form">
+    {% csrf_token %}
+    <h2>{% if previous %}Complementar a pesquisa{% elif campaign %}Pesquisar estratégia de mercado{% else %}Nova pesquisa de mercado{% endif %}</h2>
+    {% if campaign %}<p class="paid-muted">Campanha · {{ campaign.name }}</p>{% endif %}
+    {% if previous %}<p class="paid-muted">{{ previous.question }}</p>{% endif %}
+    {% include 'member/paid_traffic/form_fields.html' %}
+    <button class="org-btn-primary" type="submit"><i class="fas fa-search" aria-hidden="true"></i>Iniciar pesquisa</button>
+</form>
+<section class="org-card paid-panel">
+    <h2>Pesquisas recentes</h2>
+    <ul class="paid-list">
+    {% for item in rows %}<li class="paid-entry"><a class="org-link" href="{% url 'paid_research_detail' item.pk %}">{{ item.question|truncatechars:120 }}</a>
+    <p class="paid-muted">{{ item.created_at|date:'d/m/Y H:i' }} · {{ item.get_mode_display }}{% if item.campaign %} · {{ item.campaign.name }}{% endif %}</p></li>
+    {% empty %}<li class="paid-muted">Suas pesquisas aparecerão aqui.</li>{% endfor %}
+    </ul>
+</section>
+{% if saved %}
+<section class="org-card paid-panel">
+    <h2>Referências salvas</h2>
+    <ul class="paid-list">
+    {% for source in saved %}<li class="paid-entry"><a href="{{ source.url }}" class="org-link" rel="noopener noreferrer">{{ source.label }}</a></li>{% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% if learnings %}
+<section class="org-card paid-panel">
+    <h2>Aprendizados estratégicos</h2>
+    <ul class="paid-list">
+    {% for item in learnings %}<li class="paid-entry"><strong>{{ item.statement }}</strong><p>{{ item.evidence }}</p><p class="paid-muted">{{ item.get_conclusion_display }}</p></li>{% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% endblock %}

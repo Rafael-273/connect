@@ -1,0 +1,11 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% block organization_content %}
+<form method="post" enctype="multipart/form-data" class="org-card paid-form">
+    {% csrf_token %}
+    {% include 'member/paid_traffic/form_fields.html' %}
+    <div class="paid-actions">
+        <button class="org-btn-primary" type="submit">Salvar</button>
+        {% if back %}<a class="org-btn-secondary" href="{{ back }}">Cancelar</a>{% endif %}
+    </div>
+</form>
+{% endblock %}

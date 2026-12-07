@@ -1,0 +1,79 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% load static paid_traffic %}
+{% block head %}{{ block.super }}<link rel="stylesheet" href="{% static 'schedule_list.css' %}">{% endblock %}
+{% block organization_content %}
+<div class="schedule-list-page paid-campaign-list">
+<form method="get" class="schedule-search" role="search" aria-label="Buscar campanhas">
+    <div class="schedule-search-row">
+        <div class="schedule-search-field"><label class="sr-only" for="paid-search">Buscar campanhas</label><input id="paid-search" type="search" name="q" class="media-search-input" value="{{ filters.q }}" placeholder="Buscar campanha..." autocomplete="off"></div>
+        <button type="submit" class="schedule-search-submit p-2.5 text-white rounded-lg" style="background-color:#C90905" aria-label="Buscar"><i class="fas fa-search" aria-hidden="true"></i></button>
+        <details class="paid-filter-menu">
+            <summary><i class="fas fa-filter" aria-hidden="true"></i><span>Filtros</span>{% if filters.status %}<span class="paid-filter-dot" aria-label="Filtros ativos"></span>{% endif %}</summary>
+            <div class="paid-filter-panel">
+                <label for="paid-status">Status</label>
+                <select id="paid-status" name="status"><option value="">Todos os status</option>{% for value, label in statuses %}<option value="{{ value }}" {% if value == filters.status %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+                <div class="paid-actions"><a class="org-btn-secondary" href="{% url 'paid_campaigns' %}">Limpar</a><button class="org-btn-primary" type="submit">Aplicar</button></div>
+            </div>
+        </details>
+    </div>
+</form>
+<section aria-labelledby="paid-list-title">
+    <div class="schedule-list-heading"><h2 id="paid-list-title">Campanhas</h2><span>{{ campaigns.paginator.count }} resultado{{ campaigns.paginator.count|pluralize:'s' }}</span></div>
+    <div class="schedule-rows">
+    {% for item in campaigns %}
+        <article class="schedule-row">
+            <div class="schedule-row-icon" aria-hidden="true"><i class="fas fa-bullhorn"></i></div>
+            <div class="schedule-row-content"><div class="schedule-row-title"><h3><a href="{% url 'paid_campaign_detail' item.pk %}">{{ item.name }}</a></h3><span class="schedule-badge{% if item.status == 'draft' %} is-draft{% endif %}">{{ item.get_status_display }}</span></div>
+            <p>{{ item.get_objective_display }}{% if item.event %} · {{ item.event.title }}{% endif %}{% if item.starts_at %} · {{ item.starts_at|date:'d/m/Y' }}{% endif %}</p></div>
+            <a class="org-btn-secondary schedule-row-action" href="{% url 'paid_campaign_detail' item.pk %}">Ver campanha <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+        </article>
+    {% empty %}
+        <div class="schedule-empty"><i class="fas fa-bullhorn" aria-hidden="true"></i><h3>Nenhuma campanha encontrada</h3><p>{% if filters.q or filters.status %}Ajuste a busca ou os filtros para encontrar uma campanha.{% else %}As campanhas criadas ou importadas aparecerão aqui.{% endif %}</p>{% if filters.q or filters.status %}<a class="org-btn-secondary" href="{% url 'paid_campaigns' %}">Limpar filtros</a>{% elif paid_perms.add_paidcampaign %}<button type="button" class="org-btn-primary" data-open-campaign>Nova campanha</button>{% endif %}</div>
+    {% endfor %}
+    </div>
+</section>
+{% if campaigns.has_other_pages %}
+<nav class="schedule-pagination" aria-label="Paginação de campanhas">
+{% if campaigns.has_previous %}<a class="org-btn-secondary" href="?{{ query }}&amp;page={{ campaigns.previous_page_number }}">Anterior</a>{% endif %}
+<span>Página {{ campaigns.number }} de {{ campaigns.paginator.num_pages }}</span>
+{% if campaigns.has_next %}<a class="org-btn-secondary" href="?{{ query }}&amp;page={{ campaigns.next_page_number }}">Próxima</a>{% endif %}
+</nav>
+{% endif %}
+</div>
+{% endblock %}
+{% block org_modals %}
+{% if paid_perms.add_paidcampaign %}
+<dialog id="paid-campaign-dialog" class="schedule-create-dialog paid-campaign-dialog org-media" aria-labelledby="paid-create-title" {% if show_create %}data-open-initially{% endif %}>
+    <div class="paid-dialog-header">
+        <div><h2 id="paid-create-title">Nova campanha</h2><p>Planeje a divulgação no Facebook e Instagram.</p></div>
+        <button type="button" data-close-campaign aria-label="Fechar"><i class="fas fa-times" aria-hidden="true"></i></button>
+    </div>
+    <div class="paid-dialog-body">
+        {% if paid_perms.research_paid_market %}
+        <div class="paid-mode-heading">Como você quer começar?</div>
+        <div class="paid-create-modes" role="group" aria-label="Modo de criação">
+            <button type="button" class="paid-mode" data-campaign-mode="guided" aria-pressed="{% if guided_create %}true{% else %}false{% endif %}"><strong><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Criação inteligente</strong><span>Conte o que deseja divulgar e receba uma pesquisa de estratégia.</span></button>
+            <button type="button" class="paid-mode" data-campaign-mode="advanced" aria-pressed="{% if not guided_create %}true{% else %}false{% endif %}"><strong><i class="fas fa-sliders-h" aria-hidden="true"></i> Criação avançada</strong><span>Defina os dados iniciais e configure os grupos e anúncios depois.</span></button>
+        </div>
+        {% endif %}
+        <div class="paid-create-notice"><i class="fas fa-info-circle" aria-hidden="true"></i><p>A campanha será salva como rascunho. Depois você poderá revisar os anúncios e solicitar a aprovação do investimento antes de enviá-la à Meta.</p></div>
+        <form method="post" action="{% url 'paid_campaign_new' %}" id="paid-form-advanced" class="paid-campaign-form" data-campaign-form="advanced" {% if guided_create %}hidden{% endif %}>
+            {% csrf_token %}{% include 'member/paid_traffic/campaign_form_fields.html' with form=create_form %}
+            
+        </form>
+        {% if paid_perms.research_paid_market %}
+        <form method="post" action="{% url 'paid_campaign_guided' %}" id="paid-form-guided" class="paid-campaign-form" data-campaign-form="guided" {% if not guided_create %}hidden{% endif %}>
+            {% csrf_token %}<input type="hidden" name="popup_guided" value="1">{% include 'member/paid_traffic/campaign_form_fields.html' with form=guided_form guided=True %}
+            
+        </form>
+        {% endif %}
+    </div>
+    <div class="paid-dialog-actions paid-dialog-footer">
+        <button type="button" class="org-btn-secondary" data-close-campaign>Cancelar</button>
+        <button type="submit" form="paid-form-advanced" class="org-btn-primary" data-submit-mode="advanced" {% if guided_create %}hidden{% endif %}>Criar rascunho</button>
+        {% if paid_perms.research_paid_market %}<button type="submit" form="paid-form-guided" class="org-btn-primary" data-submit-mode="guided" {% if not guided_create %}hidden{% endif %}>Criar e pesquisar estratégia</button>{% endif %}
+    </div>
+</dialog>
+<script src="{% static 'paid_traffic_campaigns.js' %}" defer></script>
+{% endif %}
+{% endblock %}

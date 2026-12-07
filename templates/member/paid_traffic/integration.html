@@ -1,0 +1,14 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% load paid_traffic %}
+{% block organization_content %}
+<section class="org-card paid-panel">
+    <h2>Integração com a Meta</h2>
+    <dl class="paid-list">
+        <div class="paid-entry"><dt>Conexão</dt><dd>{% if configured %}Configuração presente no servidor{% else %}Aguardando configuração{% endif %}</dd></div>
+        <div class="paid-entry"><dt>Última sincronização de métricas</dt><dd>{{ state.last_sync|date:'d/m/Y H:i'|default:'Aguardando sincronização' }}</dd></div>
+        <div class="paid-entry"><dt>Escrita na Meta</dt><dd>{% if writes %}Habilitada{% else %}Desabilitada{% endif %}</dd></div>
+        <div class="paid-entry"><dt>Limite financeiro da conta</dt><dd>{{ financial_limit|brl }}</dd></div>
+    </dl>
+    {% if state.error %}<p role="alert">{{ state.error }}</p>{% endif %}
+</section>
+{% endblock %}

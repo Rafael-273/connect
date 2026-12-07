@@ -1,0 +1,22 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% block organization_content %}
+<section class="org-card paid-panel">
+    {% if current %}<h2>Atualizar planejamento de {{ current.name }}</h2>{% else %}<h2>Criar rascunho de {{ draft.name }}</h2>{% endif %}
+    <p class="paid-text">{{ draft.strategy }}</p>
+    {% for copy in draft.ad_copy %}<p class="paid-entry">{{ copy }}</p>{% endfor %}
+    {% for group in draft.groups %}
+    <article class="paid-entry">
+        <h3>{{ group.name }} · {{ group.investment_percent }}%</h3>
+        <p>{{ group.regions|join:', ' }} · {{ group.platforms|join:', ' }}</p>
+        {% for copy in group.ad_copy %}<p>{{ copy }}</p>{% endfor %}
+    </article>
+    {% endfor %}
+    <p class="paid-muted">A estratégia será salva no planejamento local para revisão.</p>
+    <form method="post" class="paid-actions">{% csrf_token %}
+    {% if current and draft.groups and paid_perms.change_paid_budget %}
+    <label><input type="checkbox" name="create_groups" value="yes"> Criar os grupos e textos como rascunhos após verificar as localidades</label>
+    {% endif %}
+    <button type="submit" class="org-btn-primary">Confirmar estratégia</button>
+    <a class="org-btn-secondary" href="{% url 'paid_research_detail' result.pk %}">Voltar ao relatório</a></form>
+</section>
+{% endblock %}

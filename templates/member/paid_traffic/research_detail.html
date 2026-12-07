@@ -1,0 +1,52 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% load static %}
+{% block organization_content %}
+<section class="org-card paid-panel">
+    <h2>{{ result.question }}</h2>
+    <p class="paid-muted">{{ result.get_mode_display }}{% if result.campaign %} · {{ result.campaign.name }}{% endif %}</p>
+    {% if result.status == 'queued' or result.status == 'running' %}
+    <p role="status" data-paid-research-status="{% url 'paid_research_status' result.pk %}">{{ result.progress|default:'Aguardando execução agendada' }}.</p>
+    <script src="{% static 'paid_traffic_research.js' %}" defer></script>
+    <div class="paid-actions">
+        <a class="org-btn-secondary" href="{% url 'paid_research_detail' result.pk %}">Atualizar andamento</a>
+        <form method="post" action="{% url 'paid_research_cancel' result.pk %}">{% csrf_token %}<button class="org-btn-secondary" type="submit">Cancelar pesquisa</button></form>
+    </div>
+    {% elif result.status == 'cancelled' %}<p role="status">Pesquisa cancelada.</p>
+    {% elif result.status == 'failed' %}<p role="alert">{{ result.error }}</p><a class="org-link" href="{% url 'paid_research' %}">Iniciar nova pesquisa</a>
+    {% else %}
+        <div class="paid-actions">
+        {% if paid_perms.apply_paid_recommendation and paid_perms.view_paidcampaign %}<a class="org-btn-primary" href="{% url 'paid_research_apply' result.pk %}">Utilizar esta estratégia</a>{% endif %}
+        {% if can_demand %}<a class="org-btn-secondary" href="{% url 'paid_research_demand' result.pk %}">Criar demanda de produção</a>{% endif %}
+        <a class="org-btn-secondary" href="{% url 'paid_research_followup' result.pk %}">Fazer outra pergunta</a></div>
+    {% endif %}
+</section>
+{% if result.status == 'done' %}
+    {% for label, items in sections %}{% if items %}
+    <section class="org-card paid-panel">
+        <h2>{{ label }}</h2>
+        <ul class="paid-list">
+        {% for item in items %}
+        <li class="paid-entry"><span class="paid-status">{{ item.kind|capfirst }}</span><p>{{ item.text }}</p>
+            {% for evidence in item.evidence %}<a class="org-link text-sm" href="#fonte-{{ evidence }}">{{ evidence }}</a> {% endfor %}
+        </li>
+        {% endfor %}
+        </ul>
+    </section>{% endif %}{% endfor %}
+    <section class="org-card paid-panel">
+        <h2>Referências consultadas</h2>
+        <ul class="paid-list">
+        {% for source in result.sources %}
+            <li class="paid-entry" id="fonte-{{ source.id }}">
+                <strong>{{ source.id }}</strong>
+                {% if source.url %}<a class="org-link" href="{{ source.url }}" rel="noopener noreferrer">{{ source.label }}</a>{% else %}{{ source.label }}{% endif %}
+                {% if source.url %}<form method="post" action="{% url 'paid_research_reference' result.pk source.id %}" class="paid-actions">
+                {% csrf_token %}
+                <button class="org-btn-secondary" type="submit">{% if source.id in result.saved_references %}Remover das salvas{% else %}Salvar referência{% endif %}</button>
+                </form>{% endif %}
+                <p class="paid-muted">{% if source.consulted %}Consulta em {{ source.consulted }}{% else %}Referência fornecida{% endif %}{% if source.published %} · Publicação em {{ source.published }}{% endif %}</p>
+            </li>
+        {% endfor %}
+        </ul>
+    </section>
+{% endif %}
+{% endblock %}

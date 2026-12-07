@@ -424,6 +424,12 @@ class ScheduleAssistantTests(TestCase):
     def test_pages_render_safe_data_and_secretariat_links(self):
         for route in ('media_secretariat', 'media_schedule_list'):
             response = self.client.get(reverse(route)); self.assertEqual(response.status_code, 200)
+        self.assertContains(self.client.get(reverse('media_secretariat')), 'Tráfego Pago')
+        self.assertEqual(self.client.get(reverse('paid_traffic')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('paid_campaign_new')).status_code, 200)
+        self.assertContains(self.client.get(reverse('paid_campaigns')), 'Nova campanha')
+        self.assertEqual(self.client.get(reverse('paid_research')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('paid_integration')).status_code, 200)
         self.post('add_manual', name='<img src=x onerror=alert(1)>', date='2026-11-03', time='18:00')
         response = self.client.get(reverse('media_schedule_assistant', args=[self.state.pk]))
         self.assertEqual(response.status_code, 200)

@@ -87,3 +87,7 @@ from .processing_costs import ProcessingAttempt, ProcessingRate, ProcessingRun, 
 from .processing_costs import ProcessingExchangeRate, ProxyUsageEvent, ProcessingMetric, ProcessingAlertRule, ProcessingAlert
 
 from .media_segmentation import MediaSegmentationAsset, MediaSegmentationRequest, MediaSegmentationReservation
+from .paid_traffic import (
+    PaidAccountState, PaidAd, PaidAdSet, PaidAudit, PaidCampaign, PaidInsight,
+    PaidLearning, PaidOperation, PaidRecommendation, PaidResearch,
+)

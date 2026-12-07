@@ -311,6 +311,12 @@
 {% endblock %}
 
 {% block content %}
+{% if not is_media_leader %}
+    {% if perms.website.view_paidcampaign or perms.website.manage_paid_integration or perms.website.research_paid_market %}
+        <div class="px-4 pt-4">{% url 'media_secretariat' as paid_secretariat_url %}
+        {% include 'parciais/media_link_card.html' with url=paid_secretariat_url icon='folder-open' title='Secretaria' subtitle='Tráfego Pago' %}</div>
+    {% endif %}
+{% endif %}
 <!-- Loading Overlay -->
 <div id="loadingOverlay" class="loading-overlay">
     <div class="text-center">

@@ -1,0 +1,26 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% block organization_content %}
+<section class="org-card paid-panel">
+    <h2>{{ item.proposal.title }}</h2>
+    <p>{{ item.proposal.evidence }}</p>
+    <p>{{ item.proposal.reason }}</p>
+    <dl class="paid-list">
+        <div><dt>Impacto esperado</dt><dd>{{ item.proposal.impact }}</dd></div>
+        <div><dt>Riscos</dt><dd>{{ item.proposal.risks }}</dd></div>
+        <div><dt>Confiança</dt><dd>{{ item.proposal.confidence }} · {{ item.created_at|date:'d/m/Y H:i' }}</dd></div>
+    </dl>
+    {% if item.status == 'pending' %}
+    <form method="post" class="paid-form paid-form-inline">
+        {% csrf_token %}
+        <label for="paid-recommendation-action">Ação para o planejamento</label>
+        <textarea id="paid-recommendation-action" name="action" rows="4" maxlength="3500">{{ item.proposal.action }}</textarea>
+        <div class="paid-actions">
+            {% if writes and item.proposal.action_type == 'pause_ad' and paid_perms.pause_paid_campaign %}<button class="org-btn-primary" name="decision" value="pause_ad">Confirmar pausa do anúncio</button>{% endif %}
+            {% if paid_perms.change_paidcampaign %}<button class="org-btn-primary" name="decision" value="apply">Incluir no planejamento</button>{% endif %}
+            <button class="org-btn-secondary" name="decision" value="ignore">Ignorar recomendação</button>
+        </div>
+    </form>
+    {% elif item.status == 'queued' %}<p class="paid-muted">Pausa solicitada. Acompanhe a operação no histórico da campanha.</p>
+    {% else %}<p class="paid-muted">Decisão registrada.</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends 'member/ministry_organization/base.html' %}
+{% load static %}
+{% block title %}{{ title }} — Tráfego Pago{% endblock %}
+{% block head %}{{ block.super }}<link rel="stylesheet" href="{% static 'paid_traffic.css' %}">{% endblock %}
+{% block org_header %}
+{% url 'media_secretariat' as secretariat %}
+<div class="paid-header">
+    {% include 'parciais/org_media_header.html' with back_url=back|default:secretariat title=title subtitle='Secretaria da Mídia' %}
+    <nav class="paid-header-navigation" aria-label="Navegação de tráfego pago">
+        <details class="paid-navigation">
+            <summary aria-label="Abrir opções de navegação">
+                <span class="paid-navigation-current"><i class="fas fa-list" aria-hidden="true"></i>
+                    {% if section == 'dashboard' %}Visão geral{% elif section == 'campaigns' %}Campanhas{% elif section == 'research' %}Inteligência de Mercado{% else %}Configurações{% endif %}
+                </span>
+                <span class="paid-navigation-toggle"><i class="fas fa-sliders-h" aria-hidden="true"></i></span>
+            </summary>
+            <div class="paid-navigation-menu">
+                {% if can_view_paid_campaigns %}
+                <a href="{% url 'paid_traffic' %}" {% if section == 'dashboard' %}aria-current="page"{% endif %}><i class="fas fa-chart-line" aria-hidden="true"></i> Visão geral</a>
+                <a href="{% url 'paid_campaigns' %}" {% if section == 'campaigns' %}aria-current="page"{% endif %}><i class="fas fa-bullhorn" aria-hidden="true"></i> Campanhas</a>
+                {% endif %}
+                {% if paid_perms.research_paid_market %}<a href="{% url 'paid_research' %}" {% if section == 'research' %}aria-current="page"{% endif %}><i class="fas fa-search" aria-hidden="true"></i> Inteligência de Mercado</a>{% endif %}
+                {% if paid_perms.manage_paid_integration %}<a href="{% url 'paid_integration' %}" {% if section == 'settings' %}aria-current="page"{% endif %}><i class="fas fa-cog" aria-hidden="true"></i> Configurações</a>{% endif %}
+            </div>
+        </details>
+        {% if paid_perms.add_paidcampaign %}{% if request.resolver_match.url_name == 'paid_campaigns' %}<button class="org-btn-primary paid-create" type="button" data-open-campaign><i class="fas fa-plus" aria-hidden="true"></i><span> Nova campanha</span></button>{% else %}<a class="org-btn-primary paid-create" href="{% url 'paid_campaigns' %}?criar=1"><i class="fas fa-plus" aria-hidden="true"></i><span> Nova campanha</span></a>{% endif %}{% endif %}
+    </nav>
+</div>
+{% endblock %}
+{% block org_tabs %}{% endblock %}
+{% block org_bottom_nav %}{% endblock %}

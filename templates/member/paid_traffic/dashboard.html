@@ -1,0 +1,67 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% load paid_traffic %}
+{% block organization_content %}
+<div class="paid-dashboard-toolbar">
+    <div class="paid-dashboard-heading">
+        <h2>Visão geral</h2>
+        {% if state.last_sync %}<p>Métricas atualizadas em {{ state.last_sync|date:'d/m/Y H:i' }}</p>{% else %}<p>Aguardando a primeira sincronização de métricas</p>{% endif %}
+    </div>
+<form class="paid-dashboard-filters" method="get" aria-label="Filtrar indicadores">
+    <details class="paid-filter-menu">
+        <summary><i class="fas fa-filter" aria-hidden="true"></i> Filtros{% if filters.campaign or filters.event or filters.status or filters.period %}<span class="paid-filter-dot" aria-label="Filtros ativos"></span>{% endif %}</summary>
+        <div class="paid-filter-panel">
+    <label>Período<select name="period">
+        <option value="7" {% if filters.period == '7' %}selected{% endif %}>Últimos 7 dias</option>
+        <option value="30" {% if filters.period != '7' and filters.period != '90' %}selected{% endif %}>Últimos 30 dias</option>
+        <option value="90" {% if filters.period == '90' %}selected{% endif %}>Últimos 90 dias</option>
+    </select></label>
+    <label>Campanha<select name="campaign"><option value="">Todas</option>
+        {% for item in choices %}<option value="{{ item.pk }}" {% if item.pk|stringformat:'s' == filters.campaign %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+    </select></label>
+    <label>Evento<select name="event"><option value="">Todos</option>
+        {% for event in events %}<option value="{{ event.pk }}" {% if event.pk|stringformat:'s' == filters.event %}selected{% endif %}>{{ event.title }}</option>{% endfor %}
+    </select></label>
+    <label>Status<select name="status"><option value="">Todos</option>
+        {% for value, label in statuses %}<option value="{{ value }}" {% if value == filters.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <div class="paid-actions"><a class="org-btn-secondary" href="{% url 'paid_traffic' %}">Limpar</a><button class="org-btn-primary" type="submit">Aplicar filtros</button></div>
+        </div>
+    </details>
+</form>
+</div>
+{% if state.error %}<p class="org-card paid-panel" role="status">A sincronização com a Meta precisa de atenção. {% if paid_perms.manage_paid_integration %}<a class="org-link" href="{% url 'paid_integration' %}">Ver configurações</a>{% endif %}</p>{% endif %}
+<section class="paid-dashboard-section" aria-label="Indicadores da visão geral"><dl class="paid-grid">
+    <div class="org-card paid-panel"><dt>Orçamento planejado</dt><dd>{{ planned|brl }}</dd></div>
+    {% if stats %}
+    <div class="org-card paid-panel"><dt>Valor investido</dt><dd>{{ stats.spend|brl }}</dd></div>
+    <div class="org-card paid-panel"><dt>Saldo do plano no período</dt><dd>{{ stats.remaining|brl }}</dd></div>
+    <div class="org-card paid-panel"><dt>Pessoas alcançadas</dt><dd>{{ stats.reach|default_if_none:'—' }}</dd></div>
+    <div class="org-card paid-panel"><dt>Impressões</dt><dd>{{ stats.impressions }}</dd></div>
+    <div class="org-card paid-panel"><dt>Engajamentos</dt><dd>{{ stats.engagement }}</dd></div>
+    <div class="org-card paid-panel"><dt>Cliques</dt><dd>{{ stats.clicks }}</dd></div>
+    <div class="org-card paid-panel"><dt>Custo por resultado</dt><dd>{{ stats.cost_per_result|brl }}</dd></div>
+    {% endif %}
+    <div class="org-card paid-panel"><dt>Campanhas ativas</dt><dd>{{ active }}</dd></div>
+    <div class="org-card paid-panel"><dt>Campanhas finalizadas</dt><dd>{{ finished }}</dd></div>
+</dl></section>
+{% if stats and stats.reach is None %}<p class="paid-muted">O alcance consolidado depende de uma consulta da Meta para o período e filtro selecionados.</p>{% endif %}
+{% if series %}
+<section class="org-card paid-panel">
+    <h2>Investimento ao longo do tempo</h2>
+    {% include 'member/paid_traffic/chart.html' with points=series money=True %}
+</section>
+{% endif %}
+{% for heading, money, points in graph_groups %}
+<section class="org-card paid-panel">
+    <h2>{{ heading }}</h2>
+    {% include 'member/paid_traffic/chart.html' with points=points money=money %}
+</section>
+{% endfor %}
+<section class="org-card paid-panel paid-attention">
+    <h2>Precisam de atenção</h2>
+    <ul class="paid-list">
+        {% for item in issues %}<li><a class="org-link" href="{% url 'paid_campaign_detail' item.pk %}">{{ item.name }}</a><p class="paid-muted">Revise o orçamento, a veiculação ou as recomendações da campanha.</p></li>
+        {% empty %}<li class="paid-muted">Nenhuma campanha sinalizada para este filtro.</li>{% endfor %}
+    </ul>
+</section>
+{% endblock %}

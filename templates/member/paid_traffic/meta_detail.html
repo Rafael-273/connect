@@ -1,0 +1,16 @@
+{% extends 'member/paid_traffic/base.html' %}
+{% block organization_content %}
+<section class="org-card paid-panel">
+    <h2>{{ item.name }}</h2>
+    {% if error %}<p role="status">{{ error }}</p>{% endif %}
+    {% if frame %}<iframe class="paid-meta-preview" src="{{ frame }}" title="Prévia fornecida pela Meta"
+                          sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>{% endif %}
+    {% if show_estimate %}
+        {% if audience %}
+        <p><strong>{{ audience.0 }} a {{ audience.1 }}</strong> pessoas no público potencial mensal.</p>
+        <p class="paid-muted">Estimativa de pessoas compatíveis com a segmentação, fornecida pela Meta. A entrega depende do orçamento e da veiculação.</p>
+        {% elif not error %}<p class="paid-muted">A Meta ainda não disponibilizou uma estimativa para este grupo.</p>{% endif %}
+    {% endif %}
+    <a class="org-btn-secondary" href="{{ back }}">Voltar à campanha</a>
+</section>
+{% endblock %}

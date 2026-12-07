@@ -27,6 +27,10 @@
                 </form>
                 {% else %}
                 <h2 class="text-lg lg:text-xl font-bold text-gray-900">{{ detail.event.title }}</h2>
+        {% if is_media_leader or perms.website.add_paidcampaign %}
+        <a class="org-link text-sm" href="{% url 'paid_campaign_new' %}?evento={{ detail.event.pk }}">Criar campanha</a>
+        {% endif %}
+
                 {% endif %}
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 mt-1">
                     {% if detail.event.event_type %}

@@ -1,0 +1,4 @@
+{% load paid_traffic %}
+<ul class="paid-chart">
+    {% for point in points %}<li><span>{{ point.label }}</span><div class="paid-track" aria-hidden="true"><span style="width: {{ point.percent|stringformat:'d' }}%"></span></div><strong>{% if money %}{{ point.value|brl }}{% else %}{{ point.value }}{% endif %}</strong></li>{% endfor %}
+</ul>

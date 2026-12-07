@@ -7,7 +7,7 @@ from website.views.media_planning.my_work import (
     MediaMyWorkView, MediaMyWorkDetailView, MediaMyWorkStatusView, MediaMyWorkAttachmentView,
 )
 from .views import ministry_organization as ministry_org
-from django.urls import path
+from django.urls import include, path
 from django.views.generic import RedirectView
 from django.contrib.auth import views as auth_views
 from django.conf import settings
@@ -302,6 +302,7 @@ from website.views.media_segmentation import (
 )
 
 urlpatterns = [
+    path('media/secretaria/trafego-pago/', include('website.views.paid_traffic')),
     path('media/secretaria/', MediaSecretariatHome.as_view(), name='media_secretariat'),
     path('media/secretaria/escalas/', MediaScheduleList.as_view(), name='media_schedule_list'),
     path('media/secretaria/escalas/<int:pk>/excluir/', MediaScheduleDelete.as_view(), name='media_schedule_delete'),
