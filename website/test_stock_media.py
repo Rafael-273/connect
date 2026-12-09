@@ -150,6 +150,22 @@ class StockDownloadTests(SimpleTestCase):
                 download('https://cdn.pixabay.com/file.jpg', {'cdn.pixabay.com'}, 'image', Path(directory) / 'image', 10)
             connection.assert_called_once()
 
+    def test_generic_audio_download_requires_a_recognized_signature(self):
+        with TemporaryDirectory() as directory, \
+             patch('website.external_media.stock.imports.public_address', return_value='93.184.216.34'), \
+             patch('website.external_media.stock.imports.PinnedHTTPSConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.side_effect = lambda key: 'application/force-download' if key == 'Content-Type' else None
+            response.read.return_value = b'RIFF' + b'\x00' * 12
+            response.read1.side_effect = [b'audio', b'']
+            output = Path(directory) / 'audio'
+            self.assertEqual(download('https://cdn.pixabay.com/file', {'cdn.pixabay.com'}, 'audio', output, 100), 21)
+            self.assertTrue(output.read_bytes().startswith(b'RIFF'))
+            response.read.return_value = b'<html>not audio'
+            with self.assertRaisesRegex(StockError, 'reconhecido'):
+                download('https://cdn.pixabay.com/file', {'cdn.pixabay.com'}, 'audio', output, 100)
+
     def test_streaming_size_guard_does_not_require_content_length(self):
         with TemporaryDirectory() as directory, \
              patch('website.external_media.stock.imports.public_address', return_value='93.184.216.34'), \

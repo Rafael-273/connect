@@ -90,16 +90,28 @@ def download(url, allowed_hosts, kind, destination, limit, *, authorization=None
                 if kind == 'audio':
                     accepted = (mime,) if mime.startswith('audio/') else ('application/octet-stream', 'application/ogg', 'application/x-flac', 'video/mp4')
                 mislabeled_flac = kind == 'audio' and allow_mislabeled_flac and mime == 'text/html'
-                if (mime not in accepted and not mislabeled_flac) or (response.getheader('Content-Encoding') or 'identity').lower() != 'identity':
+                generic_audio = kind == 'audio' and mime in {
+                    'application/force-download', 'application/download', 'application/x-download',
+                    'application/binary', 'binary/octet-stream',
+                }
+                if (mime not in accepted and not mislabeled_flac and not generic_audio) or (response.getheader('Content-Encoding') or 'identity').lower() != 'identity':
+                    logger.warning('stock_download_rejected_type host=%s type=%s encoding=%s', parsed.hostname, mime, response.getheader('Content-Encoding') or 'identity')
                     raise StockError('O fornecedor entregou um formato de mídia incompatível.')
                 length = response.getheader('Content-Length')
                 if length and (not length.isdecimal() or int(length) > limit):
                     raise StockError('A mídia ultrapassa o limite de tamanho.')
                 # Jamendo's download CDN can return FLAC with an HTML Content-Type.
                 # Accept those responses only when the bytes identify a FLAC file.
-                prefix = response.read(4) if mislabeled_flac else b''
+                prefix = response.read(16) if generic_audio else response.read(4) if mislabeled_flac else b''
                 if mislabeled_flac and prefix != b'fLaC':
                     raise StockError('O fornecedor não entregou o arquivo de áudio original. Tente outra faixa.')
+                if generic_audio and not (
+                    prefix.startswith((b'RIFF', b'RF64', b'fLaC', b'OggS', b'ID3', b'FORM', b'\x1aE\xdf\xa3', b'.snd'))
+                    or prefix[4:8] == b'ftyp'
+                    or len(prefix) >= 2 and prefix[0] == 0xff and prefix[1] & 0xe0 == 0xe0
+                ):
+                    logger.warning('stock_download_rejected_signature host=%s type=%s', parsed.hostname, mime)
+                    raise StockError('O fornecedor não entregou um arquivo de áudio reconhecido.')
                 total = len(prefix)
                 with destination.open('wb') as handle:
                     handle.write(prefix)
