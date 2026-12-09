@@ -138,6 +138,27 @@ class NarrationIntegrationTests(EditorFixture, TestCase):
             status=ProjectNarration.Status.READY, audio_file='qa.mp3', duration_ms=3000,
         )
 
+    @override_settings(
+        USE_S3=True,
+        STORAGES={'external_media': {
+            'BACKEND': 'storages.backends.s3.S3Storage',
+            'OPTIONS': {'bucket_name': 'private-test', 'access_key': 'test', 'secret_key': 'test',
+                        'region_name': 'us-east-1', 'signature_version': 's3v4'},
+        }},
+    )
+    def test_s3_upload_uses_installed_storage_configuration(self):
+        from website.external_media.narration import _store
+
+        narration = self.saved_version()
+        with patch('botocore.client.BaseClient._make_api_call', return_value={}) as request:
+            name = _store(narration, b'original-mp3')
+        operation, parameters = request.call_args.args
+        self.assertEqual(operation, 'PutObject')
+        self.assertEqual(parameters['Bucket'], 'private-test')
+        self.assertEqual(parameters['Key'], name)
+        self.assertEqual(parameters['Body'], b'original-mp3')
+        self.assertEqual(parameters['ContentType'], 'audio/mpeg')
+
     @override_settings(ELEVENLABS_API_KEY='mock-key', FFMPEG_BINARY='/missing/ffmpeg')
     def test_missing_ffmpeg_fails_before_contacting_provider(self):
         with patch('website.external_media.narration.ElevenLabs') as provider:

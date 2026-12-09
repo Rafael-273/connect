@@ -190,10 +190,11 @@ def _store(narration, audio):
         return storages['external_media'].save(name, ContentFile(audio))
     # Reuse the private-media location and credentials with a bounded S3 client
     # for this small, single-part write. A lost response never re-synthesizes.
-    storage_options = dict(settings.STORAGES['external_media'].get('OPTIONS', {}))
-    storage_options['client_config'] = Config(connect_timeout=3, read_timeout=10,
-                                               retries={'total_max_attempts': 1})
-    s3 = S3DirectUpload(storages.create_storage({**settings.STORAGES['external_media'], 'OPTIONS': storage_options}))
+    storage = storages.create_storage(settings.STORAGES['external_media'])
+    storage.config = storage.config.merge(Config(
+        connect_timeout=3, read_timeout=10, retries={'total_max_attempts': 1},
+    ))
+    s3 = S3DirectUpload(storage)
     s3.client.put_object(**s3.target(name), Body=audio, ContentType='audio/mpeg',
                          CacheControl='private, max-age=3600')
     return name
