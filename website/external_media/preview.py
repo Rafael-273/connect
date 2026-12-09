@@ -1649,6 +1649,10 @@ class TimelineRevisionService:
             'x': min(1.0, max(-1.0, float(values.get('x') or 0))),
             'y': min(1.0, max(-1.0, float(values.get('y') or 0))),
         }
+        if 'rotation' in values:
+            transform['rotation'] = min(180.0, max(-180.0, float(values.get('rotation') or 0)))
+        elif previous and 'rotation' in previous:
+            transform['rotation'] = previous['rotation']
         if previous == transform and target.get('enabled', True):
             return current
         # Moving a slider is an explicit manual framing choice, including when

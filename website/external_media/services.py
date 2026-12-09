@@ -2519,10 +2519,12 @@ class VideoAssemblyService:
                     )
                     crop_width = str(target_width) if framing_width else 'iw'
                     crop_height = str(target_height) if framing_height else 'ih'
+                    rotation = min(180.0, max(-180.0, float(transform.get('rotation') or 0)))
+                    rotate_filter = f'rotate={rotation:.5f}*PI/180:ow=iw:oh=ih:c=black,' if rotation else ''
                     transform_filter = (
                         f'crop=trunc({crop_width}/{scale:.5f}/2)*2:trunc({crop_height}/{scale:.5f}/2)*2:'
                         f'(iw-ow)/2-({x:.5f})*(iw-ow)/2:(ih-oh)/2-({y:.5f})*(ih-oh)/2,'
-                        f'scale={target_width}:{target_height}:flags=lanczos,setsar=1,format=yuv420p,'
+                        f'scale={target_width}:{target_height}:flags=lanczos,{rotate_filter}setsar=1,format=yuv420p,'
                     )
             concat_filters.extend([
                 f'[{index}:v:0]{video_trim}{transform_filter}{video_clock}[v{index}]',
@@ -4214,7 +4216,7 @@ class ExternalMediaProjectPipeline:
                     else None
                 )
                 if not transform and (selected is None or selected.get('enabled', True)):
-                    transform = next(({key: effect[key] for key in ('scale', 'x', 'y') if key in effect}
+                    transform = next(({key: effect[key] for key in ('scale', 'x', 'y', 'rotation') if key in effect}
                                       for effect in clip.get('effects') or [] if effect.get('type') == 'transform'), None)
                 automatic_plan = (selected or {}).get('plan_reference') if selected and selected.get('enabled', True) and not transform else None
                 if selected and selected.get('enabled', True) and not transform and not automatic_plan:

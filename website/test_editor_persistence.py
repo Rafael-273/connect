@@ -353,7 +353,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         TimelineRevisionService.create_video_split(self.project, self.member, 5000)
         revision = TimelineRevisionService.update_transform(
             self.project, self.member, f'reframe-source-{source_id}', {
-                'scale': 1.35, 'x': .2, 'y': -.1,
+                'scale': 1.35, 'x': .2, 'y': -.1, 'rotation': 45,
                 'segment_start_ms': 0, 'segment_end_ms': 5000,
             },
         )
@@ -361,6 +361,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         self.assertEqual(clips[0]['timeline_out_ms'], 5000)
         transform = next(item for item in clips[0]['effects'] if item['type'] == 'transform')
         self.assertEqual(transform['scale'], 1.35)
+        self.assertEqual(transform['rotation'], 45)
         self.assertFalse(any(item['type'] == 'transform' for item in clips[1]['effects']))
 
     def test_manual_framing_rejects_a_source_outside_the_revision(self):
