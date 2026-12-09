@@ -70,6 +70,15 @@ class YouTubeImportTests(EditorFixture, TestCase):
         self.assertEqual(job.status, 'error')
         self.assertNotIn('private', job.error)
 
+    def test_worker_reports_youtube_verification(self):
+        job = YouTubeAudioImport.objects.create(project=self.project, member=self.member, video_id='abcDEF123_-', status='queued_info')
+        failure = subprocess.CalledProcessError(1, ['yt-dlp'], stderr=b'ERROR: Sign in to confirm you are not a bot')
+        with patch('website.external_media.youtube_import.extract', side_effect=failure):
+            run(job.pk, 'info')
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'error')
+        self.assertIn('verificação de acesso', job.error)
+
     def test_download_rejects_untrusted_hosts(self):
         for url in ('http://r.googlevideo.com/a', 'https://googlevideo.com.evil.test/a', 'https://127.0.0.1/a'):
             with self.subTest(url=url), self.assertRaises(ValueError):

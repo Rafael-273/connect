@@ -1151,7 +1151,7 @@ class TimelineRevisionService:
         has_snapshot = 'source_audio_clips' in timeline
         pending = [
             asset for asset in timeline.get('assets', [])
-            if not asset.get('asset_id') and asset.get('url') and asset.get('has_audio') is None
+            if not asset.get('asset_id') and asset.get('has_audio') is None
         ]
         if has_snapshot and not pending:
             return timeline
@@ -2348,7 +2348,7 @@ class TimelineRevisionService:
                 )
         source_audio.detect_source_audio(project, composition_manifest, timeline, StorageService(), VideoAssemblyService())
         previous = parent.timeline if parent else None
-        if previous is not None and 'source_audio_clips' not in previous:
+        if previous is not None:
             previous = cls.hydrate_source_audio(project, parent, deepcopy(previous))
         source_audio.compose_source_audio(
             timeline, previous, audio_override=original_audio, video_links=original_audio_links,

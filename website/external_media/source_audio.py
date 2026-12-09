@@ -10,6 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist
 
 from .canonical import SourceManifestBuilder
 from .exceptions import ExternalMediaError
+from ..models.external_media import ProjectSourceProxy
 
 
 MIN_CLIP_MS = 33
@@ -18,14 +19,15 @@ MIN_CLIP_MS = 33
 def detect_source_audio(project, manifest, timeline, storage, assembly):
     """Cache stream detection per original. A failed probe remains unknown."""
     assets = {str(asset['id']): asset for asset in timeline.get('assets', [])}
+    proxies = {proxy.source_id: proxy for proxy in project.source_proxies.filter(
+        status=ProjectSourceProxy.Status.READY,
+    ) if proxy.proxy_file}
     for source in manifest.get('sources', []):
         asset = assets.get(str(source['id']))
         if not asset:
             continue
         metadata = source.setdefault('metadata', {})
         has_audio = metadata.get('has_audio')
-        if has_audio is None and not asset.get('url'):
-            continue
         if has_audio is None:
             identity = source.get('storage_name') or ''
             if not identity:
@@ -37,7 +39,16 @@ def detect_source_audio(project, manifest, timeline, storage, assembly):
                     field = SourceManifestBuilder.resolve_field(project, source)
                     has_audio = assembly._has_audio(storage.ffmpeg_input(field))
                 except (ExternalMediaError, ObjectDoesNotExist, OSError, ValueError):
-                    continue
+                    source_id = str(source.get('proxy_source_id') or source['id'])
+                    proxy = proxies.get(source_id)
+                    if not proxy and '-trecho-' in source_id:
+                        proxy = proxies.get(source_id.rsplit('-trecho-', 1)[0])
+                    if not proxy:
+                        continue
+                    try:
+                        has_audio = assembly._has_audio(storage.ffmpeg_input(proxy.proxy_file))
+                    except (ExternalMediaError, OSError, ValueError):
+                        continue
                 cache.set(key, has_audio, timeout=86400)
             metadata['has_audio'] = has_audio
         asset['has_audio'] = has_audio

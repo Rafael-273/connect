@@ -144,6 +144,10 @@ def run(job_id, phase):
         logger.exception('youtube_audio_import_failed job=%s phase=%s', job_id, phase)
         if isinstance(error, InvalidYouTubeMedia):
             message = str(error)
+        elif (isinstance(error, subprocess.CalledProcessError) and phase in ('info', 'import')
+              and 'sign in to confirm' in _extractor_diagnostic(error.stderr).lower()
+              and 'bot' in _extractor_diagnostic(error.stderr).lower()):
+            message = 'O YouTube exigiu uma verificação de acesso para este servidor. Tente novamente mais tarde.'
         elif isinstance(error, RuntimeError) and str(error) == 'As dependências do importador não estão instaladas no worker.':
             message = 'O importador está indisponível. Atualize a imagem do worker e tente novamente.'
         elif isinstance(error, subprocess.TimeoutExpired):

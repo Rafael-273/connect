@@ -3,6 +3,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest import skipUnless
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
@@ -202,6 +203,48 @@ class SourceAudioTimelineTests(TestCase):
         self.assertIsNone(right['link_group_id'])
         self.assertEqual((left['end_ms'], right['start_ms'], right['source_in_ms']), (4500, 4500, 1000))
         self.verify_sound(self.render(split), [(0.5, None), (3.8, 440), (4.8, 440)])
+
+    def test_legacy_missing_audio_is_recovered_from_proxy_and_deletion_stays_deleted(self):
+        from copy import deepcopy
+        from website.external_media.exceptions import ExternalMediaError
+        from website.external_media.services import VideoAssemblyService
+
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        timeline = deepcopy(initial.timeline)
+        timeline['source_audio_clips'] = []
+        for asset in timeline['assets']:
+            asset.pop('has_audio', None)
+        for clip in timeline['clips']:
+            clip.pop('source_audio_managed', None)
+            clip.pop('link_group_id', None)
+        manifest = deepcopy(initial.source_manifest)
+        for source in manifest['sources']:
+            source['metadata'].pop('has_audio', None)
+        initial.timeline = timeline
+        initial.source_manifest = manifest
+        initial.save(update_fields=['timeline', 'source_manifest'])
+        from django.core.cache import cache
+        cache.clear()
+        probe = VideoAssemblyService._has_audio
+        calls = []
+
+        def fail_original_then_probe_proxy(assembly, path):
+            calls.append(path)
+            if len(calls) in (1, 3):
+                raise ExternalMediaError('original indisponível')
+            return probe(assembly, path)
+
+        with patch.object(VideoAssemblyService, '_has_audio', fail_original_then_probe_proxy):
+            hydrated = TimelineRevisionService.hydrate_source_audio(self.project, initial, deepcopy(timeline))
+        self.assertEqual(len(hydrated['source_audio_clips']), 1)
+        self.assertEqual(len(calls), 4)
+        audio = hydrated['source_audio_clips'][0]
+        self.assertEqual(audio['link_group_id'], hydrated['clips'][0]['link_group_id'])
+        self.command('unlink', audio_id=audio['id'])
+        deleted = self.command('delete', audio_id=audio['id'])
+        recovered = TimelineRevisionService.hydrate_source_audio(self.project, deleted, deepcopy(deleted.timeline))
+        self.assertEqual(recovered['source_audio_clips'], [])
+        self.verify_sound(self.render(deleted), [(0.65, None), (2.65, None)])
 
     def test_library_insertion_and_new_canvas_keep_existing_clip_state(self):
         initial = TimelineRevisionService.ensure_initial(self.project, self.member)
