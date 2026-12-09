@@ -80,6 +80,22 @@ class AudioProviderTests(TestCase):
         self.assertEqual(len(second['items']), 15)
         self.assertNotEqual(first['items'][0]['identifier'], second['items'][0]['identifier'])
 
+    def test_import_reports_missing_original_provider_on_worker(self):
+        from unittest.mock import Mock
+        from website.external_media.audio_catalog.imports import import_audio
+        from website.external_media.audio_catalog.providers import AudioResult
+        from website.external_media.stock.providers import StockError
+
+        item = AudioResult('openverse', 'source-id', 'Som', '', 1,
+                           'https://freesound.org/people/test/sounds/123/', '', '', '', '',
+                           'sfx', None)
+        adapter = Mock()
+        adapter.details.return_value = item
+        job = Mock(provider='openverse', external_id='source-id')
+        with patch('website.external_media.audio_catalog.imports.configured', return_value={'openverse': adapter}):
+            with self.assertRaisesRegex(StockError, 'Freesound.*Render Workflow'):
+                import_audio(job)
+
     def test_failed_provider_does_not_block_other_provider(self):
         from dataclasses import replace
         from unittest.mock import Mock

@@ -3092,13 +3092,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 const start=track.start_ms!=null?Math.max(0,Number(track.start_ms)):defaultStart,end=track.end_ms!=null?Math.min(duration,Number(track.end_ms)):defaultEnd;
                 return {id:`music-${track.clip_id||track.id||index}`,clipId:track.clip_id||`legacy-${track.id}`,trackIndex:index,start,end:Math.max(start+1,end),sourceRate:audioEffects.speed(track.audio_effects),sourceInMs:Math.max(0,Number(track.source_in_ms||0)),transition:String(track.transition||'CONSTANT_POWER').toUpperCase(),audioUrl:track.url||'',label:`${index+1}. ${track.name||'Trilha de fundo'}`};
             });
-            makeTrack('Música',musicItems,'editor-track__music',false,false,'music',true);
-            const musicLane=lastRenderedTrack.querySelector('.editor-track__lane');
-            [...musicLane.querySelectorAll('.editor-track__clip')].forEach((clip,index)=>{
-                const item=musicItems[index];if(!item?.audioUrl)return;
-                clip.classList.add('has-real-waveform');clip.dataset.musicWaveformSource=item.audioUrl;
-                clip.dataset.musicWaveformStart=String(item.sourceInMs||0);clip.dataset.musicWaveformEnd=String(Number(item.sourceInMs||0)+(item.end-item.start)*(item.sourceRate||1));
-                if(!clip.querySelector('.editor-music-waveform'))clip.innerHTML=`<canvas class="editor-music-waveform" aria-hidden="true"></canvas><span class="editor-music-waveform__label editor-clip__text">${esc(item.label)}</span>`;
+            const musicLanes=new Map();
+            stackElementLayers(musicItems).forEach((items,layerIndex)=>{
+                makeTrack('Música',items,'editor-track__music',false,false,'music',true,`music:${layerIndex}`);
+                const lane=lastRenderedTrack.querySelector('.editor-track__lane');
+                items.forEach(item=>musicLanes.set(item.id,lane));
+                [...lane.querySelectorAll('.editor-track__clip')].forEach(clip=>{
+                    const item=clip._timeline?.item;if(!item?.audioUrl)return;
+                    clip.classList.add('has-real-waveform');clip.dataset.musicWaveformSource=item.audioUrl;
+                    clip.dataset.musicWaveformStart=String(item.sourceInMs||0);clip.dataset.musicWaveformEnd=String(Number(item.sourceInMs||0)+(item.end-item.start)*(item.sourceRate||1));
+                    if(!clip.querySelector('.editor-music-waveform'))clip.innerHTML=`<canvas class="editor-music-waveform" aria-hidden="true"></canvas><span class="editor-music-waveform__label editor-clip__text">${esc(item.label)}</span>`;
+                });
             });
             musicItems.slice(0,-1).forEach((item,index)=>{
                 const next=musicItems[index+1],left=musicTracks[index],right=musicTracks[index+1];
@@ -3116,7 +3120,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 transition.addEventListener('pointerdown',event=>event.stopPropagation());
                 transition.addEventListener('dblclick',event=>event.stopPropagation());
                 transition.onclick=event=>{event.stopPropagation();selectInspector('music',next.id,'Transição de áudio');inspectorSelection.transitionIndex=index+1;renderTimelineSelection();list.querySelector(`[data-transition-duration="${index+1}"]`)?.focus()};
-                musicLane.append(transition);
+                musicLanes.get(item.id)?.append(transition);
             });
         }
         reconcileChildren(tracks,nextRows);paintCutoutRange();renderTimelineSelection();timelinePresentation.refresh();

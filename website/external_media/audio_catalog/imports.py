@@ -192,9 +192,15 @@ def import_audio(job):
     provider, identifier = canonical(item)
     if provider != item.provider:
         adapter = providers.get(provider)
-        item = adapter.details(identifier) if adapter else None
+        if not adapter:
+            names = {'freesound': 'Freesound', 'jamendo': 'Jamendo'}
+            raise StockError(
+                f'O áudio é do {names.get(provider, provider)}, mas esse fornecedor não está configurado '
+                'no processamento. Verifique as credenciais no Render Workflow.'
+            )
+        item = adapter.details(identifier)
         if not item or item.identifier != identifier:
-            raise StockError('O fornecedor original está indisponível.')
+            raise StockError('O áudio não foi encontrado no fornecedor original.')
     validate_license(item)
     with asset_lock(provider, identifier):
         asset, track = get_asset(job, item)
