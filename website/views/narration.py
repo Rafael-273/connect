@@ -273,7 +273,8 @@ class NarrationTimelineView(ExternalMediaRequiredMixin, PreviewMutationMixin, Vi
     def post(self, request, public_id):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         try:
-            revision, clip_id = edit_timeline(project, self.member, _payload(request))
+            revision, clip_id = edit_timeline(project, self.member, _payload(request),
+                                              operation_id=getattr(request, 'editor_operation_id', None))
         except (TypeError, ValueError) as exc:
             return _json({'error': str(exc)}, status=400)
         return preview_revision_response(project, self.member, revision, narration_clip_id=clip_id)

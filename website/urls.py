@@ -458,6 +458,7 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/preview/subtitles/<int:cue_id>/', ExternalMediaProjectPreviewSubtitleView.as_view(), name='external_media_project_preview_subtitle'),
     path('member/media/projects/<uuid:public_id>/preview/subtitles/visibility/', ExternalMediaProjectPreviewCaptionVisibilityView.as_view(), name='external_media_project_preview_caption_visibility'),
     path('member/media/projects/<uuid:public_id>/preview/subtitles/new/', ExternalMediaProjectPreviewSubtitleCreateView.as_view(), name='external_media_project_preview_subtitle_create'),
+    path('member/media/projects/<uuid:public_id>/preview/subtitles/<str:cue_id>/', ExternalMediaProjectPreviewSubtitleView.as_view()),
     path('member/media/projects/<uuid:public_id>/preview/transforms/<str:decision_id>/', ExternalMediaProjectPreviewTransformView.as_view(), name='external_media_project_preview_transform'),
     path('member/media/projects/<uuid:public_id>/preview/colors/<str:source_id>/', ExternalMediaProjectPreviewColorView.as_view(), name='external_media_project_preview_color'),
     path('member/media/graphics/fonts/', GraphicFontsView.as_view(), name='external_media_graphic_fonts'),

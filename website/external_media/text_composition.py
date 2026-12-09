@@ -374,7 +374,7 @@ def edit_graphics(overlays, item, overlay_id, payload, sequence, member, *, crea
     upgrade(item, sequence)
     nested = descendants(overlays, item)
     parent = next((group for group in overlays if group['id'] == item.get('parent_id')), None)
-    if parent and parent.get('locked') or item.get('locked') and set(payload) - {'locked', 'duplicate'}:
+    if parent and parent.get('locked') or item.get('locked') and set(payload) - {'locked', 'duplicate', '_editor_created_id'}:
         raise ValueError('Desbloqueie o elemento antes de editá-lo.')
     if delete:
         if item.get('locked') or parent and parent.get('locked'):
@@ -386,6 +386,8 @@ def edit_graphics(overlays, item, overlay_id, payload, sequence, member, *, crea
         return item, 'DELETE_GRAPHIC'
     if payload.get('duplicate'):
         copies = clone_items([item, *nested])
+        if payload.get('_editor_created_id') and not nested:
+            copies[0]['id'] = payload['_editor_created_id']
         delta = item['end_ms'] - item['start_ms']
         if item['end_ms'] + delta <= (parent['end_ms'] if parent else duration):
             for layer in copies:
@@ -460,6 +462,8 @@ def edit_graphics(overlays, item, overlay_id, payload, sequence, member, *, crea
         sample = sample_pose(item, point - start)
         boundary = {'time_ms': point - start, **{key: sample[key] for key in POSE}}
         right = clone_items([item])[0]
+        if payload.get('_editor_created_id'):
+            right['id'] = payload['_editor_created_id']
         right['parent_id'] = item.get('parent_id')
         right['start_ms'] = point
         right['position'].update({key: sample[key] for key in POSE})

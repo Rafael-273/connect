@@ -2520,12 +2520,24 @@ class VideoAssemblyService:
                     crop_width = str(target_width) if framing_width else 'iw'
                     crop_height = str(target_height) if framing_height else 'ih'
                     rotation = min(180.0, max(-180.0, float(transform.get('rotation') or 0)))
-                    rotate_filter = f'rotate={rotation:.5f}*PI/180:ow=iw:oh=ih:c=black,' if rotation else ''
-                    transform_filter = (
-                        f'crop=trunc({crop_width}/{scale:.5f}/2)*2:trunc({crop_height}/{scale:.5f}/2)*2:'
-                        f'(iw-ow)/2-({x:.5f})*(iw-ow)/2:(ih-oh)/2-({y:.5f})*(ih-oh)/2,'
-                        f'scale={target_width}:{target_height}:flags=lanczos,{rotate_filter}setsar=1,format=yuv420p,'
-                    )
+                    if rotation:
+                        # Rotate the entire centered cover before panning. The
+                        # expanded canvas retains the edges exposed by rotation.
+                        angle = f'{rotation:.5f}*PI/180'
+                        transform_filter = (
+                            f'crop={crop_width}:{crop_height}:(iw-ow)/2:(ih-oh)/2,'
+                            f'scale=trunc({target_width}*{scale:.5f}/2)*2:trunc({target_height}*{scale:.5f}/2)*2:flags=lanczos,'
+                            f'rotate={angle}:ow=ceil(rotw({angle})/2)*2:oh=ceil(roth({angle})/2)*2:c=black,'
+                            f'pad=max(iw\\,{target_width}):max(ih\\,{target_height}):(ow-iw)/2:(oh-ih)/2:color=black,'
+                            f'crop={target_width}:{target_height}:(iw-ow)/2-({x:.5f})*(iw-ow)/2:'
+                            f'(ih-oh)/2-({y:.5f})*(ih-oh)/2,setsar=1,format=yuv420p,'
+                        )
+                    else:
+                        transform_filter = (
+                            f'crop=trunc({crop_width}/{scale:.5f}/2)*2:trunc({crop_height}/{scale:.5f}/2)*2:'
+                            f'(iw-ow)/2-({x:.5f})*(iw-ow)/2:(ih-oh)/2-({y:.5f})*(ih-oh)/2,'
+                            f'scale={target_width}:{target_height}:flags=lanczos,setsar=1,format=yuv420p,'
+                        )
             concat_filters.extend([
                 f'[{index}:v:0]{video_trim}{transform_filter}{video_clock}[v{index}]',
                 f'[{index}:a:0]{audio_trim}{audio_clock}[a{index}]',

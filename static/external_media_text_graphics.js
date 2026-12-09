@@ -82,6 +82,7 @@
         }
 
         function sprite(item, node) {
+            if(node.firstElementChild?.hasAttribute('data-graphic-draft'))node.firstElementChild.remove();
             let image = node.firstElementChild;
             if (!image) {
                 image = new Image();
@@ -106,12 +107,26 @@
                 } else {
                     if (!rasterUrls.has(key)) {
                         if (rasterUrls.size >= 128) rasterUrls.delete(rasterUrls.keys().next().value);
-                        rasterUrls.set(key, `${options.asset(item.id)}?r=${node._revision}`);
+                        rasterUrls.set(key, `${options.asset(item.preview_asset_id || item.id)}?r=${node._revision}`);
                     }
                     image.src = rasterUrls.get(key);
                 }
             }
             return image;
+        }
+
+        function pendingText(item, node, frame) {
+            let label = node.querySelector('[data-graphic-draft]');
+            if (!label) {
+                label = document.createElement('span');
+                label.dataset.graphicDraft = '';
+                label.style.cssText = 'display:block;white-space:pre-wrap;text-align:center;overflow-wrap:anywhere;font-weight:700';
+                node.append(label);
+            }
+            const text = item.content?.text || '';
+            if (label.textContent !== text) label.textContent = text;
+            label.style.fontSize = `${(item.style?.font_size || 64) * frame.unit}px`;
+            label.style.color = item.style?.fill_color || '#fff';
         }
 
         function paint(item, time, container, frame, origin = null, order = 0) {
@@ -125,9 +140,10 @@
             node.style.zIndex = order;
             const position = pose(item, time - item.start_ms);
             const group = item.type === GROUP;
-            const image = group ? null : sprite(item, node);
+            if (item.pending_asset) pendingText(item, node, frame);
+            const image = group || item.pending_asset ? null : sprite(item, node);
             let width = (position.box_width || 720) * frame.unit;
-            let height = (position.box_height || 96) * frame.unit;
+            let height = (item.pending_asset && node.firstElementChild?.offsetHeight) || (position.box_height || 96) * frame.unit;
             if (image?.naturalWidth) {
                 width = image.naturalWidth * frame.imageRatio;
                 height = image.naturalHeight * frame.imageRatio;
@@ -170,6 +186,7 @@
         function draft(item) {
             index();
             signatures.delete(item);
+            if (item.pending_asset) return;
             const key = rasterKey(item);
             const old = drafts.get(item.id);
             if (old?.key === key) return;

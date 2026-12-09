@@ -596,7 +596,16 @@ class PreviewCompositionService:
         if not project_editor_settings(project).subtitles_enabled:
             timeline['captions'] = []
             return timeline
-        if timeline.get('caption_clock') == 'edited' or not project.render_job_id:
+        if not project.render_job_id:
+            return timeline
+        if timeline.get('caption_clock') == 'edited':
+            captions = timeline.get('captions') or []
+            if any('cue_index' not in cue for cue in captions):
+                indexes = dict(SubtitleCue.objects.filter(track__job_id=project.render_job_id)
+                               .values_list('pk', 'cue_index'))
+                for cue in captions:
+                    if cue['id'] in indexes:
+                        cue.setdefault('cue_index', indexes[cue['id']])
             return timeline
         captions = []
         for cue in SubtitleCue.objects.filter(track__job_id=project.render_job_id).select_related('track').order_by(
@@ -609,6 +618,7 @@ class PreviewCompositionService:
             captions.append({
                 'id': cue.pk,
                 'track_id': cue.track_id,
+                'cue_index': cue.cue_index,
                 'language': cue.track.language,
                 'start_ms': start_ms,
                 'end_ms': end_ms,
@@ -828,6 +838,7 @@ class PreviewCompositionService:
                 captions.append({
                     'id': cue.pk,
                     'track_id': cue.track_id,
+                    'cue_index': cue.cue_index,
                     'language': cue.track.language,
                     'start_ms': start_ms,
                     'end_ms': end_ms,
@@ -1111,7 +1122,7 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def create_manual_cut(cls, project, member, start_ms, end_ms):
+    def create_manual_cut(cls, project, member, start_ms, end_ms, *, operation_id=None):
         """Add a user-selected removal in original-master time coordinates."""
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
@@ -1129,7 +1140,8 @@ class TimelineRevisionService:
         target = cls._manual_cut_operation(start, end)
         operations.append(target)
         cls._shift_cues_for_decision(locked, decisions, target, enabling=True)
-        revision = cls._create(locked, current.source_manifest, decisions, 'Corte manual adicionado', member, current)
+        revision = cls._create(locked, current.source_manifest, decisions, 'Corte manual adicionado', member, current,
+                               operation_id=operation_id)
         session = cls.session(locked, member, revision)
         cls._record(session, current, revision, 'CREATE_MANUAL_CUT', {
             'decision_id': target['id'], 'source_in_ms': start, 'source_out_ms': end,
@@ -1214,7 +1226,7 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def mutate_source_audio(cls, project, member, payload):
+    def mutate_source_audio(cls, project, member, payload, *, operation_id=None):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         previous = cls.hydrate_source_audio(locked, current, deepcopy(current.timeline))
@@ -1244,7 +1256,7 @@ class TimelineRevisionService:
                     return cls.create_video_split(
                         locked, member, video['master_in_ms'] + point - video['timeline_in_ms'],
                     )
-        audio, links = source_audio.edit_source_audio(previous, payload)
+        audio, links = source_audio.edit_source_audio(previous, payload, operation_id=operation_id)
         revision = cls._create(
             locked, current.source_manifest, deepcopy(current.edit_decision_set), 'Áudio original editado',
             member, current, original_audio=audio, original_audio_links=links,
@@ -1256,7 +1268,7 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def trim_video(cls, project, member, take, source_start_ms, source_end_ms):
+    def trim_video(cls, project, member, take, source_start_ms, source_end_ms, *, operation_id=None):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         clips = current.timeline.get('clips', [])
@@ -1277,7 +1289,8 @@ class TimelineRevisionService:
         # when both edges are trimmed in the same undoable action.
         decisions['video_order'] = [clip_range(clip) for clip in clips]
         decisions.setdefault('operations', []).extend(cuts)
-        revision = cls._create(locked, current.source_manifest, decisions, 'Bordas do take ajustadas', member, current)
+        revision = cls._create(locked, current.source_manifest, decisions, 'Bordas do take ajustadas', member, current,
+                               operation_id=operation_id)
         cls._record(cls.session(locked, member, revision), current, revision, 'TRIM_VIDEO', {
             'take': take, 'source_in_ms': start, 'source_out_ms': end,
         }, {'source_in_ms': left, 'source_out_ms': right}, member)
@@ -1299,10 +1312,12 @@ class TimelineRevisionService:
         ):
             raise ValueError('O corte precisa ficar dentro de um vídeo, com ao menos um quadro em cada lado.')
         decisions = deepcopy(current.edit_decision_set)
-        points = sorted({int(value) for value in (decisions.get('video_splits_ms') or [])} | {point})
-        if any(existing != point and abs(existing - point) < MIN_MANUAL_CUT_MS for existing in points):
+        points = {int(value) for value in (decisions.get('video_splits_ms') or [])}
+        if point in points:
+            return current
+        if any(abs(existing - point) < MIN_MANUAL_CUT_MS for existing in points):
             raise ValueError('Já existe um corte neste quadro.')
-        decisions['video_splits_ms'] = points
+        decisions['video_splits_ms'] = sorted(points | {point})
         # A blade is an editorial boundary, not a duplicated source file. Its
         # independent framing is added lazily when the member adjusts either
         # side; the scoped decision keeps both render and preview deterministic.
@@ -1385,7 +1400,7 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def move_video(cls, project, member, source_id, start_ms, end_ms, before=None):
+    def move_video(cls, project, member, source_id, start_ms, end_ms, before=None, *, operation_id=None):
         """Insert a linked video/audio take before another take, or at the end."""
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
@@ -1412,7 +1427,8 @@ class TimelineRevisionService:
         source_audio.validate_video_reorder(current.timeline, ordered_clips)
         decisions = deepcopy(current.edit_decision_set)
         decisions['video_order'] = remaining
-        revision = cls._create(locked, current.source_manifest, decisions, 'Vídeo e áudio movidos', member, current)
+        revision = cls._create(locked, current.source_manifest, decisions, 'Vídeo e áudio movidos', member, current,
+                               operation_id=operation_id)
         session = cls.session(locked, member, revision)
         cls._record(session, current, revision, 'MOVE_VIDEO', {
             'take': selected, 'before': before,
@@ -1518,7 +1534,7 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def split_subtitle(cls, project, member, cue_id, split_at_ms):
+    def split_subtitle(cls, project, member, cue_id, split_at_ms, *, created_by_track=None):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         cue = SubtitleCue.objects.select_for_update().get(pk=cue_id, track__job=locked.render_job)
@@ -1531,23 +1547,61 @@ class TimelineRevisionService:
             start_ms=cue.start_ms, end_ms=cue.end_ms,
         ))
         next_index = (SubtitleCue.all_objects.filter(track__job=locked.render_job).aggregate(value=Max('cue_index'))['value'] or 0) + 1
-        created_id = None
+        rights = []
+        old_end = cue.end_ms
         for peer in peers:
-            end = peer.end_ms
+            rights.append(SubtitleCue(track_id=peer.track_id, cue_index=next_index,
+                                      start_ms=point, end_ms=peer.end_ms, text=peer.text))
             peer.end_ms = point
-            peer.save(update_fields=['end_ms', 'update_at'])
-            right = SubtitleCue.objects.create(
-                track_id=peer.track_id, cue_index=next_index,
-                start_ms=point, end_ms=end, text=peer.text,
-            )
-            if peer.pk == cue.pk:
-                created_id = right.pk
+            peer.update_at = timezone.now()
+        SubtitleCue.objects.bulk_update(peers, ['end_ms', 'update_at'])
+        rights = SubtitleCue.objects.bulk_create(rights)
+        created = {str(right.track_id): right.pk for right in rights}
+        created_id = created[str(cue.track_id)]
+        if created_by_track is not None:
+            created_by_track.update(created)
         revision = cls._create(locked, current.source_manifest, current.edit_decision_set, 'Legenda dividida', member, current)
         session = cls.session(locked, member, revision)
         cls._record(session, current, revision, 'SPLIT_SUBTITLE', {
             'cue_id': cue_id, 'split_at_ms': point, 'created_cue_id': created_id,
-        }, {'cue_id': cue_id, 'end_ms': cue.end_ms}, member)
+        }, {'cue_id': cue_id, 'end_ms': old_end}, member)
         return revision, created_id
+
+    @classmethod
+    @transaction.atomic
+    def move_subtitles(cls, project, member, changes):
+        locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        cues = SubtitleCue.objects.filter(track__job_id=locked.render_job_id)
+        targets = {cue.pk: cue for cue in cues.select_for_update().filter(pk__in=changes)}
+        if not changes or len(targets) != len(changes):
+            raise ValueError('Selecione legendas desta timeline.')
+        duration = current.timeline['sequence']['duration_ms']
+        previous = []
+        for cue_id, (start, end) in changes.items():
+            cue = targets[cue_id]
+            if start < 0 or end > duration or end - start != cue.end_ms - cue.start_ms:
+                raise ValueError('O grupo precisa permanecer dentro da timeline.')
+            previous.append({'id': cue_id, 'start_ms': cue.start_ms, 'end_ms': cue.end_ms})
+            cue.start_ms, cue.end_ms, cue.update_at = start, end, timezone.now()
+        if all(changes[entry['id']] == (entry['start_ms'], entry['end_ms']) for entry in previous):
+            return current
+        tracks = {cue.track_id for cue in targets.values()}
+        neighbors = cues.filter(track_id__in=tracks, start_ms__lt=max(cue.end_ms for cue in targets.values()),
+                                end_ms__gt=min(cue.start_ms for cue in targets.values())).exclude(pk__in=targets)
+        intervals = [(cue.track_id, cue.start_ms, cue.end_ms, cue.pk in targets)
+                     for cue in [*targets.values(), *neighbors]]
+        active = {}
+        for track, start, end, moved in sorted(intervals):
+            limits = active.setdefault(track, [0, 0])
+            if (moved and start < max(limits)) or (not moved and start < limits[1]):
+                raise ValueError('As legendas da mesma faixa não podem se sobrepor.')
+            limits[moved] = max(limits[moved], end)
+        SubtitleCue.objects.bulk_update(targets.values(), ['start_ms', 'end_ms', 'update_at'])
+        revision = cls._create(locked, current.source_manifest, current.edit_decision_set, 'Legendas movidas', member, current)
+        cls._record(cls.session(locked, member, revision), current, revision, 'MOVE_SUBTITLES',
+                    {'items': changes}, {'items': previous}, member)
+        return revision
 
     @classmethod
     @transaction.atomic
@@ -2006,7 +2060,7 @@ class TimelineRevisionService:
                 raise ValueError('O corte precisa deixar pelo menos um quadro em cada lado.')
             right = deepcopy(target)
             target['end_ms'] = point
-            right['id'] = f'{overlay_id}-split-{uuid.uuid4().hex[:8]}'
+            right['id'] = payload.get('_editor_created_id') or f'{overlay_id}-split-{uuid.uuid4().hex[:8]}'
             right['start_ms'] = point
             # A blade cut is instantaneous; do not replay the original entry
             # animation in the middle of an otherwise continuous overlay.
@@ -2021,7 +2075,7 @@ class TimelineRevisionService:
             if not target or target.get('type') != 'TEXT':
                 raise ValueError('Este item não pode ser duplicado.')
             target = deepcopy(target)
-            target['id'] = f'{overlay_id}-copy-{uuid.uuid4().hex[:8]}'
+            target['id'] = payload.get('_editor_created_id') or f'{overlay_id}-copy-{uuid.uuid4().hex[:8]}'
             target['source'] = 'MANUAL'
             # Put the copy next to the original when the sequence has room.
             length = target['end_ms'] - target['start_ms']
@@ -2078,6 +2132,8 @@ class TimelineRevisionService:
             ):
                 raise ValueError('Este elemento não aceita transições.')
             target['transitions'] = normalize_transitions(payload['transitions'])
+        if operation == 'UPDATE_OVERLAY' and target == previous:
+            return (current, overlay_id) if return_overlay else current
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set, reason, member, current,
             overlays=overlays,
@@ -2128,9 +2184,9 @@ class TimelineRevisionService:
                 raise ValueError('O corte precisa deixar pelo menos um quadro em cada lado.')
             right = deepcopy(target)
             target['end_ms'] = point
-            right['id'] = f'{broll_id}-split-{uuid.uuid4().hex[:8]}'
+            right['id'] = payload.get('_editor_created_id') or f'{broll_id}-split-{uuid.uuid4().hex[:8]}'
             right['start_ms'] = point
-            broll_keyframes.split(target, right, point)
+            broll_keyframes.split(target, right, point - start)
             target['exit'] = {**(target.get('exit') or {}), 'type': 'NONE'}
             right['entry'] = {**(right.get('entry') or {}), 'type': 'NONE'}
             # A video B-roll must continue from the matching source frame.
@@ -2144,7 +2200,7 @@ class TimelineRevisionService:
             reason, operation = 'B-roll dividido', 'SPLIT_BROLL'
         elif payload.get('duplicate') and not delete:
             target = deepcopy(target)
-            target['id'] = f'{broll_id}-copy-{uuid.uuid4().hex[:8]}'
+            target['id'] = payload.get('_editor_created_id') or f'{broll_id}-copy-{uuid.uuid4().hex[:8]}'
             target['source'] = 'USER'
             # Put the copy next to the original when the sequence has room.
             length = target['end_ms'] - target['start_ms']
@@ -2211,6 +2267,8 @@ class TimelineRevisionService:
                 end_pose = broll_keyframes.sample(target, duration)
                 target['transform_keyframes'] = [point for point in original_points if point['time_ms'] < duration]
                 target['transform_keyframes'].append({'time_ms': duration, **end_pose})
+        if operation == 'UPDATE_BROLL' and target == previous:
+            return current
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set, reason, member, current,
             overlays=deepcopy(current.timeline.get('overlays') or []), brolls=brolls,
@@ -2342,7 +2400,7 @@ class TimelineRevisionService:
         cls, project, manifest, decisions, reason, member, parent=None,
         overlays=None, brolls=None, music_override_track_id=None, music_tracks=None, music_volume=None, audio_mix=None,
         reuse_review_video=False, hidden_caption_track_ids=None, new_source_id=None, new_source_transcript=None,
-        restored_cut=None, narration_clips=None, original_audio=None, original_audio_links=None,
+        restored_cut=None, narration_clips=None, original_audio=None, original_audio_links=None, operation_id=None,
     ):
         number = (project.timeline_revisions.aggregate(value=Max('revision'))['value'] or 0) + 1
         # Overlay edits live in the revision itself. Preserve them when another
@@ -2363,6 +2421,7 @@ class TimelineRevisionService:
             project, composition_manifest, decisions, number,
             overlays_override=overlays, brolls_override=brolls,
         )
+        caption_aliases = {}
         if parent:
             mapping = timeline_mapping(parent.timeline.get('clips') or [], timeline.get('clips') or [])
             if any(offset for _, _, offset in mapping) or sum(end - start for start, end, _ in mapping) != sum(
@@ -2370,7 +2429,8 @@ class TimelineRevisionService:
             ):
                 ordered = decisions.get('video_order') or parent.edit_decision_set.get('video_order')
                 if ordered:
-                    timeline['captions'] = cls._relocate_cues(project, parent.timeline, mapping)
+                    timeline['captions'] = cls._relocate_cues(project, parent.timeline, mapping,
+                                                              operation_id=operation_id, aliases=caption_aliases)
                 for layer in ('overlays', 'brolls'):
                     relocated = []
                     for item in timeline.get(layer) or []:
@@ -2379,7 +2439,7 @@ class TimelineRevisionService:
                             continue
                         for index, part in enumerate(relocate_item(item, mapping)):
                             if index:
-                                part['id'] = f"{part['id']}-part-{uuid.uuid4().hex[:8]}"
+                                part['id'] = f"{part['id']}-part-{index}-{part['start_ms']}-{part['end_ms']}"
                             relocated.append(part)
                     timeline[layer] = relocated
                 timeline['overlay_tracks'] = [{'id': 'OVERLAYS', 'role': 'overlay', 'clips': timeline['overlays']}]
@@ -2457,6 +2517,8 @@ class TimelineRevisionService:
             project=project, revision=number, parent=parent, timeline=timeline,
             source_manifest=composition_manifest, edit_decision_set=decisions, reason=reason, created_by=member,
         )
+        if caption_aliases:
+            revision.editor_caption_aliases = caption_aliases
         project.current_timeline_revision = revision
         project.preview_dirty = bool(parent)
         project.final_render_outdated = bool(parent)
@@ -2540,16 +2602,19 @@ class TimelineRevisionService:
         session.save(update_fields=['undo_stack', 'redo_stack', 'current_revision', 'update_at'])
 
     @staticmethod
-    def _relocate_cues(project, previous_timeline, mapping):
+    def _relocate_cues(project, previous_timeline, mapping, *, operation_id=None, aliases=None):
         if not project.render_job_id:
             return []
         captions = []
         descriptors = {item['id']: item for item in previous_timeline.get('captions') or []}
-        next_index = (SubtitleCue.all_objects.filter(track__job=project.render_job).aggregate(value=Max('cue_index'))['value'] or 0) + 1
+        changed = []
+        siblings = []
+        next_index = None
         split_indexes = {}
         for cue in SubtitleCue.objects.select_for_update().filter(track__job=project.render_job).select_related('track'):
             descriptor = descriptors.get(cue.pk, {
                 'id': cue.pk, 'track_id': cue.track_id, 'language': cue.track.language,
+                'cue_index': cue.cue_index,
                 'text': cue.text, 'is_source': cue.track.is_source,
                 'start_ms': cue.start_ms, 'end_ms': cue.end_ms,
             })
@@ -2563,18 +2628,31 @@ class TimelineRevisionService:
                     # corresponding split pieces the same index in every track.
                     key = (cue.cue_index, index)
                     if key not in split_indexes:
+                        if next_index is None:
+                            next_index = (SubtitleCue.all_objects.filter(track__job=project.render_job)
+                                          .aggregate(value=Max('cue_index'))['value'] or 0) + 1
                         split_indexes[key] = next_index
                         next_index += 1
-                    sibling = SubtitleCue.objects.create(
+                    sibling = SubtitleCue(
                         track_id=cue.track_id,
                         cue_index=split_indexes[key],
                         text=cue.text, start_ms=part['start_ms'], end_ms=part['end_ms'],
                     )
-                    part['id'] = sibling.pk
+                    siblings.append((sibling, part))
                 else:
-                    cue.start_ms, cue.end_ms = part['start_ms'], part['end_ms']
-                    cue.save(update_fields=['start_ms', 'end_ms', 'update_at'])
+                    part['cue_index'] = cue.cue_index
+                    if (cue.start_ms, cue.end_ms) != (part['start_ms'], part['end_ms']):
+                        cue.start_ms, cue.end_ms, cue.update_at = part['start_ms'], part['end_ms'], timezone.now()
+                        changed.append(cue)
                 captions.append(part)
+        SubtitleCue.objects.bulk_update(changed, ['start_ms', 'end_ms', 'update_at'])
+        if siblings:
+            created = SubtitleCue.objects.bulk_create([sibling for sibling, _ in siblings])
+            for sibling, (_, part) in zip(created, siblings):
+                part.update(id=sibling.pk, cue_index=sibling.cue_index)
+                if operation_id:
+                    alias = f'relocated-{operation_id}-track-{sibling.track_id}-{sibling.start_ms}-{sibling.end_ms}'
+                    aliases[alias] = sibling.pk
         return captions
 
     @staticmethod

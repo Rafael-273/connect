@@ -270,7 +270,7 @@ def validate_video_reorder(timeline, ordered_clips):
         start += video['timeline_out_ms'] - video['timeline_in_ms']
 
 
-def edit_source_audio(timeline, payload):
+def edit_source_audio(timeline, payload, *, operation_id=None):
     """Validate audio edits and return the updated clips and video pairings."""
     audio = deepcopy(timeline.get('source_audio_clips', []))
     videos = {clip.get('editor_key'): clip for clip in timeline['clips']}
@@ -286,7 +286,7 @@ def edit_source_audio(timeline, payload):
         key = payload.get('video_key')
         if key not in videos or not videos[key].get('source_audio_managed') or group or links[key]:
             raise ValueError('Selecione um vídeo e um clipe de áudio sem vínculo.')
-        links[key] = item['link_group_id'] = f'link:{uuid4().hex}'
+        links[key] = item['link_group_id'] = f'link:{(operation_id or uuid4()).hex}'
     elif action == 'unlink':
         if not group or group not in links.values():
             raise ValueError('O áudio selecionado não está vinculado.')
@@ -330,7 +330,7 @@ def edit_source_audio(timeline, payload):
             paired_video = next((clip for key, clip in videos.items() if group and links[key] == group), None)
             keep_right = paired_video and point <= paired_video['timeline_in_ms']
             audio.append(_limit_fades({
-                **item, 'id': f'original:{uuid4().hex}', 'start_ms': point,
+                **item, 'id': f'original:{(operation_id or uuid4()).hex}', 'start_ms': point,
                 'link_group_id': group if keep_right else None,
                 'source_in_ms': item['source_in_ms'] + round((point - start) * clip_speed(item)), 'fade_in_ms': 0,
             }))

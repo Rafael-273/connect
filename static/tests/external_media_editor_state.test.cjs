@@ -119,9 +119,9 @@ test('approval barrier flushes property debounces and waits for persistence', as
 
 const template=fs.readFileSync(path.join(__dirname,'../../templates/member/external_media/preview.html'),'utf8');
 function timelineHarness(){
-    const apply=template.match(/    function applyTimeline\(data[^\n]+/)[0];
+    const apply=template.slice(template.indexOf('    function applyTimeline(data,'),template.indexOf('    function resolveCaptionAliases()'));
     const context=vm.createContext({});
-    vm.runInContext(`let timeline={sequence:{duration_ms:10000},captions:[],music:null},appliedEditorialVersion=5,deferredTimeline=null,activePreviewRevision=5,selectedSegment=null,inspectorSelection=null,bladePoints=[],activeClip=null,globalMs=0,multicamEditor=null;const editorPersistence={busy:false};const video={paused:true};const isPreviewPlaying=()=>!video.paused,syncAVSelection=()=>{};const sourcePlayer={target:null,waitingForPreload:null};let loading=false,seekCalls=[];const videoSegments=()=>[],clipAt=()=>null,configureMusic=()=>{},renderReviewProxyStatus=()=>{},renderList=()=>{},seek=(...args)=>seekCalls.push(args),renderPosition=()=>{},scheduleRevisionProxyPoll=()=>{},updateEditControls=()=>{},updateHistoryControls=()=>{},requestTimelineRender=()=>{},invalidatePreviewIndexes=()=>{};const document={getElementById:()=>({textContent:''})};${apply}`,context);
+    vm.runInContext(`let timeline={sequence:{duration_ms:10000},captions:[],music:null},appliedEditorialVersion=5,deferredTimeline=null,activePreviewRevision=5,selectedSegment=null,inspectorSelection=null,bladePoints=[],activeClip=null,globalMs=0,multicamEditor=null;const editorPersistence={busy:false};const video={paused:true};const isPreviewPlaying=()=>!video.paused,syncAVSelection=()=>{};const sourcePlayer={target:null,waitingForPreload:null};let loading=false,seekCalls=[];const resolveCaptionAliases=()=>{},videoSegments=()=>[],clipAt=()=>null,configureMusic=()=>{},renderReviewProxyStatus=()=>{},renderList=()=>{},seek=(...args)=>seekCalls.push(args),renderPosition=()=>{},scheduleRevisionProxyPoll=()=>{},updateEditControls=()=>{},updateHistoryControls=()=>{},requestTimelineRender=()=>{},invalidatePreviewIndexes=()=>{};const document={getElementById:()=>({textContent:''})};${apply}`,context);
     return context;
 }
 
@@ -164,17 +164,47 @@ test('an editorial response retains play intent while a transition is waiting fo
     assert.equal(context.observed,true);
 });
 
-test('a rejected validation leaves the next queued edit on the same version', async () => {
+test('validation preserves the draft, pauses dependencies and fails the export barrier', async () => {
     const versions = [];
-    const editor = new EditorPersistence({version: 5, send: async (operation, version) => {
+    const editor = new EditorPersistence({version:5,send:async (operation,version)=>{
         versions.push(version);
-        if (operation.url === '/invalid') throw Object.assign(new Error('Invalid edit'), {status: 400});
-        return {editorial_version: 6};
+        throw Object.assign(new Error('Invalid edit'),{status:400});
     }});
-    const invalid = editor.enqueue('/invalid', {});
-    const valid = editor.enqueue('/valid', {});
-    await assert.rejects(invalid, /Invalid edit/);
-    await valid;
-    assert.deepEqual(versions, [5, 5]);
-    assert.equal(editor.error, null);
+    editor.enqueue('/invalid',{});
+    editor.enqueue('/dependent',{});
+    await assert.rejects(editor.flush(),/Invalid edit/);
+    editor.retry();
+    await tick();
+    assert.deepEqual(versions,[5]);
+    assert.equal(editor.queue.length,2);
+});
+
+test('automatic retry uses the same operation and base, then confirms its successor', async () => {
+    const calls=[];
+    const editor=new EditorPersistence({version:2,retryDelays:[5],send:async (operation,base)=>{
+        calls.push([operation.id,base]);
+        if(calls.length===1)throw Object.assign(new Error('Gateway Timeout'),{status:504});
+        return {editorial_version:base+1};
+    }});
+    await Promise.all([editor.enqueue('/split',{}),editor.enqueue('/delete',{})]);
+    assert.deepEqual(calls[0],calls[1]);
+    assert.equal(calls[2][1],3);
+    assert.notEqual(calls[1][0],calls[2][0]);
+});
+
+test('journal restores UUID and base even if the page already sees a newer revision',async()=>{
+    const snapshots=[],seen=[];
+    class Journal {
+        static body(operation){return operation.body}
+        async open(){
+            return {version:4,operations:[{id:'lost-ack',url:'/split',body:{point:10},base:4,enqueuedAt:0}]};
+        }
+        async save(version,operations){snapshots.push({version,ids:operations.map(item=>item.id)})}
+    }
+    const editor=new EditorPersistence({version:5,journal:new Journal(),send:async(operation,base)=>{
+        seen.push([operation.id,base]);return {editorial_version:base+1};
+    }});
+    await editor.ready;await editor.flush();
+    assert.deepEqual(seen,[['lost-ack',4]]);
+    assert.deepEqual(snapshots.at(-1),{version:5,ids:[]});
 });

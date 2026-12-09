@@ -138,6 +138,25 @@ class VideoMoveTests(EditorFixture, TestCase):
         cross.refresh_from_db()
         self.assertEqual((cross.start_ms, cross.end_ms), (5000, 7000))
 
+    def test_caption_fragment_from_a_pending_move_can_be_edited_by_its_alias(self):
+        cross = SubtitleCue.objects.create(track=self.cue.track, cue_index=10, start_ms=5000, end_ms=7000, text='Entre takes')
+        operation = uuid.uuid4()
+        payload = {'source_id': self.source, 'start_ms': 3000, 'end_ms': 6000}
+        move = self.client.post(reverse('external_media_project_preview_video_move', args=[self.project.public_id]),
+                                json.dumps(payload), content_type='application/json',
+                                HTTP_X_EDITOR_VERSION=str(self.project.editorial_version), HTTP_X_EDITOR_OPERATION=str(operation))
+        self.assertEqual(move.status_code, 200, move.content)
+        data = move.json()
+        alias = f'relocated-{operation}-track-{cross.track_id}-3000-4000'
+        target = data['caption_aliases'][alias]
+        update = self.client.post(reverse('external_media_project_preview', args=[self.project.public_id]) + f'subtitles/{alias}/',
+                                  '{"text":"Fragmento editado"}', content_type='application/json',
+                                  HTTP_X_EDITOR_VERSION=str(data['editorial_version']), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()))
+        self.assertEqual(update.status_code, 200, update.content)
+        self.assertEqual(SubtitleCue.objects.get(pk=target).text, 'Fragmento editado')
+        cross.refresh_from_db()
+        self.assertEqual(cross.text, 'Entre takes')
+
     def test_split_bilingual_captions_keep_matching_pair_indexes(self):
         english = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
         for track in (self.cue.track, english):

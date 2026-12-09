@@ -2695,8 +2695,13 @@ def hydrate_person_cutouts(project, timeline):
         timeline['person_masks'] = timeline_mask_payload(project, timeline)
 
 
-def preview_revision_response(project, member, revision, *, status=200, **extra):
+def preview_revision_response(project, member, revision, *, status=200, request=None, **extra):
     """Keep preview mutations and history navigation on the same response shape."""
+    if getattr(revision, 'editor_caption_aliases', None):
+        extra['caption_aliases'] = revision.editor_caption_aliases
+    if (request and getattr(request, 'editor_operation_id', None) and status == 200
+            and request.headers.get('X-Editor-Ack') == 'compact'):
+        return JsonResponse({'revision': revision.revision, **extra})
     timeline = preview_timeline_with_music(project, revision.timeline)
     PreviewCompositionService.hydrate_legacy_caption_clock(project, timeline)
     if project.render_job_id:
@@ -2853,6 +2858,7 @@ class ExternalMediaProjectPreviewCutView(ExternalMediaRequiredMixin, PreviewMuta
         try:
             revision = TimelineRevisionService.create_manual_cut(
                 project, self.member, payload.get('start_ms'), payload.get('end_ms'),
+                operation_id=getattr(request, 'editor_operation_id', None),
             )
         except (TypeError, ValueError) as exc:
             if project.current_timeline_revision_id:
@@ -2944,6 +2950,7 @@ class ExternalMediaProjectPreviewVideoTrimView(ExternalMediaRequiredMixin, Previ
             payload = json.loads(request.body or '{}')
             revision = TimelineRevisionService.trim_video(
                 project, self.member, payload.get('take'), payload.get('source_in_ms'), payload.get('source_out_ms'),
+                operation_id=getattr(request, 'editor_operation_id', None),
             )
         except (AttributeError, TypeError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
@@ -3000,7 +3007,9 @@ class ExternalMediaProjectPreviewSourceAudioView(ExternalMediaRequiredMixin, Pre
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         try:
             payload = json.loads(request.body or '{}')
-            revision = TimelineRevisionService.mutate_source_audio(project, self.member, payload)
+            revision = TimelineRevisionService.mutate_source_audio(
+                project, self.member, payload, operation_id=getattr(request, 'editor_operation_id', None),
+            )
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
         return preview_revision_response(project, self.member, revision)
@@ -3014,6 +3023,7 @@ class ExternalMediaProjectPreviewVideoMoveView(ExternalMediaRequiredMixin, Previ
             revision = TimelineRevisionService.move_video(
                 project, self.member, payload.get('source_id'),
                 payload.get('start_ms'), payload.get('end_ms'), payload.get('before'),
+                operation_id=getattr(request, 'editor_operation_id', None),
             )
         except (TypeError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
@@ -3064,27 +3074,65 @@ class ExternalMediaProjectPreviewNoiseClipView(ExternalMediaRequiredMixin, View)
 
 
 class ExternalMediaProjectPreviewSubtitleView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
+    def resolve_cue(self, project, reference):
+        if isinstance(reference, int) or str(reference).isdecimal():
+            return int(reference)
+        from ..models.external_media import PreviewOperation
+
+        reference = str(reference)
+        relocated = reference.startswith('relocated-')
+        prefix = 'relocated-' if relocated else 'pending-'
+        if not reference.startswith(prefix):
+            raise Http404
+        operation_id, _, track_id = reference.removeprefix(prefix).partition('-track-')
+        try:
+            operation_id = uuid.UUID(operation_id)
+        except ValueError:
+            raise Http404 from None
+        receipt = PreviewOperation.objects.filter(
+            project=project, member=self.member, operation_id=operation_id,
+        ).values_list('response', flat=True).first()
+        mapping = (receipt or {}).get('caption_aliases' if relocated else 'created_cue_ids') or {}
+        cue_id = mapping.get(reference if relocated else track_id)
+        if cue_id is None:
+            raise Http404
+        return cue_id
+
     def post(self, request, public_id, cue_id):
-        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
-        get_object_or_404(SubtitleCue, pk=cue_id, track__job=project.render_job)
+        project = getattr(request, 'editor_project', None) or get_object_or_404(ExternalMediaProject, public_id=public_id)
         payload = json.loads(request.body or '{}')
+        if cue_id == 'move':
+            try:
+                items = payload['move_group']
+                changes = {self.resolve_cue(project, item['id']): (int(item['start_ms']), int(item['end_ms'])) for item in items}
+                if len(items) != len(changes):
+                    raise ValueError('Uma legenda foi selecionada duas vezes.')
+                revision = TimelineRevisionService.move_subtitles(project, self.member, changes)
+            except (ValueError, TypeError, KeyError) as exc:
+                return JsonResponse({'error': str(exc) or 'A seleção de legendas é inválida.'}, status=400)
+            return preview_revision_response(project, self.member, revision, request=request)
+        cue_id = self.resolve_cue(project, cue_id)
         delete = bool(payload.get('delete'))
         text = payload.get('text') if 'text' in payload else None
         try:
             if 'split_at_ms' in payload:
+                created_ids = {}
                 revision, created_id = TimelineRevisionService.split_subtitle(
-                    project, self.member, cue_id, payload['split_at_ms'],
+                    project, self.member, cue_id, payload['split_at_ms'], created_by_track=created_ids,
                 )
-                return preview_revision_response(project, self.member, revision, created_cue_id=created_id)
+                return preview_revision_response(project, self.member, revision, request=request,
+                                                 created_cue_id=created_id, created_cue_ids=created_ids)
             revision = TimelineRevisionService.update_subtitle(
                 project, self.member, cue_id,
                 text=text,
                 start_ms=payload.get('start_ms'), end_ms=payload.get('end_ms'),
                 delete=delete,
             )
+        except SubtitleCue.DoesNotExist:
+            raise Http404 from None
         except (ValueError, TypeError) as exc:
             return JsonResponse({'error': str(exc) or 'Os dados da legenda são inválidos.'}, status=400)
-        return preview_revision_response(project, self.member, revision)
+        return preview_revision_response(project, self.member, revision, request=request)
 
 
 class ExternalMediaProjectPreviewCaptionVisibilityView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
@@ -3102,17 +3150,19 @@ class ExternalMediaProjectPreviewCaptionVisibilityView(ExternalMediaRequiredMixi
 
 class ExternalMediaProjectPreviewSubtitleCreateView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
     def post(self, request, public_id):
-        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        project = getattr(request, 'editor_project', None) or get_object_or_404(ExternalMediaProject, public_id=public_id)
         payload = json.loads(request.body or '{}')
-        get_object_or_404(SubtitleTrack, pk=payload.get('track_id'), job=project.render_job)
         try:
             revision, created_id = TimelineRevisionService.create_subtitle(
                 project, self.member, payload.get('track_id'), payload.get('text'),
                 payload.get('start_ms'), payload.get('duration_ms'),
             )
+        except SubtitleTrack.DoesNotExist:
+            raise Http404 from None
         except (TypeError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        return preview_revision_response(project, self.member, revision, created_cue_id=created_id)
+        return preview_revision_response(project, self.member, revision, request=request, created_cue_id=created_id,
+                                         created_cue_ids={str(payload['track_id']): created_id})
 
 
 class ExternalMediaProjectPreviewTransformView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
@@ -3191,9 +3241,12 @@ class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, Preview
 
         create = overlay_id is None
         if create:
-            overlay_id = f'manual-{uuid.uuid4()}'
+            overlay_id = f'manual-{getattr(request, "editor_operation_id", None) or uuid.uuid4()}'
         try:
             payload = graphic_payload(request)
+            payload.pop('_editor_created_id', None)
+            if ('split_at_ms' in payload or payload.get('duplicate')) and getattr(request, 'editor_operation_id', None):
+                payload['_editor_created_id'] = f'manual-{request.editor_operation_id}'
             preset_code = payload.get('preset')
             if preset_code:
                 preset = OverlayPreset.objects.filter(code=preset_code, is_active=True).first()
@@ -3224,7 +3277,7 @@ class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, Preview
             )
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        return preview_revision_response(project, self.member, revision, overlay_id=selection_id)
+        return preview_revision_response(project, self.member, revision, request=request, overlay_id=selection_id)
 
 
 class ExternalMediaProjectPreviewOverlayAssetView(ExternalMediaRequiredMixin, View):
@@ -3299,6 +3352,9 @@ class ExternalMediaProjectPreviewBrollView(ExternalMediaRequiredMixin, PreviewMu
     def post(self, request, public_id, broll_id):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         payload = json.loads(request.body or '{}')
+        payload.pop('_editor_created_id', None)
+        if ('split_at_ms' in payload or payload.get('duplicate')) and getattr(request, 'editor_operation_id', None):
+            payload['_editor_created_id'] = f'broll-{request.editor_operation_id}'
         try:
             revision = TimelineRevisionService.mutate_broll(
                 project, self.member, broll_id, payload,
@@ -3306,7 +3362,7 @@ class ExternalMediaProjectPreviewBrollView(ExternalMediaRequiredMixin, PreviewMu
             )
         except (ValueError, TypeError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        return preview_revision_response(project, self.member, revision)
+        return preview_revision_response(project, self.member, revision, request=request)
 
 
 class ExternalMediaProjectPreviewBrollAssetView(ExternalMediaRequiredMixin, View):
@@ -3504,6 +3560,14 @@ class ExternalMediaProjectPremiereExportView(ExternalMediaRequiredMixin, View):
         if not project.render_job_id or project.status != ExternalMediaProject.Status.FINISHED:
             messages.error(request, 'Finalize o processamento antes de exportar para o Premiere.')
             return redirect('external_media_project_detail', public_id=public_id)
+        expected = request.POST.get('editorial_version')
+        if (expected is not None and expected != str(project.editorial_version)
+                or project.preview_dirty
+                or project.current_timeline_revision_id != project.approved_timeline_revision_id):
+            messages.error(request, 'A edição mudou. Abra o editor e aprove a revisão atual antes de exportar.')
+            return redirect('external_media_project_preview', public_id=public_id)
+        revision = project.approved_timeline_revision
+        revision_number = revision.revision if revision else None
         active = project.exports.exclude(status__in=[
             ExternalMediaProjectExport.Status.FINISHED,
             ExternalMediaProjectExport.Status.ERROR,
@@ -3520,17 +3584,19 @@ class ExternalMediaProjectPremiereExportView(ExternalMediaRequiredMixin, View):
             export.error_message = ''
             export.compatibility = {}
             export.validation_report = {}
+            export.timeline_revision = revision_number
             export.celery_task_id = ''
             export.started_at = None
             export.finished_at = None
             export.save(update_fields=[
-                'status', 'progress', 'current_step', 'error_message', 'compatibility',
+                'status', 'progress', 'current_step', 'error_message', 'compatibility', 'timeline_revision',
                 'validation_report', 'celery_task_id', 'started_at', 'finished_at', 'update_at',
             ])
         else:
             export = ExternalMediaProjectExport.objects.create(
                 project=project,
                 created_by=self.member,
+                timeline_revision=revision_number,
                 status=ExternalMediaProjectExport.Status.PREPARING,
                 progress=2,
                 current_step='Exportação adicionada à fila',

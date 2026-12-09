@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {removeVideoRange,moveVideo}=require('../external_media_editor_timeline.js');
+const {removeVideoRange,moveVideo,splitVideoAt,changeCollection}=require('../external_media_editor_timeline.js');
 function fixture(){
  const clips=[{id:'a',asset_id:'camera',timeline_in_ms:0,timeline_out_ms:10000,source_in_ms:500,source_out_ms:10500,master_in_ms:0,master_out_ms:10000,effects:[{type:'transform',scale:1.2}]}];
  return {sequence:{duration_ms:10000},clips,decisions:[],captions:[],video_splits_ms:[2000,4000,6000],markers:[{time_ms:0},{time_ms:6000}],video_tracks:[{role:'main',clips}],overlays:[{id:'text',start_ms:7000,end_ms:8000}],brolls:[{id:'b',start_ms:7000,end_ms:8000}],music:{tracks:[{id:1,start_ms:0,end_ms:10000}]}};
@@ -12,7 +12,8 @@ test('ripple deletion updates video and audio source ranges while preserving the
  assert.deepEqual([mapTime(1000),mapTime(3000),mapTime(8000)],[1000,2000,6000]);
  assert.equal(timeline.video_tracks[0].clips,timeline.clips);assert.notEqual(timeline.clips[0].effects[0],timeline.clips[1].effects[0]);
  assert.deepEqual(timeline.video_splits_ms,[2000,4000]);assert.deepEqual(timeline.markers.map(m=>m.time_ms),[0,4000]);
- assert.equal(timeline.overlays,original.overlays);assert.equal(timeline.brolls,original.brolls);assert.equal(timeline.music,original.music);
+ assert.deepEqual(timeline.overlays,original.overlays);
+ assert.deepEqual(timeline.brolls,[{id:'b',start_ms:5000,end_ms:6000}]);assert.equal(timeline.music,original.music);
 });
 test('caption deletion and all overlap patterns match the server cut semantics',()=>{
  const original=fixture();original.captions=[
@@ -56,8 +57,37 @@ test('moving a take remaps its captions and playhead while preserving independen
         clip.source_in_ms, clip.source_out_ms]), [['b',0,6000,100,6100], ['a',6000,10000,500,4500]]);
     assert.deepEqual(timeline.captions, [{id: 1, start_ms: 500, end_ms: 1000}]);
     assert.equal(mapPoint(4800), 800);
-    assert.deepEqual(timeline.brolls, original.brolls);
+    assert.deepEqual(timeline.brolls, [{id:'b',start_ms:3000,end_ms:4000}]);
     assert.deepEqual(timeline.overlays, original.overlays);
     assert.deepEqual(timeline.music, original.music);
     assert.equal(original.clips[0].timeline_in_ms, 0);
+});
+
+test('linked audio keeps the same stable source ranges through a split and ripple cut',()=>{
+    const original=fixture();
+    Object.assign(original.clips[0],{editor_key:'camera:0:10000',link_group_id:'link:camera:0:10000',source_audio_managed:true});
+    original.assets=[{id:'camera',has_audio:true}];
+    original.source_audio_clips=[{id:'original:camera:0:10000',asset_id:'camera',link_group_id:'link:camera:0:10000',
+        start_ms:0,end_ms:10000,source_in_ms:500,volume:1,muted:false,fade_in_ms:0,fade_out_ms:0}];
+    const split=splitVideoAt(original,4000,4000);
+    assert.deepEqual(split.source_audio_clips.map(item=>[item.id,item.start_ms,item.end_ms,item.source_in_ms]),[
+        ['original:camera:0:10000',0,4000,500],['original:camera:0:10000:part:4000',4000,10000,4500],
+    ]);
+    const removed=cut(split,0,4000).timeline;
+    assert.deepEqual(removed.source_audio_clips.map(item=>[item.id,item.start_ms,item.end_ms,item.source_in_ms]),[
+        ['original:camera:0:10000:part:4000',0,6000,4500],
+    ]);
+    assert.equal(removed.source_audio_requires_mix,false);
+});
+
+test('a bilingual caption split supports another split and deletion before any acknowledgment',()=>{
+    const original=fixture();
+    original.captions=[{id:1,cue_index:1,track_id:11,start_ms:0,end_ms:4000,text:'Texto'},
+        {id:2,cue_index:1,track_id:12,start_ms:0,end_ms:4000,text:'Text'}];
+    const first=changeCollection(original,{collection:'captions',target:1,body:{split_at_ms:2000},id:'one'});
+    const second=changeCollection({...original,captions:first},{collection:'captions',target:'pending-one-track-11',body:{split_at_ms:3000},id:'two'});
+    const final=changeCollection({...original,captions:second},{collection:'captions',target:'pending-two-track-11',body:{delete:true},id:'three'});
+    assert.deepEqual(final.map(item=>[item.id,item.start_ms,item.end_ms]),[
+        [1,0,2000],['pending-one-track-11',2000,3000],[2,0,2000],['pending-one-track-12',2000,3000],['pending-two-track-12',3000,4000],
+    ]);
 });

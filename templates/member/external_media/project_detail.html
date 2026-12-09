@@ -26,7 +26,7 @@
     <summary class="media-btn media-secondary cursor-pointer" aria-label="Mais ações" title="Mais ações"><i class="fas fa-ellipsis"></i></summary>
     <div class="project-actions-menu__list project-header-actions-menu__list">
         <button type="button" class="project-actions-menu__item" id="open-reprocess-options"><i class="fas fa-film"></i>Reprocessar vídeo</button>
-        {% if project.status == 'FINISHED' and project.render_job %}<form method="post" action="{% url 'external_media_project_export_premiere' project.public_id %}">{% csrf_token %}<button type="submit" class="project-actions-menu__item"><i class="fas fa-file-export"></i>Exportar para Adobe Premiere Pro</button></form>{% endif %}
+        {% if project.status == 'FINISHED' and project.render_job %}<form method="post" data-editor-export action="{% url 'external_media_project_export_premiere' project.public_id %}">{% csrf_token %}<input type="hidden" name="editorial_version" value="{{ project.editorial_version }}"><button type="submit" class="project-actions-menu__item"><i class="fas fa-file-export"></i>Exportar para Adobe Premiere Pro</button></form>{% endif %}
     </div>
 </details>
 {% endif %}
@@ -277,7 +277,7 @@
                     <div class="project-final__export-track"><div class="project-final__export-bar" data-export-bar style="width:{{ export.progress }}%"></div></div>
                     {% if export.status == 'FINISHED' %}<a data-no-loading-overlay class="media-btn media-primary text-sm mt-3" href="{% url 'external_media_project_export_download' project.public_id export.public_id %}"><i class="fas fa-download"></i>Baixar pacote</a>{% endif %}
                     {% if export.error_message %}<p class="project-final__export-error" data-export-error>{{ export.error_message }}</p>{% else %}<p class="project-final__export-error" data-export-error></p>{% endif %}
-                    {% if export.status == 'ERROR' %}<form method="post" action="{% url 'external_media_project_export_premiere' project.public_id %}">{% csrf_token %}<button type="submit" class="project-final__export-retry"><i class="fas fa-rotate-right"></i>Tentar novamente</button></form>{% endif %}
+                    {% if export.status == 'ERROR' %}<form method="post" data-editor-export action="{% url 'external_media_project_export_premiere' project.public_id %}">{% csrf_token %}<input type="hidden" name="editorial_version" value="{{ project.editorial_version }}"><button type="submit" class="project-final__export-retry"><i class="fas fa-rotate-right"></i>Tentar novamente</button></form>{% endif %}
                 </article>
                 </div>
             </details>
@@ -2212,4 +2212,27 @@
     });
 })();
 </script>
+{% if project.status == 'FINISHED' and project.render_job %}
+<script src="{% static 'external_media_editor_journal.js' %}"></script>
+<script>
+document.querySelectorAll('[data-editor-export]').forEach(form=>{
+    form.addEventListener('submit',async event=>{
+        event.preventDefault();
+        const button=event.submitter||form.querySelector('button');
+        button.disabled=true;
+        let pending;
+        try{
+            pending=await new ConnectEditorJournal('{{ request.user.pk }}:{{ project.public_id }}').hasPending();
+        }catch(_){
+            pending=null;
+        }
+        if(pending!==true){form.submit();return}
+        let status=form.querySelector('[role="status"]');
+        if(!status){status=document.createElement('span');status.setAttribute('role','status');status.className='block text-xs';form.append(status)}
+        status.textContent='Há alterações pendentes. Volte ao editor para sincronizar antes de exportar.';
+        button.disabled=false;
+    });
+});
+</script>
+{% endif %}
 {% endblock %}

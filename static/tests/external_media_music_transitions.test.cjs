@@ -183,7 +183,7 @@ test('cutting a legacy music clip preserves source position and the following tr
         {clip_id:'next',track_id:8,start_ms:9000,end_ms:12000,audio_transition:{type:'CONSTANT_POWER',from_clip_id:'legacy-7',duration_ms:1000}}];
     let saved,flushed=false;
     const context=vm.createContext({editorPersistence:{flushScheduled:()=>{flushed=true}},snapToFrame:x=>x,
-        currentMusicTracks:()=>structuredClone(tracks),
+        currentMusicTracks:()=>structuredClone(tracks),applyLocalMusicTracks:()=>{},
         api:async(_url,payload)=>{saved=structuredClone(payload.tracks);return {}},applyTimeline:()=>{},alert:()=>{throw Error('unexpected error')},renderEditorTimeline:()=>{}});
     vm.runInContext(source,context);await context.splitMusicClip('legacy-7',5000);
     assert.equal(flushed,true);assert.equal(saved.length,3);
@@ -210,7 +210,7 @@ test('cutting implicit template music sends two scheduled clips',async()=>{
     let saved;
     const context=vm.createContext({timeline:{sequence:{duration_ms:10000},music:{tracks:[{id:null,start_ms:null,end_ms:null}]}},
         editorPersistence:{flushScheduled(){}},snapToFrame:x=>x,api:async(_url,body)=>{saved=structuredClone(body.tracks);return {}},
-        applyTimeline(){},alert(message){throw Error(message)},renderEditorTimeline(){}});
+        applyTimeline(){},applyLocalMusicTracks(){},alert(message){throw Error(message)},renderEditorTimeline(){}});
     vm.runInContext(current+'\n'+split,context);await context.splitMusicClip('legacy-null',4000);
     assert.deepEqual(saved.map(item=>[item.track_id,item.start_ms,item.end_ms,item.source_in_ms||0]),
         [['template',0,4000,0],['template',4000,10000,4000]]);

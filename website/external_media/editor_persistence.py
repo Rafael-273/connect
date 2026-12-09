@@ -62,6 +62,8 @@ class PreviewMutationMixin:
                 }, status=409)
             if project.status not in {project.Status.AWAITING_REVIEW, project.Status.FINISHED}:
                 return JsonResponse({'error': 'O projeto não está disponível para edição.', 'conflict': True}, status=409)
+            request.editor_operation_id = operation_id
+            request.editor_project = project
             response = super().dispatch(request, *args, **kwargs)
             if 200 <= response.status_code < 300 and response.get('Content-Type', '').startswith('application/json'):
                 project.refresh_from_db(fields=['editorial_version'])

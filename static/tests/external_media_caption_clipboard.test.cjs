@@ -7,7 +7,8 @@ function harness(){
  const cue={id:7,track_id:3,start_ms:1000,end_ms:2500,text:'Texto copiado'};
  const context=vm.createContext({captionClipboard:null,captionClipboardKey:'project',inspectorSelection:{kind:'caption',id:7},timeline:{captions:[cue]},globalMs:5000,
   sessionStorage:{setItem:(key,value)=>stored.set(key,value)},updateEditControls(){},document:{getElementById:()=>({title:''})},
-  snapToFrame:value=>value,api:async(url,body)=>{requests.push({url,body});return {timeline:{captions:[]}}},
+  snapToFrame:value=>value,commitCollectionEdit:(_collection,_target,url,body)=>{requests.push({url,body});return {id:'test',saving:Promise.resolve()}},
+  ConnectEditorTimeline:{pendingCueId:()=> 'pending'},
   applyTimeline(){},selectInspector(){},seek(){},renderTimelineSelection(){},alert:error=>{throw Error(error)},
  });
  vm.runInContext(template.slice(start,end),context);

@@ -300,7 +300,7 @@ def _clip_values(clip, source_duration, sequence_duration):
 
 
 @transaction.atomic
-def edit_timeline(project, member, payload):
+def edit_timeline(project, member, payload, *, operation_id=None):
     from .preview import TimelineRevisionService
 
     locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
@@ -333,7 +333,7 @@ def edit_timeline(project, member, payload):
         }
         if action == 'add':
             start = _clip_time(payload.get('start_ms'))
-            selected = str(uuid.uuid4())
+            selected = str(operation_id or uuid.uuid4())
             clips.append(_clip_values({
                 **identity, 'id': selected, 'start_ms': start, 'end_ms': start + narration.duration_ms,
                 'source_in_ms': 0, 'volume': 1, 'muted': False, 'fade_in_ms': 0, 'fade_out_ms': 0,
@@ -344,13 +344,13 @@ def edit_timeline(project, member, payload):
                 clip['source_in_ms'] = 0
             clips[index] = _clip_values(clip, narration.duration_ms, duration)
         elif action == 'duplicate':
-            selected = str(uuid.uuid4())
+            selected = str(operation_id or uuid.uuid4())
             clips.append(_clip_values({**clip, 'id': selected}, narration.duration_ms, duration))
         elif action == 'split':
             cut = _clip_time(payload.get('at_ms'))
             if not clip['start_ms'] < cut < min(clip['end_ms'], duration):
                 raise ValueError('Posicione o corte dentro do clipe.')
-            selected = str(uuid.uuid4())
+            selected = str(operation_id or uuid.uuid4())
             clips[index] = _clip_values({**clip, 'end_ms': cut, 'fade_out_ms': 0}, narration.duration_ms, duration)
             clips.append(_clip_values({
                 **clip, 'id': selected, 'start_ms': cut,

@@ -70,8 +70,11 @@
     .editor-track--music .editor-track__clip.is-resize-start:after{left:-.62rem}.editor-track--music .editor-track__clip.is-resize-end:after{right:-.62rem}
     /* Waveforms are drawn from the actual music file once it is decoded in the browser. */
     .editor-track--music .editor-track__clip.has-real-waveform{background:#126b58;isolation:isolate}
-    .editor-music-transition.is-selected{outline:2px solid white;outline-offset:1px}
-    .editor-music-transition{position:absolute;top:.05rem;bottom:.05rem;z-index:4;display:flex;align-items:center;justify-content:center;min-width:1.25rem;overflow:hidden;border:1px solid rgba(253,224,71,.95);border-radius:.24rem;background:repeating-linear-gradient(135deg,rgba(253,224,71,.92) 0 .24rem,rgba(234,179,8,.72) .24rem .48rem);color:#1c1917;font-size:.58rem;font-weight:900;letter-spacing:.02em;text-shadow:none;cursor:pointer}
+    .editor-music-transition{position:absolute;top:.05rem;bottom:.05rem;z-index:4;display:flex;align-items:center;justify-content:center;min-width:1.25rem;padding:0;border:0;border-left:1px solid rgba(190,235,221,.58);border-right:1px solid rgba(190,235,221,.58);border-radius:.15rem;background:rgba(12,46,40,.48);color:#d9f2e9;cursor:pointer;transition:background .14s ease,border-color .14s ease}
+    .editor-music-transition::after{content:'↔';font-size:.75rem;font-weight:600;line-height:1;pointer-events:none}
+    .editor-music-transition .editor-clip__text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .editor-music-transition:hover,.editor-music-transition.is-selected{background:rgba(21,81,67,.85);border-color:#b8e8d9}
+    .editor-music-transition:focus-visible{outline:2px solid #d9f2e9;outline-offset:2px}
     .editor-track--music .editor-track__clip.has-real-waveform .editor-music-waveform{position:absolute;inset:0;width:100%;height:100%;z-index:0;opacity:.9;pointer-events:none}
     .editor-track--music .editor-track__clip.has-real-waveform .editor-music-waveform__label{position:relative;z-index:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.55)}
     .editor-track__clip.editor-waveform.has-real-waveform .editor-waveform__bars{display:none}
@@ -771,6 +774,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_editor_media.js' %}?v=4"></script>
 <script src="{% static 'external_media_editor_precision.js' %}"></script>
 <script src="{% static 'external_media_editor_state.js' %}"></script>
+<script src="{% static 'external_media_editor_journal.js' %}"></script>
 <script src="{% static 'external_media_music_transitions.js' %}"></script>
 <script>document.getElementById('editor-audio-effects-schema').dataset.worklet = "{% static 'external_media_audio_worklet.js' %}";</script>
 <script src="{% static 'external_media_audio_effects.js' %}"></script>
@@ -993,36 +997,77 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     try { const stored = sessionStorage.getItem(COLOR_CLIPBOARD_KEY); if (stored) colorSettingsClipboard = JSON.parse(stored); } catch (_) {}
     let allowEditorUnload=false;
     let deferredTimeline = null, appliedEditorialVersion = {{ project.editorial_version|default:0 }};
+    const captionAliases=new Map();
+    const localUndo=[],localRedo=[];
     const saveStatus = document.getElementById('editor-save-status'), saveRetry = document.getElementById('editor-save-retry');
     const editorPersistence = new window.ConnectEditorPersistence({
         version: appliedEditorialVersion,
-        send: async (operation, version) => {
+        journal:new ConnectEditorJournal('{{ request.user.pk }}:{{ project.public_id }}'),
+        send: async (operation, version, hasSuccessor) => {
             const multipart = operation.body instanceof FormData;
             const headers = {'X-CSRFToken':csrf, 'X-Requested-With':'XMLHttpRequest', 'X-Editor-Operation':operation.id, 'X-Editor-Version':String(version)};
+            if(hasSuccessor&&operation.projection?.collection)headers['X-Editor-Ack']='compact';
             if (!multipart) headers['Content-Type']='application/json';
             const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
-            let response;
-            try{response=await fetch(operation.url,{method:'POST',credentials:'same-origin',headers,signal:controller.signal,body:multipart?operation.body:JSON.stringify(operation.body)})}finally{clearTimeout(timeout)}
-            let data;
-            try { data = await response.json(); } catch (_) { throw new Error('Não foi possível confirmar o salvamento. Tente novamente.'); }
-            if (!response.ok) { const error = new Error(data.error || 'Não foi possível salvar.'); error.status=response.status; error.data=data; throw error; }
-            return data;
+            try{
+                const response=await fetch(operation.url,{method:'POST',credentials:'same-origin',headers,signal:controller.signal,body:multipart?operation.body:JSON.stringify(operation.body)});
+                let data;
+                try{data=await response.json()}catch(_){
+                    if(response.ok)throw new Error('Não foi possível confirmar o salvamento.');
+                }
+                if(!response.ok)throw Object.assign(new Error(data?.error||'Não foi possível salvar as alterações.'),{status:response.status});
+                return data;
+            }catch(error){
+                if(error.name==='AbortError')throw new Error('O salvamento demorou para responder.');
+                if(error instanceof TypeError)throw new Error('Falha na conexão durante o salvamento.');
+                throw error;
+            }finally{clearTimeout(timeout)}
         },
-        onState: ({busy,error}) => {
-            saveStatus.textContent=error?error.message:busy?'Salvando alterações…':'Salvo';
-            saveRetry.classList.toggle('hidden',!error||error.status===409);
-            document.getElementById('editor-save-export').classList.toggle('hidden',!error);
+        onState: ({saving,error,offline,pending,retryable,storageError}) => {
+            const status=offline&&pending?'Aguardando conexão…':error?.message||
+                (storageError&&saving?'Alterações pendentes nesta aba':saving?'Salvando alterações…':'Salvo');
+            if(saveStatus.textContent!==status)saveStatus.textContent=status;
+            saveRetry.classList.toggle('hidden',!retryable||offline);
+            document.getElementById('editor-save-export').classList.toggle('hidden',!pending||!(error||offline||storageError));
             document.getElementById('editor-save-reload').classList.toggle('hidden',!error);
         },
+        onRestore:(operations,version,aliases)=>{
+            for(const [alias,id] of Object.entries(aliases))captionAliases.set(alias,id);
+            if(version!==appliedEditorialVersion)return;
+            for(const operation of operations){
+                const before=timeline;
+                replayLocalEdit(operation);
+                if(operation.projection&&!operation.projection.history&&before!==timeline){
+                    localUndo.push({before,after:timeline});localRedo.length=0;
+                }
+            }
+            configureMusic();refreshLocalTimeline();
+            if(localUndo.length||localRedo.length)updateHistoryControls({can_undo:Boolean(localUndo.length),can_redo:Boolean(localRedo.length)});
+        },
+        onRecovered:data=>applyTimeline(data),
+        onConfirm:(operation,data)=>{
+            const aliases={...data.caption_aliases};
+            for(const [track,id] of Object.entries(data.created_cue_ids||{}))aliases[ConnectEditorTimeline.pendingCueId(operation.id,track)]=id;
+            for(const [alias,id] of Object.entries(aliases))captionAliases.set(alias,id);
+            return aliases;
+        },
         onMetrics: detail=>window.dispatchEvent(new CustomEvent('connect:editor-save',{detail})),
-        onIdle: () => { if(deferredTimeline){const data=deferredTimeline;deferredTimeline=null;applyTimeline(data,true,true)}if(timelineResizePending){timelineResizePending=false;layoutTimelineZoom(null)} }
+        onIdle: () => {
+            localUndo.length=0;localRedo.length=0;
+            if(deferredTimeline){
+                const data=deferredTimeline;deferredTimeline=null;
+                applyTimeline(data,data.rebuild,data.refreshPreview);
+            }
+            if(timelineResizePending){timelineResizePending=false;layoutTimelineZoom(null)}
+        }
     });
     let editorBarrierActive=false;
     async function withEditorBarrier(action){
-        if(editorBarrierActive)return;
-        editorBarrierActive=true;const shell=document.querySelector('.preview-shell'),history=document.querySelector('.editor-header-history');
-        shell.inert=true;history.inert=true;
-        try{await editorPersistence.flush();return await action()}finally{shell.inert=false;history.inert=false;editorBarrierActive=false}
+        do{await editorPersistence.flush()}while(editorPersistence.busy);
+        editorBarrierActive=true;
+        const shell=document.querySelector('.preview-shell');
+        shell.inert=true;
+        try{return await action()}finally{shell.inert=false;editorBarrierActive=false}
     }
     document.addEventListener('keydown',event=>{if(editorBarrierActive){event.preventDefault();event.stopImmediatePropagation()}},true);
     saveRetry.onclick=()=>editorPersistence.retry();
@@ -1031,18 +1076,37 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const url=URL.createObjectURL(new Blob([JSON.stringify({schema:'connect.pending_edits.v1',timeline,pending},null,2)],{type:'application/json'}));
         const link=document.createElement('a');link.href=url;link.download='filadelfia-alteracoes-pendentes.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
-    document.getElementById('editor-save-reload').onclick=()=>{if(confirm('Descartar as alterações pendentes e carregar a última versão salva? Você pode baixar suas alterações antes de continuar.')){allowEditorUnload=true;location.reload()}};
-    window.addEventListener('beforeunload',event=>{if(!allowEditorUnload&&editorPersistence.busy){event.preventDefault();event.returnValue=''}});
-    const api = (url, body={}) => {
+    document.getElementById('editor-save-reload').onclick=async()=>{
+        if(!confirm('Descartar as alterações pendentes e carregar a última versão salva? Você pode baixar suas alterações antes de continuar.'))return;
+        try{await editorPersistence.discard();allowEditorUnload=true;location.reload()}catch(error){saveStatus.textContent=error.message}
+    };
+    window.addEventListener('online',()=>editorPersistence.connectivityChanged());
+    window.addEventListener('offline',()=>editorPersistence.connectivityChanged());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)editorPersistence.flushScheduled()});
+    window.addEventListener('beforeunload',event=>{
+        editorPersistence.flushScheduled();
+        if(!allowEditorUnload&&editorPersistence.busy&&(!editorPersistence.journal||editorPersistence.storageError||editorPersistence.unjournaled)){
+            event.preventDefault();event.returnValue='';
+        }
+    });
+    const api = (url, body={}, operation={}) => {
         if(url==='{% url "external_media_project_preview_session" project.public_id %}'||url==='{% url "external_media_project_preview_revision_proxy" project.public_id %}')
             return fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body)}).then(async response=>{let data;try{data=await response.json()}catch(_){throw new Error('O servidor está indisponível. Tente novamente em instantes.')}if(!response.ok)throw new Error(data.error||'Não foi possível salvar.');return data});
         const payload=body instanceof FormData?body:JSON.parse(JSON.stringify(body));
         const patchKey=!(body instanceof FormData)&&/\/(brolls|subtitles|overlays|transforms|colors)\/[^/]+\/$/.test(url)&&!['delete','split_at_ms','restore','restore_original','restore_auto','reset','move_group','graphic_action','duplicate','locked','hidden'].some(key=>key in body)?`${url}:${body.segment_start_ms??''}:${body.segment_end_ms??''}`:null;
-        return editorPersistence.enqueue(url,payload,patchKey);
+        if(operation.before){
+            localUndo.push({before:operation.before,after:timeline});localRedo.length=0;
+            updateHistoryControls({can_undo:true,can_redo:false});
+        }else if(!operation.projection?.history){localUndo.length=0;localRedo.length=0}
+        return editorPersistence.enqueue(url,payload,patchKey,operation);
     };
     async function editNarration(payload) {
         editorPersistence.flushScheduled();
-        const data = await api('{% url "external_media_narration_timeline" project.public_id %}', payload);
+        const id=ConnectEditorPersistence.operationId(),before=timeline;
+        const clips=ConnectEditorTimeline.changeNarration(timeline,payload,id);
+        if(clips){timeline={...timeline,narration_clips:clips};configureMusic();refreshLocalTimeline()}
+        const data = await api('{% url "external_media_narration_timeline" project.public_id %}',payload,
+            {id,projection:clips?{narration:true}:null,before:clips?before:null});
         applyTimeline(data,true,false);
         return data;
     }
@@ -1156,9 +1220,13 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         renderTimelineSelection();
     }
     async function graphicCommand(id,payload,select=true){
-        await editorPersistence.flush();
+        const local=commitCollectionEdit('overlays',id,graphicUrl(id),payload,!(select&&id==null));
+        if(local){
+            if(select&&id==null)selectGraphic(graphicEditor.model(`manual-${local.id}`));
+            return local.saving;
+        }
+        editorPersistence.flushScheduled();
         const data=await api(graphicUrl(id),payload);
-        await editorPersistence.flush();
         applyTimeline(data,true,false);
         if(select){
             const item=graphicEditor.model(data.overlay_id);
@@ -1508,7 +1576,20 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         // crop introduced by zoom. Together, X/Y reach the same full-source
         // bounds used by the final renderer.
         const automatic=framingPlayback(activeClip),autoTransform=automatic.mode==='source'?ConnectPreviewFraming.sourceTransform(timeline,activeClip,globalMs):null;
-        if(autoTransform){video.style.objectPosition=`${autoTransform.positionX}% ${autoTransform.positionY}%`;video.style.transform=`translate(${autoTransform.xPercent}%, ${autoTransform.yPercent}%) scale(${autoTransform.scale})`}else if(useReviewMaster()||automatic.automatic){video.style.objectPosition='50% 50%';video.style.transform=''}else if(transform){const scale=Number(transform.scale||1),x=Number(transform.x||0),y=Number(transform.y||0),shift=Math.max(0,(scale-1)*50);video.style.objectPosition=`${50-x*50}% ${50-y*50}%`;video.style.transform=`translate(${x*shift}%, ${y*shift}%) scale(${scale}) rotate(${Number(transform.rotation||0)}deg)`}else{video.style.objectPosition='50% 50%';video.style.transform=''};
+        if(autoTransform){video.style.objectPosition=`${autoTransform.positionX}% ${autoTransform.positionY}%`;video.style.transform=`translate(${autoTransform.xPercent}%, ${autoTransform.yPercent}%) scale(${autoTransform.scale})`}else if(useReviewMaster()||automatic.automatic){video.style.objectPosition='50% 50%';video.style.transform=''}else if(transform){
+            const scale=Number(transform.scale||1),x=Number(transform.x||0),y=Number(transform.y||0),rotation=Number(transform.rotation||0);
+            if(rotation){
+                const width=previewStage.clientWidth,height=previewStage.clientHeight,angle=rotation*Math.PI/180;
+                const rotatedWidth=(Math.abs(Math.cos(angle))*width+Math.abs(Math.sin(angle))*height)*scale;
+                const rotatedHeight=(Math.abs(Math.sin(angle))*width+Math.abs(Math.cos(angle))*height)*scale;
+                video.style.objectPosition='50% 50%';
+                video.style.transform=`translate(${x*Math.max(0,rotatedWidth-width)/2}px, ${y*Math.max(0,rotatedHeight-height)/2}px) rotate(${rotation}deg) scale(${scale})`;
+            }else{
+                const shift=Math.max(0,(scale-1)*50);
+                video.style.objectPosition=`${50-x*50}% ${50-y*50}%`;
+                video.style.transform=`translate(${x*shift}%, ${y*shift}%) scale(${scale})`;
+            }
+        }else{video.style.objectPosition='50% 50%';video.style.transform=''};
         const grade=useReviewMaster()?null:activeClip?.color_adjustment,temperature=Math.max(-1,Math.min(1,Number(grade?.temperature||0)/100)),red=Math.max(-1,Math.min(1,(Number(grade?.red||0)+Number(grade?.yellow||0)+Number(grade?.magenta||0))/300+temperature)),green=Math.max(-1,Math.min(1,(Number(grade?.green||0)+Number(grade?.yellow||0)+Number(grade?.cyan||0))/300)),blue=Math.max(-1,Math.min(1,(Number(grade?.blue||0)+Number(grade?.cyan||0)+Number(grade?.magenta||0))/300-temperature));
         if(temperatureMatrix){const values=`${1+red*.28} 0 0 0 0 0 ${1+green*.28} 0 0 0 0 0 ${1+blue*.28} 0 0 0 0 0 1 0`;if(temperatureMatrix.getAttribute('values')!==values)temperatureMatrix.setAttribute('values',values)}
         video.style.filter=grade?`url(#preview-temperature-filter) brightness(${1+Number(grade.brightness||0)/200}) contrast(${Number(grade.contrast??100)/100}) saturate(${Number(grade.saturation??100)/100})`:'';
@@ -2132,9 +2213,94 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         return (source?.upload_preview?source.name:clip.block?.name||source?.name)||'Vídeo';
     }
     function videoSegments(){const minimum=minimumCutMs();return timeline.clips.flatMap(clip=>{const points=[clip.timeline_in_ms,...bladePoints.filter(point=>point-clip.timeline_in_ms>=minimum&&clip.timeline_out_ms-point>=minimum),clip.timeline_out_ms].sort((a,b)=>a-b);return points.slice(0,-1).map((start,index)=>{const end=points[index+1],offsetStart=start-Number(clip.timeline_in_ms||0),offsetEnd=end-Number(clip.timeline_in_ms||0);return {start,end,label:videoClipLabel(clip),videoKey:clip.editor_key,linkGroupId:clip.link_group_id,assetId:clip.asset_id,sourceTimeMs:Number(clip.source_in_ms||0)+offsetStart,masterStartMs:Number(clip.master_in_ms??editedToMaster(clip.timeline_in_ms,'after'))+offsetStart,masterEndMs:Number(clip.master_in_ms??editedToMaster(clip.timeline_in_ms,'after'))+offsetEnd}})})}
-    async function addBladeAt(point){point=Math.round(snapToFrame(point));const clip=clipAt(point),minimum=minimumCutMs();if(!clip||point-clip.timeline_in_ms<minimum||clip.timeline_out_ms-point<minimum||bladePoints.some(value=>Math.abs(value-point)<minimum))return;const previous=[...bladePoints];bladePoints=[...bladePoints,point].sort((a,b)=>a-b);renderEditorTimeline();try{applyTimeline(await api('{% url "external_media_project_preview_video_split" project.public_id %}',{master_ms:Math.round(editedToMaster(point))}),false,false)}catch(error){bladePoints=previous;renderEditorTimeline();alert(error.message)}}
+    function refreshLocalTimeline(refreshInspector=true){
+        bladePoints=[...(timeline.video_splits_ms||[])];
+        invalidatePreviewIndexes();
+        requestTimelineRender();requestPreviewRender();
+        if(refreshInspector)renderList();
+        updateEditControls();
+    }
+    function replayLocalEdit(operation){
+        const {projection,id}=operation;
+        let {body}=operation;
+        if(projection?.collection){
+            const target=captionAliases.get(projection.target)??projection.target;
+            if(body.move_group&&projection.collection==='captions')body={...body,move_group:body.move_group.map(change=>({...change,id:captionAliases.get(change.id)??change.id}))};
+            const items=ConnectEditorTimeline.changeCollection(timeline,{...projection,target,body,id});
+            if(items)timeline=ConnectEditorTimeline.withCollection(timeline,projection.collection,items);
+        }else if(projection?.blade!=null){
+            timeline=ConnectEditorTimeline.splitVideoAt(timeline,projection.blade,body.master_ms);
+        }else if(projection?.history){
+            const undo=projection.history==='undo',entry=(undo?localUndo:localRedo).pop();
+            if(entry){(undo?localRedo:localUndo).push(entry);timeline=undo?entry.before:entry.after}
+        }else if(projection?.cut){
+            bladePoints=[...(timeline.video_splits_ms||[])];
+            const base=projection.trim?{...timeline,video_reordered:true}:timeline;
+            const result=ConnectEditorTimeline.removeVideoRange(base,{...projection.cut,id:`pending-cut-${id}`,operationId:id,masterAt:editedToMaster});
+            timeline=result.timeline;globalMs=result.mapTime(globalMs);
+        }else if(projection?.move){
+            const result=ConnectEditorTimeline.moveVideo(timeline,body,body.before,id);
+            if(result){timeline=result.timeline;globalMs=result.mapPoint(globalMs)}
+        }else if(projection?.sourceAudio){
+            timeline=ConnectEditorTimeline.changeSourceAudio(timeline,body,id)||timeline;
+        }else if(projection?.narration){
+            const clips=ConnectEditorTimeline.changeNarration(timeline,body,id);
+            if(clips)timeline={...timeline,narration_clips:clips};
+        }else if(projection?.music&&body.tracks){
+            applyLocalMusicTracks(body.tracks);
+        }else if(!(body instanceof FormData)){
+            const match=operation.url.match(/\/(subtitles|brolls|overlays)\/([^/]+)\/$/);
+            if(!match||body.graphic_action||body.restore)return;
+            const collection=match[1]==='subtitles'?'captions':match[1];
+            const reference=decodeURIComponent(match[2]),targetId=captionAliases.get(reference)??reference;
+            const target=(timeline[collection]||[]).find(item=>String(item.id)===String(targetId));
+            if(!target)return;
+            const fields=['start_ms','end_ms','text','layer','volume','source_in_ms','source_out_ms','keyframes','transform_keyframes','position','transform','content','style','animation','transitions'];
+            for(const key of fields){
+                if(!(key in body))continue;
+                const value=body[key];
+                target[key]=value&&typeof value==='object'&&!Array.isArray(value)&&key!=='transitions'?{...target[key],...value}:value;
+            }
+        }
+    }
+    function commitCollectionEdit(collection,target,url,body,refreshInspector=true){
+        if(!body.delete&&!body.duplicate&&!body.move_group&&body.split_at_ms==null&&target!=null)return null;
+        const id=ConnectEditorPersistence.operationId(),projection={collection,target};
+        const items=ConnectEditorTimeline.changeCollection(timeline,{...projection,body,id});
+        if(!items)return null;
+        editorPersistence.flushScheduled();
+        const before=timeline;
+        timeline=ConnectEditorTimeline.withCollection(timeline,collection,items);
+        if(body.delete){
+            selectedCaptionIds.delete(String(target));selectedBrollIds.delete(String(target));selectedGraphicIds.delete(target);
+            if(String(inspectorSelection?.id)===String(target))inspectorSelection=null;
+        }
+        refreshLocalTimeline(refreshInspector);
+        const saving=api(url,body,{id,projection,before}).then(data=>{applyTimeline(data,true,false);return data});
+        return {id,saving};
+    }
+    async function addBladeAt(point){
+        point=Math.round(snapToFrame(point));const clip=clipAt(point),minimum=minimumCutMs();
+        if(!clip||point-clip.timeline_in_ms<minimum||clip.timeline_out_ms-point<minimum||bladePoints.some(value=>Math.abs(value-point)<minimum))return;
+        const payload={master_ms:Math.round(editedToMaster(point))};
+        editorPersistence.flushScheduled();
+        const before=timeline;
+        timeline=ConnectEditorTimeline.splitVideoAt(timeline,point,payload.master_ms);
+        if(timeline.source_audio_clips?.length)configureMusic();
+        refreshLocalTimeline(false);
+        applyTimeline(await api('{% url "external_media_project_preview_video_split" project.public_id %}',payload,{projection:{blade:point},before}),false,false);
+    }
     async function splitTimelineItem(kind,id,point){
-        if(kind==='audio')return sourceAudioCommand('split',{audio_id:id,at_ms:Math.round(snapToFrame(point))});
+        if(kind==='audio'){
+            const audio=(timeline.source_audio_clips||[]).find(item=>String(item.id)===String(id));
+            const video=audio?.link_group_id&&timeline.clips.find(item=>item.link_group_id===audio.link_group_id);
+            const cutAt=Math.round(snapToFrame(point)),minimum=minimumCutMs();
+            if(video&&cutAt-audio.start_ms>=minimum&&audio.end_ms-cutAt>=minimum&&
+                cutAt-video.timeline_in_ms>=minimum&&video.timeline_out_ms-cutAt>=minimum){
+                return addBladeAt(cutAt);
+            }
+            return sourceAudioCommand('split',{audio_id:id,at_ms:cutAt});
+        }
         if(kind==='caption')return splitCaption(id,point);
         if(kind==='music')return splitMusicClip(id,point);
         if(kind==='narration'){
@@ -2146,20 +2312,22 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const endpoint=kind==='broll'
             ? `{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`
             : `{% url 'external_media_project_preview' project.public_id %}overlays/${id}/`;
-        try{applyTimeline(await api(endpoint,{split_at_ms:cutAt}))}catch(error){alert(error.message)}
+        const edit=commitCollectionEdit(kind==='broll'?'brolls':'overlays',id,endpoint,{split_at_ms:cutAt});
+        return edit?.saving;
     }
     function selectedCaption(){return inspectorSelection?.kind==='caption'?(timeline.captions||[]).find(cue=>String(cue.id)===String(inspectorSelection.id)):null}
-    function selectCreatedCaption(data){
-        applyTimeline(data,true,true);
-        const cue=(data.timeline.captions||[]).find(item=>String(item.id)===String(data.created_cue_id));
+    function selectCreatedCaption(edit,trackId){
+        if(!edit)return;
+        const cue=timeline.captions.find(item=>item.id===ConnectEditorTimeline.pendingCueId(edit.id,trackId));
         if(cue){selectInspector('caption',cue.id,cue.text);seek(cue.start_ms,false);renderTimelineSelection()}
+        return edit.saving;
     }
     async function splitCaption(id,point){
         const cutAt=Math.round(snapToFrame(point));
-        try{
-            const data=await api(`{% url 'external_media_project_preview' project.public_id %}subtitles/${id}/`,{split_at_ms:cutAt});
-            selectCreatedCaption(data);
-        }catch(error){alert(error.message)}
+        const cue=timeline.captions.find(item=>String(item.id)===String(id));
+        if(!cue)return;
+        const edit=commitCollectionEdit('captions',id,`{% url 'external_media_project_preview' project.public_id %}subtitles/${id}/`,{split_at_ms:cutAt},false);
+        return selectCreatedCaption(edit,cue.track_id);
     }
     function copyCaption(){
         const cue=selectedCaption();if(!cue)return;
@@ -2170,8 +2338,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     async function pasteCaption(position=globalMs){
         if(!captionClipboard)return;
         const payload={...captionClipboard,start_ms:Math.round(snapToFrame(position))};
-        try{selectCreatedCaption(await api('{% url "external_media_project_preview_subtitle_create" project.public_id %}',payload))}
-        catch(error){alert(error.message)}
+        const edit=commitCollectionEdit('captions',null,'{% url "external_media_project_preview_subtitle_create" project.public_id %}',payload,false);
+        if(!edit){saveStatus.textContent='Escolha um espaço livre na faixa da legenda.';return}
+        return selectCreatedCaption(edit,payload.track_id);
     }
     async function splitMusicClip(clipId,point){
         editorPersistence.flushScheduled();
@@ -2185,7 +2354,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             if(String(track.audio_transition?.from_clip_id)===String(clip.clip_id))track.audio_transition={...track.audio_transition,from_clip_id:right.clip_id};
         }
         tracks.splice(index,1,left,right);
-        try{applyTimeline(await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks}),true,false)}catch(error){alert(error.message);renderEditorTimeline()}
+        applyLocalMusicTracks(tracks);
+        applyTimeline(await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks},{projection:{music:true}}),true,false);
     }
     function splitSelectedAtPlayhead(){
         if(['overlay','broll','narration','audio'].includes(inspectorSelection?.kind))return splitTimelineItem(inspectorSelection.kind,inspectorSelection.id,globalMs);
@@ -2280,16 +2450,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         return a.source_id===b.source_id&&a.start_ms===b.start_ms&&a.end_ms===b.end_ms;
     }
     async function moveSourceTake(item,before=null){
-        await editorPersistence.flush();
+        editorPersistence.flushScheduled();
         const range=sourceTakeRange(item),target=before?sourceTakeRange(before):null;
-        const previous=timeline,previousPosition=globalMs,previousSelection=selectedSegment,wasPlaying=!video.paused;
-        if(timeline.source_audio_clips?.length){
-            applyTimeline(await api('{% url "external_media_project_preview_video_move" project.public_id %}',{...range,before:target}));
-            return;
-        }
-        const local=ConnectEditorTimeline.moveVideo(previous,range,target);
+        const previousPosition=globalMs,wasPlaying=!video.paused;
+        const id=ConnectEditorPersistence.operationId(),beforeEdit=timeline;
+        const local=ConnectEditorTimeline.moveVideo(timeline,range,target,id);
         if(!local)return;
-        const saving=api('{% url "external_media_project_preview_video_move" project.public_id %}',{...range,before:target});
         const refresh=position=>{
             bladePoints=[...(timeline.video_splits_ms||[])];
             invalidatePreviewIndexes();
@@ -2298,16 +2464,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             seek(position,wasPlaying);
         };
         timeline=local.timeline;
+        const saving=api('{% url "external_media_project_preview_video_move" project.public_id %}',{...range,before:target},{id,projection:{move:true},before:beforeEdit});
+        configureMusic();
         refresh(local.mapPoint(previousPosition));
-        try{
-            applyTimeline(await saving,true,true);
-        }catch(error){
-            if(timeline===local.timeline){
-                timeline=previous;selectedSegment=previousSelection;
-                refresh(previousPosition);
-            }
-            throw error;
-        }
+        applyTimeline(await saving,true,true);
     }
     function timelineTouchEdge(event,width){return event.pointerType==='touch'?Math.min(22,width*.28):Math.min(12,Math.max(5,width*.22))}
     function sourceTakeDragMode(clip,event){
@@ -2315,10 +2475,32 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         return event.clientX-box.left<=edge?'start':box.right-event.clientX<=edge?'end':'move';
     }
     async function trimSourceTake(item,start,end){
-        const data=await api('{% url "external_media_project_preview_video_trim" project.public_id %}',{
+        const url='{% url "external_media_project_preview_video_trim" project.public_id %}';
+        const payload={
             take:sourceTakeRange(item),source_in_ms:Math.round(item.sourceTimeMs+start-item.start),
             source_out_ms:Math.round(item.sourceTimeMs+end-item.start),
-        });
+        };
+        editorPersistence.flushScheduled();
+        const left=start>item.start,right=end<item.end;
+        if(left!==right){
+            const cut=left?{start:item.start,end:start,masterStart:item.masterStartMs,masterEnd:item.masterStartMs+start-item.start}
+                :{start:end,end:item.end,masterStart:item.masterEndMs+end-item.end,masterEnd:item.masterEndMs};
+            for(const key of Object.keys(cut))cut[key]=Math.round(cut[key]);
+            cut.minimum=1;
+            const id=ConnectEditorPersistence.operationId(),before=timeline;
+            const local=ConnectEditorTimeline.removeVideoRange({...timeline,video_reordered:true},{...cut,id:`pending-cut-${id}`,operationId:id,masterAt:editedToMaster});
+            const playing=isPreviewPlaying();
+            timeline=local.timeline;globalMs=local.mapTime(globalMs);
+            if(inspectorSelection?.kind==='video'){
+                inspectorSelection.masterStartMs=Math.round(item.masterStartMs+start-item.start);
+                inspectorSelection.masterEndMs=Math.round(item.masterEndMs+end-item.end);
+                selectedSegment=null;
+            }
+            refreshLocalTimeline();configureMusic();seek(globalMs,playing,{preserveContinuous:true});
+            applyTimeline(await api(url,payload,{id,projection:{cut,trim:true},before}),true,false);
+            return;
+        }
+        const data=await api(url,payload);
         const key=data.timeline?.clips.find(clip=>clip.asset_id===item.assetId
             &&clip.master_in_ms===Math.round(item.masterStartMs+start-item.start)
             &&clip.master_out_ms===Math.round(item.masterEndMs+end-item.end))?.editor_key;
@@ -2544,17 +2726,14 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                     return;
                 }
                 if(kind==='caption'&&groupOriginal.length>1&&resizeMode==='move'){
-                    const groupDelta=nextStart-originalStart;
-                    groupOriginal.forEach(cue=>{const start=cue.start+groupDelta,end=cue.end+groupDelta,model=(timeline.captions||[]).find(value=>String(value.id)===String(cue.id));if(model){model.start_ms=start;model.end_ms=end}queueTimelineMove('caption',cue.id,start,end)});
-                    editableLocalPreview();renderPosition();renderEditorTimeline();
+                    const changes=captionChanges.map(cue=>({id:cue.id,start_ms:cue.start,end_ms:cue.end}));
+                    commitCollectionEdit('captions',null,`{% url 'external_media_project_preview' project.public_id %}subtitles/move/`,{move_group:changes});
                     return;
                 }
                 if(kind==='broll'&&groupOriginal.length>1&&resizeMode==='move'){
                     const delta=nextStart-originalStart;
                     const changes=groupOriginal.map(entry=>({id:entry.id,start_ms:entry.start+delta,end_ms:entry.end+delta}));
-                    changes.forEach(change=>{const model=timeline.brolls.find(value=>String(value.id)===String(change.id));if(model){model.start_ms=change.start_ms;model.end_ms=change.end_ms}});
-                    editableLocalPreview();renderPosition();renderEditorTimeline();
-                    api(`{% url 'external_media_project_preview' project.public_id %}brolls/${item.id}/`,{move_group:changes}).then(data=>applyTimeline(data)).catch(error=>{alert(error.message);location.reload()});
+                    commitCollectionEdit('brolls',item.id,`{% url 'external_media_project_preview' project.public_id %}brolls/${item.id}/`,{move_group:changes});
                     return;
                 }
                 // Keep the client model in sync with the visual position, so
@@ -2581,7 +2760,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                         .catch(error=>{alert(error.message);renderEditorTimeline()});
                 }
                 if(nextDepth!==originalDepth){
-                    editorPersistence.flush().then(()=>api('{% url "external_media_segmentation_edit" project.public_id %}',{action:'depth',kind,id:item.id,position:nextDepth}))
+                    editorPersistence.flushScheduled();
+                    api('{% url "external_media_segmentation_edit" project.public_id %}',{action:'depth',kind,id:item.id,position:nextDepth})
                         .then(data=>applyTimeline(data)).catch(error=>{alert(error.message);renderEditorTimeline()});
                 }
                 editableLocalPreview();requestPreviewRender();
@@ -3110,17 +3290,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 const transitionWindow=window.ConnectMusicTransitions.windowFor(left,right,musicController.duration(index)*1000,musicController.duration(index+1)*1000);
                 const legacyStart=Math.max(item.start,next.start),legacyEnd=Math.min(item.end,next.end,legacyStart+Number(right.transition_duration_ms??2000));
                 const legacy=right.transition==='CONSTANT_POWER'&&legacyEnd>legacyStart;
-                if(!transitionWindow&&!right.audio_transition&&!legacy&&item.end!==next.start)return;
+                if(!right.audio_transition&&!legacy)return;
                 const start=transitionWindow?.start_ms??(legacy?legacyStart:item.end),end=transitionWindow?.end_ms??(legacy?legacyEnd:item.end);
                 const transition=document.createElement('button');transition.type='button';
                 const seconds=((end-start)/1000).toFixed(2);
                 transition.className='editor-music-transition';transition.dataset.transitionIndex=String(index+1);transition.classList.toggle('is-selected',inspectorSelection?.transitionIndex===index+1);transition.style.left=`${start/duration*100}%`;transition.style.width=`${Math.max(.02,(end-start)/duration*100)}%`;
-                transition.title=transitionWindow||legacy?`Potência constante · ${seconds}s — editar transição`:right.audio_transition?'Sem handles disponíveis — editar transição':'Adicionar transição de áudio';
-                transition.innerHTML=`<span class="editor-clip__text">${transitionWindow||legacy?`↔ ${seconds}s`:right.audio_transition?'↔ 0s':'+'}</span>`;
+                transition.title=transitionWindow||legacy?`Potência constante · ${seconds}s — editar transição`:'Sem handles disponíveis — editar transição';
+                transition.innerHTML=`<span class="editor-clip__text">${transitionWindow||legacy?`↔ ${seconds}s`:'↔ 0s'}</span>`;
                 transition.setAttribute('aria-label',transition.title);
                 transition.addEventListener('pointerdown',event=>event.stopPropagation());
                 transition.addEventListener('dblclick',event=>event.stopPropagation());
-                transition.onclick=event=>{event.stopPropagation();selectInspector('music',next.id,'Transição de áudio');inspectorSelection.transitionIndex=index+1;renderTimelineSelection();list.querySelector(`[data-transition-duration="${index+1}"]`)?.focus()};
+                transition.onclick=event=>{event.stopPropagation();selectInspector('music',next.id,'Transição de áudio');inspectorSelection.transitionIndex=index+1;setReviewPanel(true);renderTimelineSelection();list.querySelector(`[data-transition-duration="${index+1}"]`)?.focus()};
                 musicLanes.get(item.id)?.append(transition);
             });
         }
@@ -3219,8 +3399,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     async function sourceAudioCommand(action,fields){
         try{
             editorPersistence.flushScheduled();
-            const data=await api('{% url "external_media_project_preview_source_audio" project.public_id %}',{action,...fields});
-            if(action==='delete')clearInspectorSelection();
+            const body={action,...fields},id=ConnectEditorPersistence.operationId();
+            const before=timeline;
+            const local=ConnectEditorTimeline.changeSourceAudio(timeline,body,id);
+            if(local){
+                timeline=local;
+                if(action==='delete')clearInspectorSelection();
+                syncAVSelection();configureMusic();refreshLocalTimeline();
+            }
+            const data=await api('{% url "external_media_project_preview_source_audio" project.public_id %}',body,
+                {id,projection:local?{sourceAudio:true}:null,before:local?before:null});
+            if(!local&&action==='delete')clearInspectorSelection();
             applyTimeline(data,true,!['link','unlink','properties'].includes(action));
         }catch(error){alert(error.message)}
     }
@@ -3898,9 +4087,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const button = event.currentTarget;
             button.disabled = true;
             try {
-                await editorPersistence.flush();
+                editorPersistence.flushScheduled();
                 const base = '{% url "external_media_project_preview" project.public_id %}';
-                const data = await api(`${base}${kind==='broll'?'brolls':'overlays'}/${encodeURIComponent(item.id)}/`, {duplicate:true});
+                const url=`${base}${kind==='broll'?'brolls':'overlays'}/${encodeURIComponent(item.id)}/`;
+                if(commitCollectionEdit(kind==='broll'?'brolls':'overlays',item.id,url,{duplicate:true}))return;
+                const data = await api(url,{duplicate:true});
                 applyTimeline(data);
             } catch (error) {
                 card.querySelector('[data-saved]').textContent = error.message;
@@ -3970,12 +4161,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     const subtitleEditModal=document.getElementById('subtitle-edit-modal'), subtitleEditInput=document.getElementById('subtitle-edit-input'), saveSubtitleEdit=document.getElementById('save-subtitle-edit');
     function closeSubtitleEditor(){subtitleEditModal.classList.remove('is-open');editingSubtitleCue=null}
     function openSubtitleEditor(cue){editingSubtitleCue=cue;document.getElementById('subtitle-edit-language').textContent=String(cue.language||'').toUpperCase();document.getElementById('subtitle-edit-time').textContent=`${fmt(cue.start_ms)} — ${fmt(cue.end_ms)}`;subtitleEditInput.value=cue.text;subtitleEditModal.classList.add('is-open');requestAnimationFrame(()=>subtitleEditInput.focus())}
-    async function saveOpenSubtitleEditor(){if(!editingSubtitleCue)return;const text=subtitleEditInput.value.trim();if(!text){alert('A legenda não pode ficar vazia.');return}const localCue=timeline.captions.find(cue=>String(cue.id)===String(editingSubtitleCue.id));if(localCue)localCue.text=text;editableLocalPreview();renderPosition();saveSubtitleEdit.disabled=true;try{const data=await api(`{% url 'external_media_project_preview' project.public_id %}subtitles/${editingSubtitleCue.id}/`,{text});applyTimeline(data);closeSubtitleEditor()}catch(error){alert(error.message)}finally{saveSubtitleEdit.disabled=false}}
+    function saveOpenSubtitleEditor(){
+        if(!editingSubtitleCue)return;
+        const text=subtitleEditInput.value.trim();
+        if(!text){alert('A legenda não pode ficar vazia.');return}
+        const id=editingSubtitleCue.id,localCue=timeline.captions.find(cue=>String(cue.id)===String(id));
+        if(!localCue||text===localCue.text){closeSubtitleEditor();return}
+        localCue.text=text;
+        closeSubtitleEditor();editableLocalPreview();renderPosition();requestTimelineRender();renderList();
+        return api(`{% url 'external_media_project_preview' project.public_id %}subtitles/${id}/`,{text}).then(data=>applyTimeline(data,false,false));
+    }
     async function deleteCaption(id){
-        const data=await api(`{% url 'external_media_project_preview' project.public_id %}subtitles/${id}/`,{delete:true});
-        inspectorSelection=null;
-        applyTimeline(data,true,false);
-        renderEditorTimeline();
+        return commitCollectionEdit('captions',id,`{% url 'external_media_project_preview' project.public_id %}subtitles/${id}/`,{delete:true})?.saving;
     }
     async function saveTransform(id,values,card,version=null,frozenScope=null){try{const wasUsingReviewMaster=useReviewMaster(),showChangedTake=Boolean(values.restore_original||values.restore_auto),changedTakeStart=showChangedTake?selectedSegment?.start:null,scope=frozenScope||(inspectorSelection?.kind==='video'?activeTransformScope():{}),data=await api(`{% url 'external_media_project_preview' project.public_id %}transforms/${id}/`,{...values,...scope});if(version!==null&&card._transformSaveVersion!==version)return;card.querySelector('[data-saved]').textContent='Salvo';applyTimeline(data,false,wasUsingReviewMaster!==Boolean(data.timeline.review_master_url));if(Number.isFinite(changedTakeStart))seek(changedTakeStart,!video.paused)}catch(error){if(version!==null&&card._transformSaveVersion!==version)return;card.querySelector('[data-saved]').textContent=error.message}}
     const pendingPropertyEdits=new Map();
@@ -4039,7 +4236,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             dialog.returnValue='cancel';dialog.showModal();
         });
         if(!confirmed)return;
-        try{applyTimeline(await api(`{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`,{delete:true}),true,false)}catch(error){alert(error.message)}
+        return commitCollectionEdit('brolls',id,`{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`,{delete:true})?.saving;
     }
     async function restoreBroll(id){applyTimeline(await api(`{% url 'external_media_project_preview' project.public_id %}brolls/${id}/`,{restore:true}),true,false)}
     function selectedTimelineItemForDeletion(){
@@ -4117,7 +4314,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             }
         }
         editorPersistence.flushScheduled();
-        const saving=api(musicPreviewUrl,{tracks});
+        const saving=api(musicPreviewUrl,{tracks},{projection:{music:true}});
         applyLocalMusicTracks(tracks);
         // Keep the music panel open on the new playlist, including an empty
         // lane. Closing the inspector left its sequence hidden/stale instead
@@ -4157,25 +4354,19 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(item?.kind==='overlay'){await deleteOverlay(item.id);return}
         if(!selectedSegment)return;
         const segment={...selectedSegment},wasPlaying=isPreviewPlaying();
-        if(timeline.source_audio_clips?.length){
-            try{
-                const data=await api('{% url "external_media_project_preview_cut_create" project.public_id %}',{
-                    start_ms:Math.round(segment.masterStartMs),end_ms:Math.round(segment.masterEndMs),
-                });
-                clearInspectorSelection();applyTimeline(data);
-            }catch(error){alert(error.message)}
-            return;
-        }
         try{
             const payload={start_ms:Math.round(segment.masterStartMs??editedToMaster(segment.start,'after')),end_ms:Math.round(segment.masterEndMs??editedToMaster(segment.end,'before'))};
-            const local=window.ConnectEditorTimeline.removeVideoRange({...timeline,video_splits_ms:bladePoints},{start:Math.round(segment.start),end:Math.round(segment.end),masterStart:payload.start_ms,masterEnd:payload.end_ms,id:`pending-cut-${window.ConnectEditorPersistence.operationId()}`,masterAt:editedToMaster});
+            const id=ConnectEditorPersistence.operationId();
+            const cut={start:Math.round(segment.start),end:Math.round(segment.end),masterStart:payload.start_ms,masterEnd:payload.end_ms};
+            const local=ConnectEditorTimeline.removeVideoRange(timeline,{...cut,id:`pending-cut-${id}`,operationId:id,masterAt:editedToMaster});
             // Drain old-clock property debounces before this structural edit.
             // Enqueue first so earlier responses cannot reconcile over it.
             editorPersistence.flushScheduled();
-            const saving=api('{% url "external_media_project_preview_cut_create" project.public_id %}',payload);
+            const before=timeline;
             timeline=local.timeline;bladePoints=[...timeline.video_splits_ms];
+            const saving=api('{% url "external_media_project_preview_cut_create" project.public_id %}',payload,{id,projection:{cut},before});
             globalMs=local.mapTime(globalMs);selectedSegment=null;inspectorSelection=null;selectedCaptionIds.clear();
-            invalidatePreviewIndexes();renderEditorTimeline();renderList();updateEditControls();renderReviewProxyStatus();seek(globalMs,wasPlaying);
+            invalidatePreviewIndexes();configureMusic();renderEditorTimeline();renderList();updateEditControls();renderReviewProxyStatus();seek(globalMs,wasPlaying);
             applyTimeline(await saving);
         }catch(error){
             if(error.data?.timeline)applyTimeline(error.data);
@@ -4186,12 +4377,70 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function updateHistoryControls(history){if(!history)return;document.querySelector('[data-history="undo"]').disabled=!history.can_undo;document.querySelector('[data-history="redo"]').disabled=!history.can_redo}
     const reviewProxyStatus=document.getElementById('preview-proxy-status'),reviewProxyRetry=document.getElementById('preview-proxy-retry');
     function renderReviewProxyStatus(){reviewProxyStatus.textContent='Preview com vídeos de origem';reviewProxyStatus.title='';reviewProxyStatus.className='preview-proxy-status is-ready';reviewProxyRetry.classList.add('hidden')}
-    function applyTimeline(data,rebuild=true,refreshPreview=true){const wasPlaying=isPreviewPlaying()||Boolean(sourcePlayer.target?.autoplay&&(loading||sourcePlayer.waitingForPreload));if(!data.timeline)return false;const version=Number(data.editorial_version??appliedEditorialVersion);if(version<appliedEditorialVersion)return false;if(editorPersistence.busy){if(!deferredTimeline||version>=Number(deferredTimeline.editorial_version??0))deferredTimeline=data;return false}appliedEditorialVersion=version;const runtimeMusic=timeline.music,previousSelection=selectedSegment?{...selectedSegment}:null;timeline=data.timeline;syncAVSelection();multicamEditor?.render();invalidatePreviewIndexes();if(!timeline.music&&runtimeMusic)timeline.music=runtimeMusic;activePreviewRevision=Number(data.revision||activePreviewRevision);bladePoints=[...(timeline.video_splits_ms||[])];const segments=videoSegments();selectedSegment=previousSelection?segments.find(item=>String(item.assetId)===String(previousSelection.assetId)&&Number(item.masterStartMs)===Number(previousSelection.masterStartMs)&&Number(item.masterEndMs)===Number(previousSelection.masterEndMs))||null:null;if(!selectedSegment&&inspectorSelection?.kind==='video')selectedSegment=segments.find(item=>String(item.assetId)===String(inspectorSelection.id)&&Number(item.masterStartMs)===Number(inspectorSelection.masterStartMs)&&Number(item.masterEndMs)===Number(inspectorSelection.masterEndMs))||null;activeClip=clipAt(Math.min(globalMs,timeline.sequence.duration_ms));configureMusic();renderReviewProxyStatus();document.getElementById('preview-state').textContent=`Revisão ${data.revision} · alterações não renderizadas`;if(rebuild)renderList();if(refreshPreview)seek(Math.min(globalMs,timeline.sequence.duration_ms),wasPlaying,{preserveContinuous:true});else renderPosition();updateEditControls();updateHistoryControls(data.history);requestTimelineRender();return true;}
+    function applyTimeline(data,rebuild=true,refreshPreview=true){
+        if(!data.timeline)return false;
+        const version=Number(data.editorial_version??appliedEditorialVersion);
+        if(version<appliedEditorialVersion||version<Number(deferredTimeline?.editorial_version??0))return false;
+        if(editorPersistence.busy){
+            deferredTimeline={...data,rebuild:rebuild||Boolean(deferredTimeline?.rebuild),refreshPreview:refreshPreview||Boolean(deferredTimeline?.refreshPreview)};
+            return false;
+        }
+        if(deferredTimeline){
+            rebuild=rebuild||deferredTimeline.rebuild;
+            refreshPreview=refreshPreview||deferredTimeline.refreshPreview;
+            deferredTimeline=null;
+        }
+        const wasPlaying=isPreviewPlaying()||Boolean(sourcePlayer.target?.autoplay&&(loading||sourcePlayer.waitingForPreload));
+        resolveCaptionAliases();
+        appliedEditorialVersion=version;
+        const runtimeMusic=timeline.music,previousSelection=selectedSegment?{...selectedSegment}:null;
+        timeline=data.timeline;
+        syncAVSelection();multicamEditor?.render();invalidatePreviewIndexes();
+        if(!timeline.music&&runtimeMusic)timeline.music=runtimeMusic;
+        activePreviewRevision=Number(data.revision||activePreviewRevision);
+        bladePoints=[...(timeline.video_splits_ms||[])];
+        const segments=videoSegments();
+        selectedSegment=previousSelection?segments.find(item=>sameSourceTake(item,previousSelection))||null:null;
+        if(!selectedSegment&&inspectorSelection?.kind==='video'){
+            selectedSegment=segments.find(item=>String(item.assetId)===String(inspectorSelection.id)&&
+                Number(item.masterStartMs)===Number(inspectorSelection.masterStartMs)&&Number(item.masterEndMs)===Number(inspectorSelection.masterEndMs))||null;
+        }
+        activeClip=clipAt(Math.min(globalMs,timeline.sequence.duration_ms));
+        configureMusic();renderReviewProxyStatus();
+        document.getElementById('preview-state').textContent=`Revisão ${data.revision} · alterações não renderizadas`;
+        if(rebuild)renderList();
+        if(refreshPreview)seek(Math.min(globalMs,timeline.sequence.duration_ms),wasPlaying,{preserveContinuous:true});
+        else renderPosition();
+        updateEditControls();updateHistoryControls(data.history);requestTimelineRender();
+        return true;
+    }
+    function resolveCaptionAliases(){
+        if(!captionAliases.size)return;
+        if(inspectorSelection?.kind==='caption')inspectorSelection.id=captionAliases.get(inspectorSelection.id)??inspectorSelection.id;
+        selectedCaptionIds=new Set([...selectedCaptionIds].map(id=>String(captionAliases.get(id)??id)));
+        if(activeTranscriptCueId)activeTranscriptCueId=captionAliases.get(activeTranscriptCueId)??activeTranscriptCueId;
+        captionAliases.clear();
+    }
     document.querySelectorAll('[data-history]').forEach(btn=>btn.onclick=async()=>{
         if(btn.disabled||editorBarrierActive)return;
+        editorPersistence.flushScheduled();
+        const undo=btn.dataset.history==='undo';
+        const url=undo?'{% url "external_media_project_preview_undo" project.public_id %}':'{% url "external_media_project_preview_redo" project.public_id %}';
+        const entry=(undo?localUndo:localRedo).pop();
+        if(entry){
+            (undo?localRedo:localUndo).push(entry);
+            timeline=undo?entry.before:entry.after;
+            clearInspectorSelection();refreshLocalTimeline();configureMusic();
+            seek(Math.min(globalMs,timeline.sequence.duration_ms),isPreviewPlaying(),{preserveContinuous:true});
+            updateHistoryControls({can_undo:localUndo.length>0,can_redo:localRedo.length>0});
+            applyTimeline(await api(url,{}, {projection:{history:btn.dataset.history}}));
+            return;
+        }
         const previous={can_undo:!document.querySelector('[data-history="undo"]').disabled,can_redo:!document.querySelector('[data-history="redo"]').disabled};
         btn.disabled=true;
-        try{await withEditorBarrier(async()=>applyTimeline(await api(btn.dataset.history==='undo'?'{% url "external_media_project_preview_undo" project.public_id %}':'{% url "external_media_project_preview_redo" project.public_id %}')))}
+        try{await withEditorBarrier(async()=>{
+            const [data]=await Promise.all([api(url),editorPersistence.flush()]);applyTimeline(data);
+        })}
         catch(error){updateHistoryControls(previous);alert(error.message)}
     });
     // The ruler and playhead are direct scrubbing controls. Keeping the pointer
@@ -4546,21 +4795,41 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.getElementById('apply-all-noise').onclick=applyAllNoise;
     document.getElementById('add-timeline-element').onclick=addBrollAtPlayhead;
     document.getElementById('add-timeline-text').onclick=addOverlayAtPlayhead;
-    const modal=document.getElementById('approve-modal');document.getElementById('approve-preview').onclick=()=>modal.classList.add('is-open');document.getElementById('cancel-approve').onclick=()=>modal.classList.remove('is-open');document.getElementById('confirm-approve').onclick=async event=>{const button=event.currentTarget;button.disabled=true;button.textContent='Enviando…';try{await withEditorBarrier(async()=>{const data=await api('{% url "external_media_project_preview_approve" project.public_id %}');location.href=data.redirect_url})}catch(error){button.disabled=false;button.textContent='Aprovar e renderizar';alert(error.message)}};
+    const modal=document.getElementById('approve-modal');
+    document.getElementById('approve-preview').onclick=()=>modal.classList.add('is-open');
+    document.getElementById('cancel-approve').onclick=()=>modal.classList.remove('is-open');
+    document.getElementById('confirm-approve').onclick=async event=>{
+        const button=event.currentTarget,trigger=document.getElementById('approve-preview');
+        button.disabled=true;trigger.disabled=true;modal.classList.remove('is-open');
+        try{
+            await withEditorBarrier(async()=>{
+                if(editorPersistence.journal&&await new ConnectEditorJournal(editorPersistence.journal.scope).hasPending()){
+                    throw new Error('Há alterações pendentes em outra aba. Sincronize antes de renderizar.');
+                }
+                const [data]=await Promise.all([api('{% url "external_media_project_preview_approve" project.public_id %}',{},{dropValidation:true}),editorPersistence.flush()]);
+                location.href=data.redirect_url;
+            });
+        }catch(error){
+            saveStatus.textContent=error.message;
+            button.disabled=false;trigger.disabled=false;
+        }
+    };
     const reprocessModal=document.getElementById('reprocess-modal');
     document.getElementById('btn-reprocess')?.addEventListener('click',()=>reprocessModal.classList.add('is-open'));
     document.getElementById('cancel-reprocess').onclick=()=>reprocessModal.classList.remove('is-open');
     reprocessModal.addEventListener('click',event=>{if(event.target===reprocessModal)reprocessModal.classList.remove('is-open')});
-    let addingTextOverlay=false;
-    async function addOverlayAtPlayhead(){
-        if(addingTextOverlay)return;
+    reprocessModal.querySelectorAll('form').forEach(form=>form.addEventListener('submit',async event=>{
+        event.preventDefault();
+        const button=event.submitter||form.querySelector('button');
+        button.disabled=true;reprocessModal.classList.remove('is-open');
+        try{await withEditorBarrier(()=>form.submit())}
+        catch(error){saveStatus.textContent=error.message;button.disabled=false}
+    }));
+    function addOverlayAtPlayhead(){
         const duration=Number(timeline.sequence.duration_ms)||0;
         if(!duration){alert('Adicione um vídeo antes de inserir texto.');return}
         const start=Math.round(globalMs>=duration?Math.max(0,duration-5000):globalMs);
-        addingTextOverlay=true;
-        try{
-            await graphicCommand(null,{type:'TEXT',graphic_version:1,content:{text:'Seu texto aqui'},start_ms:start,end_ms:Math.min(duration,start+5000)});
-        }catch(error){alert(error.message)}finally{addingTextOverlay=false}
+        graphicCommand(null,{type:'TEXT',graphic_version:1,content:{text:'Seu texto aqui'},start_ms:start,end_ms:Math.min(duration,start+5000)}).catch(error=>{saveStatus.textContent=error.message});
     }
     function addBrollAtPlayhead(){
         if(!clipAt(globalMs)){alert('Adicione um vídeo à faixa principal primeiro.');return}
@@ -4678,7 +4947,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         position:()=>globalMs,
         pendingKey:'connect.pending-media.{{ project.public_id }}.{{ request.user.pk }}',
         insert:async(media,target,autoInsert=false)=>{
-            await editorPersistence.flush();
+            editorPersistence.flushScheduled();
             const data=await api(target==='layer'
                 ?'{% url "external_media_preview_layer_library" project.public_id %}'
                 :'{% url "external_media_project_preview_media" project.public_id %}',{
@@ -4689,7 +4958,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         uploadLayer:async file=>{
             const clip=clipAt(globalMs);
             if(!clip)throw new Error('Adicione um vídeo à faixa principal primeiro.');
-            await editorPersistence.flush();
+            editorPersistence.flushScheduled();
             const body=new FormData();
             body.append('file',file);
             body.append('duration_seconds','5');
@@ -4717,7 +4986,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const file=musicUploadInput.files?.[0];if(!file)return;
         musicSelectError.classList.add('hidden');musicUploadInput.disabled=true;musicUploadButton.classList.add('pointer-events-none','opacity-60');musicUploadButton.innerHTML='<i class="fas fa-spinner fa-spin"></i>Enviando…';
         try{
-            await editorPersistence.flush();
+            editorPersistence.flushScheduled();
             const body=new FormData();body.append('audio_file',file);
             const data=await api(musicPreviewUrl,body);
             if(data.music_track&&!musicTracks.some(track=>Number(track.id)===Number(data.music_track.id)))musicTracks.push(data.music_track);

@@ -13,10 +13,12 @@ const {chromium}=require(process.env.FILADELFIA_PLAYWRIGHT_MODULE||'playwright-c
    if(requests.length===1)await gate;
    return route.continue();
   });
-  await page.goto(url);const join=page.locator('.editor-music-transition');await join.waitFor();
+  await page.goto(url);const join=page.locator('.editor-music-transition');
+  const music=page.locator('.editor-track--music [data-clip-key]').first();await music.waitFor();
   await page.waitForFunction(()=>window.qaAudio.filter(audio=>audio.src.includes('/preview/music/')).every(audio=>audio.duration>0));
-  assert.equal((await join.textContent()).trim(),'+');
-  await join.click();await page.locator('[data-transition-type]').selectOption('CONSTANT_POWER');
+  assert.equal(await join.count(),0);
+  await music.click();await page.locator('[data-preview-adjustment="audio"]').click();
+  await page.locator('[data-transition-type]').selectOption('CONSTANT_POWER');
   await page.waitForFunction(()=>document.querySelector('.editor-music-transition')?.textContent.includes('2.00s'));
   await page.waitForFunction(()=>document.getElementById('editor-save-status').textContent==='Salvando alterações…');
   const input=page.locator('[data-transition-duration]');await input.fill('0.50');await input.dispatchEvent('input');
@@ -27,13 +29,13 @@ const {chromium}=require(process.env.FILADELFIA_PLAYWRIGHT_MODULE||'playwright-c
   assert.deepEqual(requests.at(-1).tracks.map(track=>[track.start_ms,track.end_ms]),[[0,5000],[5000,10000]]);
   await page.reload();await page.waitForFunction(()=>document.querySelector('.editor-music-transition')?.textContent.includes('0.50s'));
   await join.click();await page.locator('[data-transition-type]').selectOption('NONE');
-  await page.waitForFunction(()=>document.querySelector('.editor-music-transition')?.textContent.trim()==='+');
+  await page.waitForFunction(()=>!document.querySelector('.editor-music-transition'));
   await page.waitForFunction(()=>document.getElementById('editor-save-status').textContent==='Salvo');
   await page.locator('[data-history="undo"]').click();
   await page.waitForFunction(()=>document.querySelector('.editor-music-transition')?.textContent.includes('0.50s'));
   await page.waitForFunction(()=>!document.querySelector('.preview-shell').inert);
   await page.locator('[data-history="redo"]').click();
-  await page.waitForFunction(()=>document.querySelector('.editor-music-transition')?.textContent.trim()==='+');
+  await page.waitForFunction(()=>!document.querySelector('.editor-music-transition'));
   assert.deepEqual(errors,[]);
   console.log('PASS explicit join, immediate duration edits while save is delayed, serialized snapshots, reload, removal, undo/redo');
  }finally{await browser.close()}

@@ -323,6 +323,35 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
         TimelineRevisionService.create_video_split(self.project, self.member, 5000)
         self.browser_check('editor_framing.browser.cjs')
 
+    def test_video_blade_after_reload(self):
+        self.browser_check('editor_blade_regression.browser.cjs')
+
+    def test_linked_audio_blade_is_immediate_and_survives_reload(self):
+        from website.external_media.source_audio import compose_source_audio
+
+        revision = self.project.current_timeline_revision
+        timeline = revision.timeline
+        source_id = timeline['clips'][0]['asset_id']
+        for asset in timeline['assets']:
+            if asset['id'] == source_id:
+                asset['has_audio'] = True
+        for source in revision.source_manifest['sources']:
+            if source['id'] == source_id:
+                source.setdefault('metadata', {})['has_audio'] = True
+        compose_source_audio(timeline)
+        revision.timeline = timeline
+        revision.save(update_fields=['timeline', 'source_manifest'])
+        self.browser_check('editor_blade_regression.browser.cjs', {'FILADELFIA_QA_LINKED_AUDIO': '1'})
+
+    def test_editor_sync_recovers_ordered_caption_edits(self):
+        self.browser_check('editor_sync.browser.cjs')
+
+    def test_editor_sync_recovers_ordered_caption_edits_on_mobile(self):
+        self.browser_check('editor_sync.browser.cjs', {'FILADELFIA_QA_MOBILE': '1'})
+
+    def test_caption_cut_latency_benchmark(self):
+        self.browser_check('editor_sync.browser.cjs', {'FILADELFIA_SYNC_BENCHMARK': '1'})
+
     def test_optimistic_cut_deletion_and_retry(self):
         for point in (2000, 4000, 6000):
             TimelineRevisionService.create_video_split(self.project, self.member, point)

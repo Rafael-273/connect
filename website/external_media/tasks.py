@@ -6,7 +6,7 @@ from pathlib import Path
 from celery import shared_task
 from django.conf import settings
 from django.core.files import File
-from django.db import connection
+from django.db import connection, transaction
 from django.utils.text import slugify
 from django.utils import timezone
 
@@ -487,6 +487,7 @@ def export_premiere_project(self, export_id):
         'project__template_version__mastering_profile',
         'project__render_job__subtitle_style',
         'project__render_job__translated_subtitle_style',
+        'project__approved_timeline_revision',
     ).get(pk=export_id)
 
     def progress(status, percent, label):
@@ -495,6 +496,12 @@ def export_premiere_project(self, export_id):
         )
 
     try:
+        project = export.project
+        revision = project.approved_timeline_revision
+        if (project.preview_dirty or project.current_timeline_revision_id != project.approved_timeline_revision_id
+                or export.timeline_revision is not None and (revision is None or revision.revision != export.timeline_revision)):
+            raise ValueError('A revisão aprovada mudou antes da exportação. Solicite uma nova exportação.')
+        version = project.editorial_version
         export.status = ExternalMediaProjectExport.Status.PREPARING
         export.progress = 5
         export.current_step = 'Preparando exportação editável'
@@ -538,6 +545,8 @@ def export_premiere_project(self, export_id):
                     InternalTimelineBuilder(),
                     progress=progress,
                 )
+                if not ExternalMediaProject.objects.filter(pk=project.pk, editorial_version=version).exists():
+                    raise ValueError('A edição mudou durante a exportação. Solicite uma nova exportação.')
                 if archive_writer:
                     archive_writer.complete()
             except Exception:
@@ -559,10 +568,14 @@ def export_premiere_project(self, export_id):
         export.progress = 100
         export.current_step = 'Projeto editável pronto'
         export.finished_at = timezone.now()
-        export.save(update_fields=[
-            'archive', 'timeline_json', 'compatibility', 'validation_report', 'timeline_revision', 'status',
-            'progress', 'current_step', 'finished_at', 'update_at',
-        ])
+        with transaction.atomic():
+            current = ExternalMediaProject.objects.select_for_update().only('editorial_version').get(pk=project.pk)
+            if current.editorial_version != version:
+                raise ValueError('A edição mudou durante a exportação. Solicite uma nova exportação.')
+            export.save(update_fields=[
+                'archive', 'timeline_json', 'compatibility', 'validation_report', 'timeline_revision', 'status',
+                'progress', 'current_step', 'finished_at', 'update_at',
+            ])
     except Exception as exc:
         ExternalMediaProjectExport.objects.filter(pk=export_id).update(
             status=ExternalMediaProjectExport.Status.ERROR,

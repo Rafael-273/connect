@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection
 from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -59,6 +60,83 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_compact_split_can_be_retried_and_its_cues_are_addressable_before_reconciliation(self):
+        track = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
+        translation = SubtitleCue.objects.create(track=track, cue_index=self.cue.cue_index,
+                                                  start_ms=1000, end_ms=2000, text='One')
+        split = reverse('external_media_project_preview_subtitle', args=[self.project.public_id, self.cue.pk])
+        operation_id = uuid.uuid4()
+        headers = dict(HTTP_X_EDITOR_VERSION=str(self.base), HTTP_X_EDITOR_OPERATION=str(operation_id),
+                       HTTP_X_EDITOR_ACK='compact')
+        response = self.client.post(split, '{"split_at_ms":1500}', content_type='application/json', **headers)
+        self.assertEqual(response.status_code, 200, response.content)
+        ack = response.json()
+        self.assertNotIn('timeline', ack)
+        self.assertEqual(set(ack['created_cue_ids']), {str(self.cue.track_id), str(translation.track_id)})
+        alias = f'{split.rsplit("/", 2)[0]}/pending-{operation_id}-track-{track.pk}/'
+        update = self.client.post(alias, '{"text":"Edited"}', content_type='application/json',
+                                  HTTP_X_EDITOR_VERSION=str(ack['editorial_version']), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()))
+        self.assertEqual(update.status_code, 200, update.content)
+        updated = next(cue for cue in update.json()['timeline']['captions'] if cue['id'] == ack['created_cue_ids'][str(track.pk)])
+        self.assertEqual((updated['text'], updated['start_ms']), ('Edited', 1500))
+        retry = self.client.post(split, '{"split_at_ms":1500}', content_type='application/json', **headers)
+        self.assertEqual(retry.json(), ack)
+        delete = self.client.post(alias, '{"delete":true}', content_type='application/json',
+                                  HTTP_X_EDITOR_VERSION=str(update.json()['editorial_version']), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()))
+        self.assertEqual(delete.status_code, 200, delete.content)
+        self.project.refresh_from_db()
+        self.assertNotIn(updated['id'], [cue['id'] for cue in self.project.current_timeline_revision.timeline['captions']])
+        self.assertFalse(SubtitleCue.objects.filter(pk=updated['id']).exists())
+
+    def test_compact_ack_reduces_response_bytes_and_queries(self):
+        def split(cue, version, compact):
+            url = reverse('external_media_project_preview_subtitle', args=[self.project.public_id, cue.pk])
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.post(url, json.dumps({'split_at_ms': cue.start_ms + 500}),
+                                            content_type='application/json', HTTP_X_EDITOR_VERSION=str(version),
+                                            HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()), HTTP_X_EDITOR_ACK=compact)
+            self.assertEqual(response.status_code, 200, response.content)
+            return response, len(queries)
+
+        full, full_queries = split(self.cue, self.base, '')
+        compact, compact_queries = split(self.other, full.json()['editorial_version'], 'compact')
+        self.assertLess(compact_queries, full_queries)
+        self.assertLess(len(compact.content), len(full.content) / 2)
+        print(f'ACK full={full_queries} queries/{len(full.content)} bytes compact={compact_queries} queries/{len(compact.content)} bytes')
+
+    def test_caption_group_moves_atomically_across_its_previous_positions(self):
+        self.other.start_ms, self.other.end_ms = 2000, 3000
+        self.other.save(update_fields=['start_ms', 'end_ms'])
+        url = reverse('external_media_project_preview', args=[self.project.public_id]) + 'subtitles/move/'
+        body = {'move_group': [{'id':self.cue.pk, 'start_ms':2000, 'end_ms':3000},
+                               {'id':self.other.pk, 'start_ms':3000, 'end_ms':4000}]}
+        response = self.client.post(url, json.dumps(body), content_type='application/json',
+                                    HTTP_X_EDITOR_VERSION=str(self.base), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.cue.refresh_from_db()
+        self.other.refresh_from_db()
+        self.assertEqual((self.cue.start_ms, self.other.start_ms), (2000, 3000))
+        body['move_group'][1].update(start_ms=2500, end_ms=3500)
+        response = self.client.post(url, json.dumps(body), content_type='application/json',
+                                    HTTP_X_EDITOR_VERSION=str(response.json()['editorial_version']), HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()))
+        self.assertEqual(response.status_code, 400)
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.start_ms, 3000)
+
+    def test_premiere_rejects_stale_revision_and_pins_current_approval(self):
+        revision = TimelineRevisionService.approve(self.project, self.member)
+        self.project.refresh_from_db()
+        self.project.status = self.project.Status.FINISHED
+        self.project.save(update_fields=['status'])
+        url = reverse('external_media_project_export_premiere', args=[self.project.public_id])
+        with patch('website.views.external_media.enqueue_video_work', return_value='test-export') as enqueue:
+            self.client.post(url, {'editorial_version': self.project.editorial_version + 1})
+            enqueue.assert_not_called()
+            self.assertFalse(self.project.exports.exists())
+            self.client.post(url, {'editorial_version': self.project.editorial_version})
+            self.assertEqual(self.project.exports.get().timeline_revision, revision.revision)
+            enqueue.assert_called_once()
+
     def test_ambiguous_caption_is_flagged_until_it_is_edited(self):
         self.project.configuration = {
             **self.project.configuration,
