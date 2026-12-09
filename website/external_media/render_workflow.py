@@ -22,7 +22,7 @@ def enabled():
 VIDEO_OPERATIONS = {
     'take-analysis', 'project-run', 'project-render', 'project-preview', 'broll-preview', 'review-preview',
     'review-render', 'preview-artifact', 'timeline-thumbnail', 'timeline-review-proxy', 'legacy-prepare', 'legacy-render', 'mastering-analyze',
-    'mastering-render', 'premiere-export',
+    'mastering-render', 'premiere-export', 'stock-import', 'youtube-info', 'youtube-import',
 }
 
 
@@ -72,7 +72,7 @@ def enqueue_video_work(operation, primary_id, secondary_id=None):
             primary_id=str(primary_id))
         # A different subtitle review is a different payload and must never
         # be silently represented by the task for an older review.
-        if operation == 'review-render':
+        if operation in {'review-render', 'stock-import'}:
             existing_runs = existing_runs.filter(secondary_id=str(secondary_id) if secondary_id is not None else '')
         existing = existing_runs.filter(
             Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |

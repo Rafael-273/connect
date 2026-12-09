@@ -58,17 +58,15 @@ class RenderWorkflowDispatchTests(TransactionTestCase):
         proxy_celery.assert_not_called()
 
     @override_settings(RENDER_WORKFLOW_ENABLED=False)
-    def test_preview_caches_do_not_fallback_to_celery(self):
+    def test_preview_caches_use_celery_when_render_is_disabled(self):
         from website.external_media.preview_artifacts import PreviewArtifactService
         from website.external_media.thumbnails import TimelineThumbnailService
         with patch('website.external_media.tasks.create_preview_artifact.apply_async') as artifact_celery, \
              patch('website.external_media.tasks.create_timeline_thumbnail.apply_async') as thumbnail_celery:
-            with self.assertRaises(RenderWorkflowError):
-                PreviewArtifactService.enqueue(7, 'artifact-token')
-            with self.assertRaises(RenderWorkflowError):
-                TimelineThumbnailService.enqueue(8, 'thumbnail-token')
-        artifact_celery.assert_not_called()
-        thumbnail_celery.assert_not_called()
+            PreviewArtifactService.enqueue(7, 'artifact-token')
+            TimelineThumbnailService.enqueue(8, 'thumbnail-token')
+        artifact_celery.assert_called_once_with((7, 'artifact-token'), {})
+        thumbnail_celery.assert_called_once_with((8, 'thumbnail-token'), {})
 
     @override_settings(RENDER_WORKFLOW_ENABLED=True, USE_S3=True, RENDER_API_KEY='rnd_test',
                        RENDER_WORKFLOW_TASK='connect-video/process_video_work')

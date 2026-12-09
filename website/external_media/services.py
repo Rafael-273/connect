@@ -3843,6 +3843,7 @@ class ExternalMediaProjectPipeline:
                     OverlayRenderService(self.assembly.runner).apply(
                         input_path, workdir / f'project_master_overlays{suffix}.mp4',
                         items, canvas_width, canvas_height, workdir,
+                        sequence=(revision.timeline or {}).get('sequence') if revision else None,
                     ))
 
         def compose_depth(original, composition, rear_brolls, rear_overlays):
@@ -3889,6 +3890,12 @@ class ExternalMediaProjectPipeline:
                 if rear_brolls or rear_overlays:
                     final_path = compose_depth(final_path, composition, rear_brolls, rear_overlays)
         final_path = compose_overlays(compose_brolls(final_path, brolls), overlays)
+        all_brolls = list((revision.timeline if revision else {}).get('brolls') or [])
+        if any(item.get('enabled', True) and item.get('audio_gain', 0) > 0 for item in all_brolls):
+            final_path = apply_visual_pass(final_path, f'project-{project.public_id}-broll-audio', lambda input_path:
+                BrollRenderService(self.assembly.runner, self.storage).mix_audio(
+                    project, input_path, workdir / 'project_master_broll_audio.mp4', all_brolls, expected_duration_ms,
+                ))
         silent_mix = {'allow_silence': True} if getattr(project, 'is_free', False) else {}
         quality_report = self.quality.validate_media(
             final_path,

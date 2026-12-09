@@ -340,6 +340,12 @@ RENDER_WORKFLOW_COMPUTE_PLAN = os.getenv('RENDER_WORKFLOW_COMPUTE_PLAN', '')
 RENDER_WORKFLOW_CODE_VERSION = os.getenv('RENDER_WORKFLOW_CODE_VERSION', '')
 FFMPEG_BINARY = os.getenv('FFMPEG_BINARY', 'ffmpeg')
 FFPROBE_BINARY = os.getenv('FFPROBE_BINARY', 'ffprobe')
+YOUTUBE_AUDIO_MAX_MB = max(1, int(os.getenv('YOUTUBE_AUDIO_MAX_MB', '200')))
+YOUTUBE_AUDIO_MAX_SECONDS = max(1, int(os.getenv('YOUTUBE_AUDIO_MAX_SECONDS', '1800')))
+JAMENDO_CLIENT_ID = os.getenv('JAMENDO_CLIENT_ID', '')
+OPENVERSE_AUDIO_ENABLED = os.getenv('OPENVERSE_AUDIO_ENABLED', 'true').lower() in {'1', 'true', 'yes'}
+FREESOUND_API_KEY = os.getenv('FREESOUND_API_KEY', '')
+FREESOUND_CLIENT_ID = os.getenv('FREESOUND_CLIENT_ID', '')
 
 # Garante que os diretórios de mídia existam
 os.makedirs(os.path.join(MEDIA_ROOT, 'avatars'), exist_ok=True)
@@ -510,3 +516,29 @@ PAID_STRATEGY_MODEL = os.getenv('PAID_STRATEGY_MODEL', PAID_RESEARCH_MODEL)
 PAID_CREATIVE_MODEL = os.getenv('PAID_CREATIVE_MODEL', PAID_STRATEGY_MODEL)
 PAID_RESEARCH_DAILY_LIMIT = max(0, int(os.getenv('PAID_RESEARCH_DAILY_LIMIT', '20')))
 PAID_RESEARCH_MONTHLY_LIMIT_USD = os.getenv('PAID_RESEARCH_MONTHLY_LIMIT_USD', '25')
+
+GOOGLE_FONTS_API_KEY = os.getenv('GOOGLE_FONTS_API_KEY', '')
+
+# Stock search cache is isolated from unrelated application caches.
+STOCK_MEDIA_CACHE_URL = os.getenv('STOCK_MEDIA_CACHE_URL') or REDIS_URL or ''
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'stock_media': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache' if STOCK_MEDIA_CACHE_URL else 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': STOCK_MEDIA_CACHE_URL or 'editor-stock-media',
+        'KEY_PREFIX': 'filadelfia-stock',
+        'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2} if STOCK_MEDIA_CACHE_URL else {'MAX_ENTRIES': 4000},
+    },
+}
+PIXABAY_API_KEY = os.getenv('PIXABAY_API_KEY', '')
+COVERR_API_KEY = os.getenv('COVERR_API_KEY', '')
+PEXELS_API_KEY = os.getenv('PEXELS_API_KEY', '')
+PIXABAY_ENABLED = os.getenv('PIXABAY_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+COVERR_ENABLED = os.getenv('COVERR_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+PEXELS_ENABLED = os.getenv('PEXELS_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+
+OPENVERSE_CLIENT_ID = os.getenv('OPENVERSE_CLIENT_ID', '')
+OPENVERSE_CLIENT_SECRET = os.getenv('OPENVERSE_CLIENT_SECRET', '')
+JAMENDO_AUDIO_ENABLED = os.getenv('JAMENDO_AUDIO_ENABLED', 'true').lower() in {'1', 'true', 'yes'}
+FREESOUND_AUDIO_ENABLED = os.getenv('FREESOUND_AUDIO_ENABLED', 'true').lower() in {'1', 'true', 'yes'}
+AUDIO_CATALOG_TOKEN_KEY = os.getenv('AUDIO_CATALOG_TOKEN_KEY', '')

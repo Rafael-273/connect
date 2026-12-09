@@ -6,6 +6,8 @@ import signal
 import re
 import subprocess
 import time
+from tempfile import TemporaryFile
+from threading import Event, Thread
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -18,6 +20,49 @@ logger = logging.getLogger(__name__)
 
 
 class FFmpegRunner:
+    def write_frames(self, command, frames):
+        """Stream generated raw video to FFmpeg with the workflow's cancel and timeout rules."""
+        deadline = time.monotonic() + settings.EXTERNAL_MEDIA_FFMPEG_TIMEOUT
+        cancel_event = getattr(self, 'cancel_event', None)
+        if cancel_event is not None and cancel_event.is_set():
+            raise ExternalMediaError('Processamento interrompido: reserva do proxy indisponível.')
+        done = Event()
+        with TemporaryFile() as stderr:
+            try:
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr)
+            except FileNotFoundError as exc:
+                raise ExternalMediaError('FFmpeg não está instalado no worker.') from exc
+
+            def watch():
+                while not done.wait(.25):
+                    if time.monotonic() >= deadline or cancel_event is not None and cancel_event.is_set():
+                        process.kill()
+                        return
+
+            watcher = Thread(target=watch, daemon=True)
+            watcher.start()
+            try:
+                try:
+                    with process.stdin:
+                        for frame in frames:
+                            process.stdin.write(frame)
+                except BrokenPipeError:
+                    pass
+                if process.wait():
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise ExternalMediaError('Processamento interrompido: reserva do proxy indisponível.')
+                    if time.monotonic() >= deadline:
+                        raise ExternalMediaError('Tempo limite ao gerar a camada transparente de texto.')
+                    stderr.seek(0)
+                    details = self._failure_detail(stderr.read().decode(errors='replace'))
+                    raise ExternalMediaError(f'Falha ao gerar a camada transparente de texto. {details}')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                done.set()
+                watcher.join()
+
     @staticmethod
     def filter_graph_args(filters, script_path):
         graph = ';'.join(filters)

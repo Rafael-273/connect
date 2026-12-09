@@ -1,0 +1,34 @@
+<div data-media-panel="stock" hidden>
+    <form>
+        <div class="editor-stock-search">
+            <div class="editor-stock-search__input"><input type="search" name="q" aria-label="Pesquisar mídias externas" placeholder="Buscar vídeos e imagens..." maxlength="100" class="preview-input" autocomplete="off"></div>
+            <button class="media-btn media-primary" type="submit" aria-label="Buscar"><i class="fas fa-magnifying-glass" aria-hidden="true"></i></button>
+        </div>
+        <details class="editor-stock-filters">
+            <summary><i class="fas fa-filter" aria-hidden="true"></i><span>Filtros</span><span data-stock-filter-count hidden></span></summary>
+            <div class="editor-stock-filter-panel">
+              <div class="editor-stock-filter-title">Filtros</div>
+              <div class="editor-stock-filter-fields">
+                <label>Fornecedor<select name="provider" class="preview-input"><option value="">Todos os fornecedores</option></select></label>
+                <label>Tipo<select aria-label="Tipo" name="kind" class="preview-input"><option value="video">Vídeo</option><option value="image">Imagem</option></select></label>
+                <label>Orientação<select name="orientation" class="preview-input"><option value="">Todas</option><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="square">Quadrada</option></select></label>
+                <label>Resolução mínima<select name="resolution" class="preview-input"><option value="">Qualquer</option><option value="720">720p</option><option value="1080">1080p</option><option value="2160">2160p</option></select></label>
+                <label>Duração mínima (s)<input name="min_seconds" type="number" min="0" max="3600" class="preview-input"></label>
+                <label>Duração máxima (s)<input name="max_seconds" type="number" min="0" max="3600" class="preview-input"></label>
+              </div>
+              <div class="editor-stock-filter-actions">
+                <button type="button" class="editor-stock-clear" data-stock-clear>Limpar</button>
+                <button type="button" class="media-btn media-primary" data-stock-apply>Aplicar</button>
+              </div>
+            </div>
+        </details>
+    </form>
+    <div class="editor-stock-attribution" data-stock-attribution>
+        <a data-provider="pixabay" hidden href="https://pixabay.com/" target="_blank" rel="noopener noreferrer">Pixabay</a>
+        <a data-provider="coverr" hidden href="https://coverr.co/" target="_blank" rel="noopener noreferrer"><img loading="lazy" referrerpolicy="no-referrer" src="https://storage.googleapis.com/coverr-public/logos/logo-white.svg" alt="Coverr"></a>
+        <a data-provider="pexels" hidden href="https://www.pexels.com/" target="_blank" rel="noopener noreferrer">Mídias fornecidas por Pexels</a>
+    </div>
+    <p class="editor-media-library__status" role="status" data-stock-message></p>
+    <div class="editor-stock-results" data-stock-results></div>
+    <button type="button" class="media-btn media-muted" data-stock-more hidden>Carregar mais</button>
+</div>

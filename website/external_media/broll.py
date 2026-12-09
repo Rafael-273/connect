@@ -497,6 +497,62 @@ class BrollRenderService:
         self.runner = runner or FFmpegRunner()
         self.storage = storage
 
+    def mix_audio(self, project, master, output, decisions, duration_ms):
+        """Mix only layers explicitly unmuted by the editor."""
+        choices = [item for item in decisions if item.get('enabled', True) and item.get('audio_gain', 0) > 0
+                   and item.get('end_ms', 0) > item.get('start_ms', 0)]
+        if not choices:
+            return master
+        ids = {item['asset_id'] for item in choices}
+        assets = {str(asset.public_id): asset for asset in project.broll_assets.filter(
+            public_id__in=ids, is_enabled=True, media_type=ProjectBrollAsset.MediaType.VIDEO,
+        )}
+        if not assets:
+            return master
+        command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(master)]
+        by_layer = {}
+        for key, asset in assets.items():
+            value = self.storage.ffmpeg_input(asset.file) if self.storage else asset.file.path
+            if self._contains_audio(value):
+                by_layer[key] = len(by_layer) + 1
+                command.extend(['-stream_loop', '-1', '-i', FFmpegRunner.input_arg(value)])
+        inputs = [item for item in choices if item['asset_id'] in by_layer]
+        if not inputs:
+            return master
+        duration = max(.001, duration_ms / 1000)
+        filters, labels, split = [], [], {}
+        for index, item in enumerate(inputs):
+            stream = by_layer[item['asset_id']]
+            label = f'[layer_audio_input_{index}]'
+            split.setdefault(stream, []).append(label)
+            name = f'[layer_audio_{index}]'
+            labels.append(name)
+            length = (item['end_ms'] - item['start_ms']) / 1000
+            source_start = max(0, item.get('source_in_ms', 0) / 1000)
+            gain = max(0, min(1, float(item['audio_gain'])))
+            filters.append(
+                f'{label}atrim=start={source_start}:duration={length},asetpts=PTS-STARTPTS,'
+                f'aformat=sample_rates=48000:channel_layouts=stereo,volume={gain},'
+                f'adelay={item["start_ms"]}:all=1{name}'
+            )
+        filters = [f'[{stream}:a]asplit={len(branches)}{"".join(branches)}' for stream, branches in split.items()] + filters
+        if self._contains_audio(master):
+            labels.insert(0, '[0:a:0]')
+        filters.append(
+            f'{"".join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0,'
+            f'alimiter=limit=.98:level=0:latency=1,apad,atrim=duration={duration}[mix]'
+        )
+        command.extend(FFmpegRunner.filter_graph_args(filters, Path(output).with_suffix('.filters')))
+        command.extend(['-map', '0:v:0', '-map', '[mix]', '-t', str(duration), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', str(output)])
+        self.runner.run(command)
+        return output
+
+    def _contains_audio(self, source):
+        return bool(self.runner.run([
+            settings.FFPROBE_BINARY, '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+            'stream=codec_type', '-of', 'csv=p=0', FFmpegRunner.input_arg(source),
+        ]).strip())
+
     def apply(self, project, video_path, output_path, decisions, width, height, duration_ms=None):
         project_ref = getattr(project, 'public_id', None) or getattr(project, 'pk', '?')
         decisions = [item for item in decisions if item.get('enabled', True) and item.get('end_ms', 0) > item.get('start_ms', 0)]
@@ -859,9 +915,30 @@ class BrollRenderService:
             and str((item.get('motion') or {}).get('type', 'NONE')).upper() != 'NONE'
         )
         modern = 'transitions' in item
+        animated = bool(item.get('transform_keyframes'))
+        base_opacity = None
         expanded_framing = mode == 'FULLSCREEN' and transform.get('framing_version') == 2
         base_scale = None
-        if modern and mode == 'FULLSCREEN':
+        if animated:
+            from .broll_keyframes import expression
+
+            zoom = expression(item, 'scale', 't', segment_start_ms)
+            base_opacity = f"clip({expression(item, 'opacity', 'T', segment_start_ms)},0,1)"
+            chain.extend([f'trim=start={source_in}:duration={segment_duration}', 'setpts=PTS-STARTPTS'])
+            if mode == 'FULLSCREEN':
+                x = expression(item, 'x', 't', segment_start_ms)
+                y = expression(item, 'y', 't', segment_start_ms)
+                chain.extend([
+                    f"scale=w='ceil({width}*clip({zoom},1,2)/2)*2':h='ceil({height}*clip({zoom},1,2)/2)*2':"
+                    "force_original_aspect_ratio=increase:eval=frame:flags=lanczos",
+                    f"crop={width}:{height}:x='(iw-ow)*clip({x},0,1)':y='(ih-oh)*clip({y},0,1)',setsar=1",
+                ])
+            else:
+                chain.append(f'scale={width}:-2')
+                # Transparency filters need constant input dimensions. Scale
+                # the prepared sprite only after opacity and masks are applied.
+                base_scale = f'clip({zoom},{max(.08, 80 / width)},2)'
+        elif modern and mode == 'FULLSCREEN':
             zoom = min(2, max(1, float(transform.get('scale') or 1)))
             scaled_width = max(2, round(width * zoom / 2) * 2) if expanded_framing else width
             scaled_height = max(2, round(height * zoom / 2) * 2) if expanded_framing else height
@@ -936,11 +1013,20 @@ class BrollRenderService:
             else:
                 target_w = max(80, round(width * min(2, max(.08, float(transform.get('scale') or .28)))))
                 chain.append(f'scale={target_w}:-2')
+        if animated and mode == 'FULLSCREEN':
+            motion = item.get('motion') or {}
+            if motion.get('type') in ('ZOOM_IN', 'ZOOM_OUT'):
+                progress = f'clip((t+{(segment_start_ms-item_start_ms)/1000})/{item_duration},0,1)'
+                if motion['type'] == 'ZOOM_OUT':
+                    progress = f'(1-{progress})'
+                initial = float(motion.get('from_scale') or 1)
+                final = float(motion.get('to_scale') or 1.06)
+                base_scale = f'({initial}+({final-initial})*{progress})'
         if modern:
             transition = TransitionFilters(item, item_start_ms, item_end_ms, segment_start_ms, width / 1920,
                                            segment_end_ms=segment_end_ms, base=transform)
-            if transition.effects or transition.rotation or transition.opacity != 1 or base_scale is not None:
-                return transition.prepare(input_label, output_label, chain, base_scale=base_scale)
+            if transition.effects or transition.rotation or transition.opacity != 1 or base_scale is not None or base_opacity is not None:
+                return transition.prepare(input_label, output_label, chain, base_scale=base_scale, base_opacity=base_opacity)
             return f'{input_label}{",".join(chain + ["format=rgba"])}{output_label}'
         scale_factor = '1'
         if starts_here and entry_type == 'SCALE':
@@ -979,6 +1065,11 @@ class BrollRenderService:
             x = f'{float(transform.get("x", .82))}*W-w/2'
             y = f'{float(transform.get("y", .78))}*H-h/2'
         if 'transitions' in item:
+            if mode == 'OVERLAY' and item.get('transform_keyframes'):
+                from .broll_keyframes import expression
+
+                x = f"({expression(item, 'x', 't', segment_start_ms)})*W-w/2"
+                y = f"({expression(item, 'y', 't', segment_start_ms)})*H-h/2"
             if mode == 'FULLSCREEN':
                 x, y = '(W-w)/2', '(H-h)/2'
             motion = (item.get('motion') or {}).get('type')

@@ -305,6 +305,14 @@ from website.views.media_segmentation import (
     SegmentationEditView, SegmentationMaskView, SegmentationRequestView, SegmentationStatusView,
 )
 
+from .views.graphic_library import (
+    GraphicFontAssetView, GraphicFontsView, GraphicPresetsView, GraphicPresetThumbnailView,
+)
+
+from .views.stock_media import EditorLayerLibraryView, StockImportView, StockPreviewView, StockSearchView
+from .views.youtube_audio import YouTubeAudioView
+from .views.audio_catalog import AudioCatalogImportView, AudioCatalogSearchView
+
 urlpatterns = [
     path('media/secretaria/trafego-pago/', include('website.views.paid_traffic')),
     path('media/secretaria/', MediaSecretariatHome.as_view(), name='media_secretariat'),
@@ -426,11 +434,18 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/preview/narrations/timeline/', NarrationTimelineView.as_view(), name='external_media_narration_timeline'),
     path('member/media/projects/<uuid:public_id>/preview/narrations/<uuid:narration_id>/audio/', NarrationAudioView.as_view(), name='external_media_narration_audio'),
     path('member/media/projects/<uuid:public_id>/preview/music/', ExternalMediaProjectPreviewMusicView.as_view(), name='external_media_project_preview_music'),
+    path('member/media/projects/<uuid:public_id>/preview/music/youtube/', YouTubeAudioView.as_view(), name='external_media_youtube_audio'),
+    path('member/media/projects/<uuid:public_id>/preview/music/catalog/', AudioCatalogSearchView.as_view(), name='external_media_audio_catalog'),
+    path('member/media/projects/<uuid:public_id>/preview/music/catalog/imports/', AudioCatalogImportView.as_view(), name='external_media_audio_catalog_imports'),
     path('member/media/projects/<uuid:public_id>/preview/decisions/<str:decision_id>/', ExternalMediaProjectPreviewDecisionView.as_view(), name='external_media_project_preview_decision'),
     path('member/media/projects/<uuid:public_id>/preview/noise/apply-all/', ExternalMediaProjectPreviewApplyAllNoiseView.as_view(), name='external_media_project_preview_noise_apply_all'),
     path('member/media/projects/<uuid:public_id>/preview/cameras/', ExternalMediaProjectPreviewCameraView.as_view(), name='external_media_project_preview_camera'),
     path('member/media/projects/<uuid:public_id>/preview/cuts/', ExternalMediaProjectPreviewCutView.as_view(), name='external_media_project_preview_cut_create'),
     path('member/media/projects/<uuid:public_id>/preview/video-splits/', ExternalMediaProjectPreviewVideoSplitView.as_view(), name='external_media_project_preview_video_split'),
+    path('member/media/projects/<uuid:public_id>/preview/stock/', StockSearchView.as_view(), name='external_media_stock_search'),
+    path('member/media/projects/<uuid:public_id>/preview/stock/play/', StockPreviewView.as_view(), name='external_media_stock_preview'),
+    path('member/media/projects/<uuid:public_id>/preview/stock/imports/', StockImportView.as_view(), name='external_media_stock_import'),
+    path('member/media/projects/<uuid:public_id>/preview/media/layers/', EditorLayerLibraryView.as_view(), name='external_media_preview_layer_library'),
     path('member/media/projects/<uuid:public_id>/preview/media/', ExternalMediaProjectPreviewMediaView.as_view(), name='external_media_project_preview_media'),
     path('member/media/projects/<uuid:public_id>/preview/video-trim/', ExternalMediaProjectPreviewVideoTrimView.as_view(), name='external_media_project_preview_video_trim'),
     path('member/media/projects/<uuid:public_id>/preview/video-move/', ExternalMediaProjectPreviewVideoMoveView.as_view(), name='external_media_project_preview_video_move'),
@@ -440,6 +455,10 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/preview/subtitles/new/', ExternalMediaProjectPreviewSubtitleCreateView.as_view(), name='external_media_project_preview_subtitle_create'),
     path('member/media/projects/<uuid:public_id>/preview/transforms/<str:decision_id>/', ExternalMediaProjectPreviewTransformView.as_view(), name='external_media_project_preview_transform'),
     path('member/media/projects/<uuid:public_id>/preview/colors/<str:source_id>/', ExternalMediaProjectPreviewColorView.as_view(), name='external_media_project_preview_color'),
+    path('member/media/graphics/fonts/', GraphicFontsView.as_view(), name='external_media_graphic_fonts'),
+    path('member/media/graphics/fonts/<slug:face_id>/', GraphicFontAssetView.as_view(), name='external_media_graphic_font'),
+    path('member/media/graphics/presets/', GraphicPresetsView.as_view(), name='external_media_graphic_presets'),
+    path('member/media/graphics/presets/<int:preset_id>/thumbnail.png', GraphicPresetThumbnailView.as_view(), name='external_media_graphic_preset_thumbnail'),
     path('member/media/projects/<uuid:public_id>/preview/overlays/new/', ExternalMediaProjectPreviewOverlayView.as_view(), name='external_media_project_preview_overlay_create'),
     path('member/media/projects/<uuid:public_id>/preview/overlays/<str:overlay_id>/', ExternalMediaProjectPreviewOverlayView.as_view(), name='external_media_project_preview_overlay'),
     path('member/media/projects/<uuid:public_id>/preview/overlays/<str:overlay_id>/asset.png', ExternalMediaProjectPreviewOverlayAssetView.as_view(), name='external_media_project_preview_overlay_asset'),

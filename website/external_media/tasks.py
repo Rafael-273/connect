@@ -612,3 +612,17 @@ def recover_render_dispatches(run_id=None):
 def evaluate_processing_alerts():
     from website.processing_costs.alerts import evaluate_alerts
     return evaluate_alerts()
+
+
+
+@shared_task(name='external_media.import_stock_media', soft_time_limit=6600, time_limit=6900)
+def import_stock_media(job_id, attempt=1):
+    from .stock.imports import run_import
+
+    run_import(job_id, int(attempt))
+
+
+@shared_task(name='external_media.youtube_audio', soft_time_limit=600, time_limit=660)
+def youtube_audio(job_id, phase):
+    from .youtube_import import run
+    run(job_id, phase)

@@ -880,7 +880,7 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
         def remember(field_file):
             # Shared derivatives have an independent lifetime and may be
             # referenced by another project; never delete them here.
-            if field_file and field_file.name and field_file.name.startswith('external_media/shared-proxies/'):
+            if field_file and field_file.name and field_file.name.startswith(('external_media/shared-proxies/', 'external_media/shared-stock/')):
                 return
             if field_file and field_file.name:
                 files.append((field_file.storage, field_file.name))
@@ -1796,7 +1796,8 @@ class ExternalMediaProjectMediaDeleteView(ExternalMediaRequiredMixin, View):
             ProjectBlockMedia, pk=media_id, project__public_id=public_id,
             project__status=ExternalMediaProject.Status.DRAFT,
         )
-        item.file.delete(save=False)
+        if not item.file.name.startswith('external_media/shared-stock/'):
+            item.file.delete(save=False)
         item.delete()
         messages.success(request, 'Vídeo removido do bloco.')
         return redirect('external_media_project_detail', public_id=public_id)
@@ -1916,7 +1917,8 @@ class ExternalMediaProjectBrollDeleteView(ExternalMediaRequiredMixin, View):
             project__status=ExternalMediaProject.Status.DRAFT,
         )
         project = asset.project
-        asset.file.delete(save=False)
+        if not asset.file.name.startswith('external_media/shared-stock/'):
+            asset.file.delete(save=False)
         if not asset.preview_file.name.startswith('external_media/shared-proxies/'):
             asset.preview_file.delete(save=False)
         asset.delete()
@@ -2430,9 +2432,11 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
         timeline['review_proxy_status'] = 'SOURCE'
         timeline = preview_timeline_with_music(project, timeline)
         hydrate_person_cutouts(project, timeline)
+        from ..external_media.stock.providers import configured
+
         return render(request, 'member/external_media/preview.html', self.media_context(
             project=project, revision=revision, session=session, timeline=timeline,
-            use_s3=settings.USE_S3,
+            use_s3=settings.USE_S3, stock_media_enabled=bool(configured()),
             person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
             person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
@@ -2895,6 +2899,15 @@ class ExternalMediaProjectPreviewMediaView(ExternalMediaRequiredMixin, PreviewMu
             return JsonResponse({'error': 'O projeto não está disponível para edição.'}, status=409)
         try:
             payload = json.loads(request.body or '{}')
+            if payload.get('auto_insert'):
+                current = project.current_timeline_revision
+                manifest = current.source_manifest if current else {}
+                active = {str(clip.get('asset_id')) for clip in (current.timeline.get('clips', []) if current else [])}
+                if any(str(source.get('source_reference')) == str(payload.get('media_id'))
+                       and str(source.get('id')) in active
+                       for source in manifest.get('sources', [])
+                       if source.get('kind') in {'upload', 'custom_upload', 'project_upload'}):
+                    return preview_revision_response(project, self.member, current)
             revision = TimelineRevisionService.insert_video(
                 project, self.member, payload.get('media_id'), payload.get('start_ms'),
                 payload.get('end_ms'), payload.get('before'),
@@ -3098,11 +3111,13 @@ class ExternalMediaProjectOverlayDataView(ExternalMediaRequiredMixin, View):
 class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
     def post(self, request, public_id, overlay_id=None):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
-        payload = json.loads(request.body or '{}')
+        from .graphic_library import graphic_payload
+
         create = overlay_id is None
         if create:
             overlay_id = f'manual-{uuid.uuid4()}'
         try:
+            payload = graphic_payload(request)
             preset_code = payload.get('preset')
             if preset_code:
                 preset = OverlayPreset.objects.filter(code=preset_code, is_active=True).first()
@@ -3112,7 +3127,7 @@ class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, Preview
                 payload['style'] = {**preset.style, **(payload.get('style') or {})}
                 payload['position'] = {**preset.position, **(payload.get('position') or {})}
                 payload['animation'] = {**preset.animation, **(payload.get('animation') or {})}
-            if create:
+            if create and not (payload.get('graphic_version') or payload.get('graphic_action')):
                 payload['content'] = OverlayTimelineService.validate_content(
                     str(payload.get('type') or 'TEXT').upper(), {}, payload.get('content') or {},
                 )
@@ -3122,30 +3137,67 @@ class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, Preview
                     (item for item in ((current.timeline if current else {}).get('overlays') or []) if item.get('id') == overlay_id),
                     None,
                 )
-                if target and 'content' in payload:
+                if target and not target.get('graphic_version') and 'content' in payload:
                     payload['content'] = OverlayTimelineService.validate_content(
                         target.get('type'), target.get('content_schema') or {}, {**(target.get('content') or {}), **payload['content']},
                         target.get('image_storage_name'),
                     )
-            revision = TimelineRevisionService.mutate_overlay(
+            revision, selection_id = TimelineRevisionService.mutate_overlay(
                 project, self.member, overlay_id, payload,
-                create=create, delete=bool(payload.get('delete')),
+                create=create, delete=bool(payload.get('delete')), return_overlay=True,
             )
-        except ValueError as exc:
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        return preview_revision_response(project, self.member, revision, overlay_id=overlay_id)
+        return preview_revision_response(project, self.member, revision, overlay_id=selection_id)
 
 
 class ExternalMediaProjectPreviewOverlayAssetView(ExternalMediaRequiredMixin, View):
     def get(self, request, public_id, overlay_id):
+        return self.asset(request, public_id, overlay_id)
+
+    def post(self, request, public_id, overlay_id):
+        return self.asset(request, public_id, overlay_id, draft=True)
+
+    def asset(self, request, public_id, overlay_id, *, draft=False):
+        from ..external_media.text_composition import clean_style, is_graphic, TRANSFORMS
+        from ..external_media.text_raster import raster_key, text_png
+        from ..external_media.transitions import number
+        from .graphic_library import cached_response, graphic_payload
+
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         revision = project.current_timeline_revision or TimelineRevisionService.ensure_initial(project, self.member)
-        overlay = next(
-            (item for item in (revision.timeline.get('overlays') or []) if item.get('id') == overlay_id),
-            None,
-        )
-        if not overlay:
+        requested_revision = request.GET.get('r', '')
+        if not draft and requested_revision.isdecimal() and len(requested_revision) <= 10:
+            number_requested = int(requested_revision)
+            if number_requested < 2 ** 31 and number_requested != revision.revision:
+                revision = get_object_or_404(project.timeline_revisions, revision=number_requested)
+        overlay = next((item for item in revision.timeline.get('overlays', []) if item['id'] == overlay_id), None)
+        if not overlay or overlay['type'] == 'TEXT_GROUP':
             raise Http404('Overlay não encontrado.')
+        if is_graphic(overlay):
+            width = revision.timeline['sequence']['width']
+            height = revision.timeline['sequence']['height']
+            if draft:
+                try:
+                    payload = graphic_payload(request)
+                    overlay = {**overlay, 'content': {'text': str(payload.get('text', ''))[:2048]},
+                               'style': clean_style(payload.get('style'), active_font=False),
+                               'position': dict(overlay['position'])}
+                    for key in ('box_width', 'box_height'):
+                        value = payload.get(key)
+                        if value is None:
+                            overlay['position'].pop(key, None)
+                        else:
+                            overlay['position'][key] = number(value, *TRANSFORMS[key])
+                except (ValueError, TypeError) as error:
+                    return JsonResponse({'error': str(error)}, status=400)
+            key = raster_key(overlay)
+            if draft:
+                return HttpResponse(text_png(key, min(width, height)), content_type='image/png')
+            return cached_response(request, f'v1:{width}:{height}:{key}', 'image/png',
+                                   lambda: text_png(key, min(width, height)), immutable=bool(requested_revision))
+        if draft:
+            raise Http404('Texto editável não encontrado.')
         width = project.editor_settings.preset.width or 1920
         height = project.editor_settings.preset.height or 1080
         with TemporaryDirectory(prefix='connect-overlay-preview-') as temp:

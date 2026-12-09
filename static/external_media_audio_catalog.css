@@ -1,0 +1,42 @@
+#music-panel-catalog { min-width: 0; padding-top: .35rem; }
+#music-panel-catalog .audio-search-bar { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem auto; gap: .5rem; align-items: start; }
+#music-panel-catalog .audio-search-input { height: 2.75rem; min-width: 0; padding: 0 .85rem; border: 1px solid #cdd3dc; border-radius: .6rem; background: #fff; }
+#music-panel-catalog .audio-search-input:focus-within { border-color: #e46360; box-shadow: 0 0 0 2px rgba(228,99,96,.18); }
+#music-panel-catalog .audio-search-input input { width: 100%; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: #303b4d; font-size: .85rem; box-shadow: none; }
+#music-panel-catalog .audio-search-input input::placeholder { color: #99a3b3; opacity: 1; }
+#music-panel-catalog .audio-search-button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: .6rem; background: #c90000; color: white; cursor: pointer; }
+#music-panel-catalog .audio-search-button:hover { background: #aa0000; }
+#music-panel-catalog .audio-filters { position: relative; }
+#music-panel-catalog .audio-filters summary { display: flex; align-items: center; justify-content: center; gap: .5rem; height: 2.75rem; padding: 0 .9rem; border: 1px solid #414a58; border-radius: .6rem; background: #1c222c; color: #e2e7ef; font-size: .8rem; list-style: none; cursor: pointer; }
+#music-panel-catalog .audio-filters summary::-webkit-details-marker { display: none; }
+#music-panel-catalog .audio-filters[open] summary, #music-panel-catalog .audio-filters summary:hover { background: #29313d; }
+#music-panel-catalog .audio-filter-count:not([hidden]) { display: grid; place-items: center; min-width: 1.15rem; height: 1.15rem; border-radius: 1rem; background: #be3636; color: white; font-size: .65rem; }
+#music-panel-catalog .audio-filter-panel { position: absolute; z-index: 20; top: calc(100% + .6rem); right: 0; width: min(23rem, calc(100vw - 3rem)); padding: 1.1rem; box-sizing: border-box; border: 1px solid #3b4452; border-radius: .8rem; background: #1b2029; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+#music-panel-catalog .audio-filter-fields { display: grid; gap: .8rem; margin: .85rem 0 1rem; }
+#music-panel-catalog .audio-filter-fields label { display: grid; gap: .35rem; color: #aeb8c6; font-size: .75rem; font-weight: 600; }
+#music-panel-catalog .audio-filter-fields select { width: 100%; height: 2.55rem; padding: .35rem .55rem; border: 1px solid #424c5b; border-radius: .45rem; background: #10141c; color: #f1f4f8; color-scheme: dark; font-size: .8rem; }
+#music-panel-catalog .audio-filter-actions { display: flex; gap: .65rem; padding-top: .9rem; border-top: 1px solid #343c49; }
+#music-panel-catalog .audio-filter-actions button { flex: 1; justify-content: center; min-height: 2.55rem; border-radius: .5rem; font-size: .8rem; }
+#music-panel-catalog .audio-filter-actions [data-audio-clear] { border: 0; background: transparent; color: #cbd3df; cursor: pointer; }
+#music-panel-catalog .audio-filter-actions [data-audio-clear]:hover { background: #2a313d; }
+#music-panel-catalog .audio-categories { display: flex; gap: .4rem; margin: .8rem 0 .3rem; padding: 0 0 .45rem; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #515b6b transparent; }
+#music-panel-catalog .audio-categories button { flex: none; min-height: 0; padding: .35rem .65rem; border: 1px solid #3d4655; border-radius: 1rem; background: #1c222c; color: #c5ceda; font-size: .72rem; cursor: pointer; }
+#music-panel-catalog .audio-categories button:hover, #music-panel-catalog .audio-categories button.is-active { border-color: #ed5551; background: #382126; color: #fff; }
+#music-panel-catalog [data-audio-results] { max-height: min(42vh, 24rem); gap: .6rem; margin: .6rem 0; scrollbar-width: thin; scrollbar-color: #515b6b transparent; }
+#music-panel-catalog .audio-result { min-width: 0; padding: .8rem; border: 1px solid #303846; border-radius: .7rem; background: #181d26; color: #f1f4f8; }
+#music-panel-catalog .audio-result strong { display: block; overflow-wrap: anywhere; font-size: .85rem; line-height: 1.35; }
+#music-panel-catalog .audio-result small { display: block; margin-top: .25rem; color: #aab3c1; font-size: .72rem; }
+#music-panel-catalog .audio-result footer { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .65rem; }
+#music-panel-catalog .audio-result footer button, #music-panel-catalog .audio-confirm button, #music-panel-catalog [data-audio-more], #music-panel-catalog [data-audio-retry] { min-height: 2.2rem; padding: .4rem .7rem; border: 1px solid #414a58; border-radius: .5rem; background: #222a36; color: #e5ebf2; font-size: .75rem; box-shadow: none; }
+#music-panel-catalog .audio-result footer button:hover:not(:disabled), #music-panel-catalog [data-audio-more]:hover { background: #303a49; }
+#music-panel-catalog .audio-result footer button:disabled { opacity: .45; cursor: not-allowed; }
+#music-panel-catalog .audio-result footer a, #music-panel-catalog .audio-result summary { color: #b7c2d0; font-size: .7rem; text-decoration: none; cursor: pointer; }
+#music-panel-catalog .audio-result footer a:hover { color: #fff; text-decoration: underline; }
+#music-panel-catalog .audio-result input[type=range] { width: 100%; margin: .65rem 0 0; accent-color: #ed5551; }
+#music-panel-catalog .audio-result input[type=range][hidden] { display: none; }
+#music-panel-catalog .audio-confirm { display: grid; justify-items: start; gap: .5rem; margin-top: .65rem; padding-top: .65rem; border-top: 1px solid #343c49; color: #cbd3df; font-size: .75rem; }
+#music-panel-catalog .audio-confirm[hidden] { display: none; }
+#music-panel-catalog .audio-confirm input { width: auto; margin-right: .3rem; accent-color: #c90000; }
+#music-panel-catalog [data-audio-message], #music-panel-catalog [data-audio-import-message] { margin: .35rem 0; color: #aab3c1; font-size: .75rem; }
+#music-panel-catalog [data-audio-more] { width: 100%; margin-top: .25rem; }
+@media (max-width: 420px) { #music-panel-catalog .audio-search-bar { gap: .35rem; } #music-panel-catalog .audio-filters summary { padding-inline: .65rem; } #music-panel-catalog .audio-filter-panel { width: min(20rem, calc(100vw - 2.5rem)); padding: .9rem; } }

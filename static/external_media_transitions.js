@@ -48,7 +48,7 @@
 
     function apply(node, item, elapsed, duration, base) {
         const state = sample(item.transitions, elapsed, duration);
-        const stage = node.parentElement;
+        const stage = base.stage || node.parentElement;
         let dx = 0, dy = 0;
         if (state.slide) {
             const {direction, mode, amount, distance} = state.slide;
@@ -57,7 +57,7 @@
             const frame = horizontal ? stage.clientWidth : stage.clientHeight;
             const center = frame * (horizontal ? base.centerX : base.centerY);
             const radians = (base.rotation || 0) * Math.PI / 180;
-            const w = node.offsetWidth, h = node.offsetHeight;
+            const w = base.width ?? node.offsetWidth, h = base.height ?? node.offsetHeight;
             const extent = horizontal ? w * Math.abs(Math.cos(radians)) + h * Math.abs(Math.sin(radians))
                 : h * Math.abs(Math.cos(radians)) + w * Math.abs(Math.sin(radians));
             const half = extent * base.scale * state.scale / 2;

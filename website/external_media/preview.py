@@ -33,6 +33,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
+from . import broll_keyframes
 from .workspace import JobWorkspace
 from .video_order import clip_range, order_clips, timeline_mapping, relocate_item
 
@@ -394,6 +395,9 @@ class ProjectProxyService:
                         project, output, broll_output, brolls, proxy_width, proxy_height,
                         duration_ms=duration_ms,
                     )
+                    output = BrollRenderService(assembly.runner, storage).mix_audio(
+                        project, output, workspace.file('output', 'timeline-review-broll-audio.mp4'), brolls, duration_ms,
+                    )
                     rendered_layers.append('BROLL')
                 overlays = list((revision.timeline or {}).get('overlays') or [])
                 if overlays:
@@ -402,6 +406,7 @@ class ProjectProxyService:
                     overlay_output = workspace.file('output', 'timeline-review-overlays.mp4')
                     output = OverlayRenderService(assembly.runner).apply(
                         output, overlay_output, overlays, proxy_width, proxy_height, workspace.path,
+                        sequence=revision.timeline['sequence'],
                     )
                     rendered_layers.append('OVERLAYS')
                 from .caption_visibility import visible_caption_tracks
@@ -1851,14 +1856,25 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
-    def mutate_overlay(cls, project, member, overlay_id, payload, *, create=False, delete=False):
+    def mutate_overlay(cls, project, member, overlay_id, payload, *, create=False, delete=False, return_overlay=False):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         overlays = deepcopy(current.timeline.get('overlays') or [])
         target = next((item for item in overlays if item.get('id') == overlay_id), None)
         previous = deepcopy(target)
         split_at = payload.get('split_at_ms')
-        if split_at is not None and not create and not delete:
+        from .text_composition import edit_graphics, is_graphic
+
+        graphic = bool(payload.get('graphic_action') or create and payload.get('graphic_version') == 1
+                       or target and is_graphic(target))
+        if graphic:
+            target, operation = edit_graphics(
+                overlays, target, overlay_id, payload, current.timeline['sequence'], member,
+                create=create and not payload.get('graphic_action'), delete=delete,
+            )
+            reason = 'Composição de texto atualizada'
+            overlay_id = target['id']
+        elif split_at is not None and not create and not delete:
             if not target:
                 raise ValueError('Overlay não encontrado nesta timeline.')
             point = int(split_at)
@@ -1933,7 +1949,7 @@ class TimelineRevisionService:
                     target['end_ms'] = max(target['start_ms'] + 1, int(payload['end_ms']))
             target['end_ms'] = min(target['end_ms'], current.timeline['sequence']['duration_ms'])
             reason, operation = 'Overlay atualizado', 'UPDATE_OVERLAY'
-        if not delete and 'transitions' in payload:
+        if not graphic and not delete and 'transitions' in payload:
             if target.get('type') != 'TEXT' or (
                 target.get('source') not in {'USER', 'MANUAL'} and 'animation' not in (target.get('allowed_overrides') or [])
             ):
@@ -1947,7 +1963,7 @@ class TimelineRevisionService:
         cls._record(session, current, revision, operation, {
             'overlay_id': overlay_id, 'overlay': deepcopy(target),
         }, {'overlay_id': overlay_id, 'overlay': previous}, member)
-        return revision
+        return (revision, overlay_id) if return_overlay else revision
 
     @classmethod
     @transaction.atomic
@@ -1991,6 +2007,7 @@ class TimelineRevisionService:
             target['end_ms'] = point
             right['id'] = f'{broll_id}-split-{uuid.uuid4().hex[:8]}'
             right['start_ms'] = point
+            broll_keyframes.split(target, right, point)
             target['exit'] = {**(target.get('exit') or {}), 'type': 'NONE'}
             right['entry'] = {**(right.get('entry') or {}), 'type': 'NONE'}
             # A video B-roll must continue from the matching source frame.
@@ -2055,10 +2072,22 @@ class TimelineRevisionService:
                 if key in payload:
                     value = deepcopy(payload[key])
                     target[key] = {**(target.get(key) or {}), **value} if isinstance(value, dict) else value
+            if 'audio_gain' in payload:
+                from .transitions import number
+                target['audio_gain'] = number(payload['audio_gain'], 0, 1)
             target['source'] = 'USER'
             reason, operation = 'B-roll ajustado', 'UPDATE_BROLL'
         if not delete and 'transitions' in payload:
             target['transitions'] = normalize_transitions(payload['transitions'])
+        if not delete and 'transform_keyframes' in payload:
+            broll_keyframes.set_points(target, payload['transform_keyframes'])
+        elif not delete and ('start_ms' in payload or 'end_ms' in payload) and target.get('transform_keyframes'):
+            duration = target['end_ms'] - target['start_ms']
+            original_points = target['transform_keyframes']
+            if any(point['time_ms'] > duration for point in original_points):
+                end_pose = broll_keyframes.sample(target, duration)
+                target['transform_keyframes'] = [point for point in original_points if point['time_ms'] < duration]
+                target['transform_keyframes'].append({'time_ms': duration, **end_pose})
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set, reason, member, current,
             overlays=deepcopy(current.timeline.get('overlays') or []), brolls=brolls,

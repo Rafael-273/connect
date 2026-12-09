@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import math
+from fractions import Fraction
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
 import qrcode
@@ -324,25 +327,97 @@ class OverlayRenderService:
         self.runner = runner or FFmpegRunner()
         self.assets = OverlayAssetRenderer()
 
-    def apply(self, video_path, output_path, overlays, width, height, workdir):
-        overlays = [
-            item for item in overlays
-            if item.get('end_ms', 0) > (
+    def write_graphic_movie(self, item, compositor, fps, first, stop, path, *, premiere=False):
+        frames = (compositor.frame(item, frame * 1000 / fps).tobytes() for frame in range(first, stop))
+        codec = ['-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuva444p10le'] if premiere else [
+            '-c:v', 'qtrle', '-pix_fmt', 'argb',
+        ]
+        self.runner.write_frames([
+            settings.FFMPEG_BINARY, '-v', 'error', '-nostdin', '-y', '-f', 'rawvideo', '-pixel_format', 'rgba',
+            '-video_size', f'{compositor.width}x{compositor.height}', '-framerate', str(fps), '-i', 'pipe:0',
+            '-an', *codec, str(path),
+        ], frames)
+
+    def _graphic_input(self, item, compositor, fps, sequence, directory, index):
+        start = item['start_ms'] + max(0, float((item.get('animation') or {}).get('delay') or 0)) * 1000
+        end = min(item['end_ms'], sequence.get('duration_ms', item['end_ms']))
+        first = math.ceil(start * fps / 1000)
+        stop = math.ceil(end * fps / 1000)
+        if stop <= first:
+            return None
+        time_ms = first * 1000 / fps
+        if not compositor.animated(item):
+            path = directory / f'text-{index}.png'
+            layer = compositor.layer(item, time_ms)
+            if not layer:
+                return None
+            image, x, y = layer
+            image.save(path, 'PNG')
+            return ['-framerate', str(fps), '-loop', '1', '-i', str(path)], x, y, 0, start, end
+
+        path = directory / f'text-{index}.mov'
+        self.write_graphic_movie(item, compositor, fps, first, stop, path)
+        return ['-i', str(path)], 0, 0, first / fps, start, end
+
+    def apply(self, video_path, output_path, overlays, width, height, workdir, *, sequence=None):
+        from .text_composition import is_graphic, roots
+        from .text_raster import GraphicFrames
+
+        root_layers = [
+            item for item in roots(overlays)
+            if not item.get('hidden') and item.get('end_ms', 0) > (
                 item.get('start_ms', 0)
                 + max(0, float((item.get('animation') or {}).get('delay') or 0)) * 1000
             )
         ]
-        if not overlays:
+        if not root_layers:
             return video_path
+        fps = Fraction(30)
+        sequence = sequence or {'width': width, 'height': height}
+        compositor = None
+        if any(is_graphic(item) for item in root_layers):
+            rate = self.runner.run([
+                settings.FFPROBE_BINARY, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                'stream=r_frame_rate', '-of', 'default=nw=1:nk=1', FFmpegRunner.input_arg(video_path),
+            ]).strip()
+            try:
+                fps = Fraction(rate)
+            except (ValueError, ZeroDivisionError):
+                pass
+            if not 1 <= fps <= 240:
+                fps = Fraction(30)
+            compositor = GraphicFrames(overlays, width, height, sequence)
+        with TemporaryDirectory(prefix='overlay-', dir=workdir) as directory:
+            return self._apply(video_path, output_path, root_layers, width, height, Path(directory), compositor, fps, sequence)
+
+    def _apply(self, video_path, output_path, overlays, width, height, workdir, compositor, fps, sequence):
+        from .text_composition import is_graphic
+
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
         rendered = []
         for index, overlay in enumerate(overlays):
-            path = Path(workdir) / f'overlay_{index:03d}.png'
+            if is_graphic(overlay):
+                result = self._graphic_input(overlay, compositor, fps, sequence, workdir, index)
+                if result:
+                    args, *parameters = result
+                    command.extend(args)
+                    rendered.append((overlay, parameters))
+                continue
+            path = workdir / f'overlay_{index:03d}.png'
             size = self.assets.render(overlay, width, height, path)
             rendered.append((overlay, size))
             command.extend(['-loop', '1', '-i', str(path)])
         filters, previous = [], '[0:v]'
-        for index, (overlay, (asset_width, asset_height)) in enumerate(rendered):
+        if not rendered:
+            return video_path
+        for index, (overlay, parameters) in enumerate(rendered):
+            if is_graphic(overlay):
+                x, y, offset, start, end = parameters
+                prepared, output = f'[graphic{index}]', f'[v{index + 1}]'
+                filters.append(f'[{index + 1}:v]format=rgba,setpts=PTS-STARTPTS+{float(offset):.9f}/TB{prepared}')
+                filters.append(f"{previous}{prepared}overlay=x={x}:y={y}:format=auto:shortest=0:eof_action=pass:enable='gte(t,{start / 1000})*lt(t,{end / 1000})'{output}")
+                previous = output
+                continue
             start = float(overlay['start_ms']) / 1000
             end = float(overlay['end_ms']) / 1000
             position = overlay.get('position') or {}

@@ -371,42 +371,65 @@ class InternalTimelineBuilder:
         }
 
     def _graphic_overlays(self, project, package_root, sequence, duration_ms, video_clips=None):
-        from .overlays import OverlayAssetRenderer, OverlayTimelineService
+        from fractions import Fraction
+
+        from .overlays import OverlayAssetRenderer, OverlayRenderService, OverlayTimelineService
+        from .text_composition import is_graphic, roots
+        from .text_raster import GraphicFrames
 
         revision = project.approved_timeline_revision or project.current_timeline_revision
-        overlays = list((revision.timeline if revision else {}).get('overlays') or [])
-        if not overlays:
+        saved_timeline = (revision.timeline or {}) if revision else {}
+        overlays = saved_timeline.get('overlays')
+        if overlays is None:
             overlays = OverlayTimelineService.compose(project, video_clips or [], duration_ms)
         assets, clips = [], []
         renderer = OverlayAssetRenderer()
-        for index, overlay in enumerate(overlays, start=1):
-            relative = f'Graphics/{index:03d}_{self._safe_name(overlay.get("id") or "overlay")}.png'
+        compositor = GraphicFrames(overlays, sequence['width'], sequence['height'], saved_timeline.get('sequence', sequence))
+        movie_renderer = OverlayRenderService(self.runner)
+        fps = Fraction(str(sequence['fps'])).limit_denominator(1001)
+        for index, overlay in enumerate(roots(overlays), start=1):
+            start, end = overlay['start_ms'], min(duration_ms, overlay['end_ms'])
+            if overlay.get('hidden') or end <= start:
+                continue
+            modern = is_graphic(overlay)
+            animated = modern and bool(compositor.animated(overlay) or overlay.get('animation', {}).get('delay'))
+            name = self._safe_name(overlay.get('id') or 'overlay')
+            relative = f"Graphics/{index:03d}_{name}.{'mov' if animated else 'png'}"
             output = package_root / relative
-            width, height = renderer.render(
-                overlay, sequence['width'], sequence['height'], output,
-            )
+            if modern:
+                width, height = sequence['width'], sequence['height']
+                if animated:
+                    first = math.ceil(start * fps / 1000)
+                    stop = math.ceil(end * fps / 1000)
+                    if stop <= first:
+                        continue
+                    movie_renderer.write_graphic_movie(overlay, compositor, fps, first, stop, output, premiere=True)
+                else:
+                    compositor.frame(overlay, start).save(output, 'PNG')
+            else:
+                width, height = renderer.render(overlay, sequence['width'], sequence['height'], output)
             asset_id = f'overlay_{index}'
             assets.append({
                 'id': asset_id, 'type': 'video', 'role': 'overlay',
                 'name': overlay.get('purpose') or overlay.get('id') or f'Overlay {index}',
                 'path': f'./{relative}', 'has_audio': False, 'alpha_mode': 'straight',
                 'width': width, 'height': height, 'fps': sequence['fps'],
-                'duration_ms': max(1, int(overlay['end_ms']) - int(overlay['start_ms'])),
-                'portability': overlay.get('portability', 'APPROXIMATE'),
+                'duration_ms': end - start,
+                'portability': 'PRE_RENDERED' if modern else overlay.get('portability', 'APPROXIMATE'),
             })
             clips.append({
                 'id': f'{asset_id}_clip', 'asset_id': asset_id,
                 'name': assets[-1]['name'],
-                'timeline_in_ms': int(overlay['start_ms']),
-                'timeline_out_ms': int(overlay['end_ms']),
+                'timeline_in_ms': start,
+                'timeline_out_ms': end,
                 'source_in_ms': 0,
-                'source_out_ms': max(1, int(overlay['end_ms']) - int(overlay['start_ms'])),
+                'source_out_ms': end - start,
                 'audio_enabled': False,
-                'effects': [{
+                'effects': [] if modern else [{
                     'type': 'transform',
                     'coordinate_space': 'sequence_pixels',
                     'keyframes': [{
-                        'time_ms': int(overlay['start_ms']),
+                        'time_ms': start,
                         'x': round(float((overlay.get('position') or {}).get('x', .5)) * sequence['width'], 3),
                         'y': round(float((overlay.get('position') or {}).get('y', .82)) * sequence['height'], 3),
                         'scale': 100,

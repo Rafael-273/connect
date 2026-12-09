@@ -114,11 +114,14 @@ class PreviewArtifactService:
                 from .render_workflow import enqueue_video_work
                 enqueue_video_work('preview-artifact', artifact.pk, artifact.lease)
             else:
-                cls.enqueue(artifact.pk, artifact.lease)
+                transaction.on_commit(lambda: cls.enqueue(artifact.pk, artifact.lease), robust=True)
             return artifact
 
     @staticmethod
     def enqueue(artifact_id, lease):
+        if not settings.RENDER_WORKFLOW_ENABLED:
+            from .tasks import create_preview_artifact
+            return create_preview_artifact.delay(artifact_id, lease)
         from .render_workflow import enqueue_video_work
         return enqueue_video_work('preview-artifact', artifact_id, lease)
 

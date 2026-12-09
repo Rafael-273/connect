@@ -41,7 +41,7 @@ class PreviewArtifactTests(unittest.TestCase):
         atomic.start()
         self.addCleanup(atomic.stop)
 
-    @patch('website.external_media.preview_artifacts.transaction.on_commit', side_effect=lambda callback: callback())
+    @patch('website.external_media.preview_artifacts.transaction.on_commit', side_effect=lambda callback, **kwargs: callback())
     @patch.object(PreviewArtifactService, 'enqueue')
     def test_duplicate_requests_and_reloads_enqueue_once_then_reuse_saved_file(self, enqueue, commit):
         project, field = object(), SimpleNamespace(name='source.mp4')

@@ -33,7 +33,7 @@ class TimelineThumbnailTests(unittest.TestCase):
         self.atomic.start()
         self.addCleanup(self.atomic.stop)
 
-    @patch('website.external_media.thumbnails.transaction.on_commit', side_effect=lambda callback: callback())
+    @patch('website.external_media.thumbnails.transaction.on_commit', side_effect=lambda callback, **kwargs: callback())
     @patch.object(TimelineThumbnailService, 'enqueue')
     def test_repeated_opens_enqueue_once_and_do_not_change_video_version(self, enqueue, commit):
         before = thumbnail_version(self.proxy)

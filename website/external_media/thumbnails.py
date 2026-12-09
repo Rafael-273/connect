@@ -62,10 +62,13 @@ class TimelineThumbnailService:
                 from .render_workflow import enqueue_video_work
                 enqueue_video_work('timeline-thumbnail', current.pk, token)
             else:
-                cls.enqueue(current.pk, token)
+                transaction.on_commit(lambda: cls.enqueue(current.pk, token), robust=True)
 
     @staticmethod
     def enqueue(proxy_id, token):
+        if not settings.RENDER_WORKFLOW_ENABLED:
+            from .tasks import create_timeline_thumbnail
+            return create_timeline_thumbnail.delay(proxy_id, token)
         from .render_workflow import enqueue_video_work
         return enqueue_video_work('timeline-thumbnail', proxy_id, token)
 

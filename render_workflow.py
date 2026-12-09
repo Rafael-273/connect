@@ -26,6 +26,8 @@ from website.external_media.tasks import (
     create_timeline_thumbnail,
     create_timeline_review_proxy,
     export_premiere_project,
+    import_stock_media,
+    youtube_audio,
     master_video,
     prepare_external_media,
     render_external_media,
@@ -101,6 +103,9 @@ def _process_video_work(operation: str, primary_id: int, secondary_id: int | str
     # state transitions and error handling in one place while Render provides
     # the queue, compute and scale-to-zero behaviour.
     tasks = {
+        'stock-import': (import_stock_media, [primary_id, secondary_id or 1]),
+        'youtube-info': (youtube_audio, [primary_id, 'info']),
+        'youtube-import': (youtube_audio, [primary_id, 'import']),
         'take-analysis': (analyze_source_take, [primary_id]),
         'project-preview': (create_project_preview, [primary_id]),
         'preview-artifact': (create_preview_artifact, [primary_id, secondary_id]),

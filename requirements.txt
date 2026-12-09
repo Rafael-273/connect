@@ -47,3 +47,7 @@ Markdown==3.7
 # Deterministic monthly constraint optimization (compatible with numpy 1.26).
 ortools==9.14.6206
 pandas>=2.0,<3
+
+fonttools==4.60.2
+Brotli==1.2.0
+yt-dlp[default]>=2025.12.8,<2027

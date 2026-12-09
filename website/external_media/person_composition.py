@@ -23,7 +23,8 @@ def split_depth(timeline, kind, items):
     depth = timeline.get('person_depth') or {}
     behind, front = [], []
     for item in items:
-        group = behind if depth.get(f'{kind}:{item["id"]}') == 'behind' else front
+        root_id = (item.get('parent_id') or item['id']) if kind == 'overlay' else item['id']
+        group = behind if depth.get(f'{kind}:{root_id}') == 'behind' else front
         group.append(item)
     return behind, front
 

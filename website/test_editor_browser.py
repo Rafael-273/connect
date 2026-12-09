@@ -16,6 +16,21 @@ from website.external_media.preview import TimelineRevisionService
 
 @skipUnless(os.environ.get('FILADELFIA_PLAYWRIGHT_MODULE'), 'Set FILADELFIA_PLAYWRIGHT_MODULE to run Chrome checks')
 class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
+    def test_audio_catalog(self):
+        self.browser_check('editor_audio_catalog.browser.cjs')
+
+    def test_youtube_loading_overlay(self):
+        self.browser_check('editor_youtube_overlay.browser.cjs')
+
+    def test_youtube_loading_overlay_mobile(self):
+        self.browser_check('editor_youtube_overlay.browser.cjs', {'FILADELFIA_QA_MOBILE': '1'})
+
+    def test_music_tabs(self):
+        self.browser_check('editor_music_tabs.browser.cjs')
+
+    def test_music_tabs_mobile(self):
+        self.browser_check('editor_music_tabs.browser.cjs', {'FILADELFIA_QA_MOBILE': '1'})
+
     def browser_check(self, filename, extra_env=None, path=None):
         env = {
             **os.environ,
@@ -125,6 +140,80 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
                 'type': 'TEXT', 'start_ms': 1000, 'end_ms': 4500, 'content': {'text': 'Texto de teste'},
             }, create=True)
             self.browser_check('visual_transitions.browser.cjs')
+
+    def test_graphic_text_and_presets_on_desktop_and_mobile(self):
+        import json
+        from tempfile import TemporaryDirectory
+
+        from PIL import Image, ImageChops, ImageStat
+
+        from website.external_media.text_composition import clone_items, group_layers, new_text
+        from website.external_media.text_raster import GraphicFrames
+
+        current = self.project.current_timeline_revision
+        sequence = current.timeline['sequence']
+        text = []
+        for index in range(2):
+            item = {'id': f'load-preview-{index}', 'type': 'TEXT', 'source': 'MANUAL', 'start_ms': 6500, 'end_ms': 9000}
+            new_text(item, sequence)
+            item['content'] = {'text': f'Amostra de carga {index}'}
+            item['position'].update(scale=.45, x=.25 + index * .45, y=.35)
+            text.append(item)
+        group = group_layers(text, [item['id'] for item in text], 'Composição de carga', sequence)
+        overlays = []
+        for index in range(30):
+            root, *children = clone_items([group, *text[:-1]])
+            root['purpose'] = f'Composição de carga {index + 1}'
+            root['position'].update(x=.3 + (index % 6) * .08, y=.18 + (index // 6) * .14, scale=.4)
+            overlays.extend([*children, root])
+        TimelineRevisionService._create(
+            self.project, current.source_manifest, current.edit_decision_set, 'Teste de carga gráfica',
+            self.member, current, overlays=overlays,
+        )
+        with TemporaryDirectory() as directory:
+            self.browser_check('editor_text_graphics.browser.cjs', {'FILADELFIA_QA_GRAPHIC_FRAMES': directory})
+            root = Path(directory)
+            timeline = json.loads((root / 'timeline.json').read_text())
+            with Image.open(root / 'browser.png') as preview:
+                group = next(layer for layer in timeline['overlays'] if layer['id'] == timeline['group'])
+                compositor = GraphicFrames(timeline['overlays'], *preview.size, timeline['sequence'])
+                alpha = compositor.frame(group, timeline['time'])
+                expected = Image.new('RGBA', preview.size, 'black')
+                expected.alpha_composite(alpha)
+                region = alpha.getbbox()
+                self.assertIsNotNone(region)
+                difference = ImageChops.difference(preview.convert('RGB'), expected.convert('RGB'))
+                self.assertLess(max(ImageStat.Stat(difference.crop(region)).mean), 24)
+
+    @override_settings(PIXABAY_API_KEY='browser-pixabay', COVERR_API_KEY='browser-coverr', PEXELS_API_KEY='',
+                       EXTERNAL_MEDIA_WORKSPACE_MIN_FREE_GB=0)
+    def test_stock_search_preview_and_import_on_desktop_and_mobile(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        from website.external_media.stock.imports import run_import
+        from website.external_media.stock.providers import Coverr, Pixabay, stock_cache
+        from website.test_stock_media import search_fixture, stock_hit
+
+        stock_cache().clear()
+        picture = BytesIO()
+        Image.new('RGB', (320, 180), '#AAFFBB').save(picture, 'JPEG')
+        content = picture.getvalue()
+
+        def download(url, hosts, kind, destination, limit):
+            destination.write_bytes(content)
+            return len(content)
+
+        def details(adapter, identifier, kind):
+            return adapter.normalize(stock_hit(adapter.code, int(identifier.lstrip('c')), kind), kind)
+
+        with patch.object(Pixabay, 'search', search_fixture), patch.object(Coverr, 'search', search_fixture), \
+             patch.object(Pixabay, 'details', details), patch.object(Coverr, 'details', details), \
+             patch('website.external_media.stock.imports.download', side_effect=download), \
+             patch('website.external_media.preview_artifacts.PreviewArtifactService.enqueue'), \
+             patch('website.views.stock_media.dispatch', side_effect=run_import):
+            self.browser_check('editor_stock_media.browser.cjs')
 
     def test_transform_handles_on_desktop_and_mobile(self):
         self.browser_check('editor_transform_handles.browser.cjs')

@@ -22,6 +22,9 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     timeout 600 apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::https::No-Cache=true install -y --no-install-recommends ffmpeg fontconfig && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# yt-dlp's YouTube extractor requires a supported JavaScript runtime.
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+
 COPY requirements.txt /usr/src/platform/
     
 RUN python -m pip install --no-cache-dir --retries 10 --timeout 120 \

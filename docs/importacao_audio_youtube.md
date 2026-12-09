@@ -1,0 +1,11 @@
+# Importação de áudio do YouTube
+
+No seletor de músicas do editor, a consulta é assíncrona e precede a confirmação explícita da autorização para baixar e usar o conteúdo. O trabalho persiste no banco, continua se o modal for fechado e, quando concluído, disponibiliza a música na biblioteca existente. O processamento usa Celery quando `RENDER_WORKFLOW_ENABLED` está desativado e o workflow existente quando está ativado. Não modifica a timeline automaticamente.
+
+A migração `0156_youtubeaudioimport` cria o registro do trabalho. A imagem inclui `yt-dlp`, seus componentes padrão e Node.js 22; FFmpeg já era utilizado. No Docker local, reconstruir as imagens `web-project` e `media-worker`, executar as migrations e manter Redis e o worker em execução. Em Render, atualizar a imagem do workflow e aplicar a migration antes de ativar a opção. O workflow remoto exige S3 e as configurações já utilizadas por outros processamentos de mídia.
+
+São aceitos apenas links HTTPS de vídeos individuais. A consulta rejeita playlists, transmissões ao vivo e conteúdos identificados como restritos. `YOUTUBE_AUDIO_MAX_SECONDS` (padrão: 1800) limita a duração e `YOUTUBE_AUDIO_MAX_MB` (padrão: 200) limita o tamanho. O download aceita somente endereços HTTPS do CDN `googlevideo.com`, valida cada redirecionamento e fixa um IP público. O FFmpeg converte para MP3 sem normalização de volume. O arquivo temporário fica em um workspace isolado e é removido ao final; o armazenamento final usa o mesmo backend das músicas. Não há streaming direto para o S3 nesta versão: o arquivo é temporariamente armazenado no worker antes do envio.
+
+A deduplicação reutiliza uma faixa previamente importada quando há um trabalho concluído para o mesmo identificador, mas duas importações simultâneas do mesmo vídeo ainda podem criar cópias. A autorização indicada pelo usuário não é validada automaticamente. Os [termos do YouTube](https://www.youtube.com/t/terms) também devem ser respeitados. A disponibilidade depende do YouTube, das versões do extrator e do IP da hospedagem; não se usa autenticação ou mecanismos para contornar bloqueios.
+
+A compatibilidade do download no Render e com um conteúdo autorizado ainda deve ser testada no ambiente real. Custos dependem do tempo de execução do workflow, tráfego e armazenamento no S3.

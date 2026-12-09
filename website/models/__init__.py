@@ -40,6 +40,7 @@ from .prosperar import ProsperarCompany
 from .external_media import (
     NarrationPolicy, NarrationVoiceFavorite, ProjectNarration,
     BackgroundMusicTrack,
+    YouTubeAudioImport,
     ColorLUT,
     ExternalMediaJob,
     ExternalMediaProject,

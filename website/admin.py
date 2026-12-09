@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import ministry, evangelism, follow_up, member, visitor, neighborhood, user, event, testimony, prayer_request, music
 from .models.schedule import ScaleDivision, DivisionMember
 from .models.external_media import (
+    StockBlockedTerm,
     ExternalMediaJob, ExternalMediaProject, ExternalMediaProjectExport, GlossaryTerm, MasteringProfile, MediaAsset,
     MediaTemplate, MediaTemplateBlock, MediaTemplatePlugin, MediaTemplateVersion,
     NarrationPolicy, ProjectNarration, OverlayPreset, ProjectBlockMedia, ProjectOverlay, ProjectPipelineStep, ProxyProfile, RenderPreset, SubtitleCue, SubtitleStyle,
@@ -462,3 +463,12 @@ class ProjectNarrationAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+
+@admin.register(StockBlockedTerm)
+class StockBlockedTermAdmin(admin.ModelAdmin):
+    list_display = ('term', 'enabled')
+    list_editable = ('enabled',)
+    search_fields = ('term',)
+    list_filter = ('enabled',)

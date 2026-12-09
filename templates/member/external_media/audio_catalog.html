@@ -1,0 +1,25 @@
+<section id="music-panel-catalog" role="tabpanel" aria-labelledby="music-tab-catalog" data-music-panel="catalog" hidden
+    data-search="{% url 'external_media_audio_catalog' project.public_id %}"
+    data-imports="{% url 'external_media_audio_catalog_imports' project.public_id %}">
+    <form class="audio-search-bar" data-audio-search>
+        <div class="audio-search-input"><input type="search" name="q" maxlength="100" placeholder="Buscar músicas e efeitos..." aria-label="Buscar músicas e efeitos" autocomplete="off"></div>
+        <button type="submit" class="audio-search-button" aria-label="Buscar"><i class="fas fa-magnifying-glass" aria-hidden="true"></i></button>
+        <details class="audio-filters" data-audio-filters>
+            <summary><i class="fas fa-filter" aria-hidden="true"></i><span>Filtros</span><span class="audio-filter-count" data-audio-filter-count hidden></span></summary>
+            <div class="audio-filter-panel">
+                <div class="editor-stock-filter-title">Filtros</div>
+                <div class="audio-filter-fields">
+                    <label>Fornecedor<select name="provider"><option value="">Todos os fornecedores</option><option value="jamendo">Jamendo</option><option value="openverse">Openverse</option><option value="freesound">Freesound</option></select></label>
+                    <label>Tipo de áudio<select name="kind"><option value="">Todos os tipos</option><option value="music">Músicas</option><option value="sfx">Efeitos sonoros</option></select></label>
+                </div>
+                <div class="audio-filter-actions"><button type="button" data-audio-clear>Limpar</button><button type="button" class="media-btn media-primary" data-audio-apply>Aplicar</button></div>
+            </div>
+        </details>
+    </form>
+    <div class="audio-categories" data-audio-categories aria-label="Categorias"></div>
+    <p data-audio-message role="status"></p>
+    <p data-audio-import-message role="status"></p>
+    <button class="media-btn media-muted" type="button" data-audio-retry hidden>Tentar novamente</button>
+    <div class="music-track-list" data-audio-results></div>
+    <button class="media-btn media-muted" type="button" data-audio-more hidden>Carregar mais</button>
+</section>

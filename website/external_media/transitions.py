@@ -126,8 +126,8 @@ class TransitionFilters:
                             for t, sigma in sorted(samples.items()))
         return [f"sendcmd=c='{commands}'", f"gblur@{label}=sigma=0:planes=15:enable='{'+'.join(windows)}'"] if windows else []
 
-    def prepare(self, source, output, filters, *, base_scale=None):
-        alpha = [str(self.opacity)] if self.opacity != 1 else []
+    def prepare(self, source, output, filters, *, base_scale=None, base_opacity=None):
+        alpha = [base_opacity] if base_opacity else [str(self.opacity)] if self.opacity != 1 else []
         blur, scale, masking = [], [base_scale] if base_scale else [], []
         for side, effect, duration, easing in self.effects:
             p = self.progress(side, duration, easing, 'T')
@@ -153,7 +153,7 @@ class TransitionFilters:
         if blur:
             chain.extend(self.blur_filter(output.strip('[]'), blur))
         if alpha:
-            enable = f":enable='{'+'.join(masking)}'" if self.opacity == 1 else ''
+            enable = f":enable='{'+'.join(masking)}'" if self.opacity == 1 and base_opacity is None else ''
             chain.append("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
                          f"a='alpha(X,Y)*{'*'.join(alpha)}'{enable}")
         if self.rotation:

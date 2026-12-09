@@ -1768,3 +1768,125 @@ class NarrationVoiceFavorite(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['member', 'voice_id'], name='unique_narration_favorite'),
         ]
+
+
+class GraphicFontFace(models.Model):
+    """Immutable binary shared by the editor and Render workflows."""
+
+    digest = models.CharField(max_length=64, primary_key=True)
+    family = models.CharField(max_length=150)
+    weight = models.PositiveSmallIntegerField()
+    italic = models.BooleanField(default=False)
+    source = models.CharField(max_length=12)
+    license = models.CharField(max_length=500, blank=True)
+    storage_name = models.CharField(max_length=500)
+    uploaded_by = models.ForeignKey(Member, on_delete=models.SET_NULL, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['family', 'weight', 'italic', 'digest']
+
+
+class GraphicPreset(models.Model):
+    class Kind(models.TextChoices):
+        STYLE = 'STYLE', 'Estilo'
+        COMPOSITION = 'COMPOSITION', 'Composição'
+
+    owner = models.ForeignKey(Member, on_delete=models.CASCADE, related_name='graphic_presets')
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    name = models.CharField(max_length=120)
+    description = models.CharField(max_length=500, blank=True)
+    category = models.CharField(max_length=80, blank=True)
+    favorite = models.BooleanField(default=False)
+    snapshot = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ['-favorite', 'name', 'pk']
+
+
+class StockBlockedTerm(models.Model):
+    term = models.CharField('termo ou expressão', max_length=100, unique=True)
+    enabled = models.BooleanField('ativo', default=True)
+
+    class Meta:
+        ordering = ['term']
+        verbose_name = 'Termo bloqueado na busca de mídia'
+        verbose_name_plural = 'Termos bloqueados na busca de mídia'
+
+    def __str__(self):
+        return self.term
+
+
+class StockMedia(models.Model):
+    """Shared, private storage of content explicitly imported into an edit."""
+    provider = models.CharField(max_length=16)
+    external_id = models.CharField(max_length=100)
+    kind = models.CharField(max_length=8)
+    storage_name = models.CharField(max_length=255, blank=True)
+    still_video_name = models.CharField(max_length=255, blank=True)
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    size = models.PositiveBigIntegerField(default=0)
+    still_video_size = models.PositiveBigIntegerField(default=0)
+    metadata = models.JSONField(default=dict)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['provider', 'kind', 'external_id'], name='unique_provider_stock_media')]
+
+
+class StockImport(models.Model):
+    class State(models.TextChoices):
+        QUEUED = 'queued', 'Na fila'
+        RUNNING = 'running', 'Importando'
+        READY = 'ready', 'Adicionado'
+        ERROR = 'error', 'Falhou'
+
+    project = models.ForeignKey(ExternalMediaProject, on_delete=models.CASCADE, related_name='stock_imports')
+    member = models.ForeignKey(Member, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    attempt = models.PositiveSmallIntegerField(default=1)
+    provider = models.CharField(max_length=16)
+    external_id = models.CharField(max_length=100)
+    kind = models.CharField(max_length=8)
+    target = models.CharField(max_length=8)
+    position_ms = models.PositiveBigIntegerField(default=0)
+    status = models.CharField(max_length=12, choices=State.choices, default=State.QUEUED)
+    stage = models.CharField(max_length=32, blank=True)
+    progress = models.PositiveSmallIntegerField(default=0)
+    provider_notified = models.BooleanField(default=False)
+    error = models.CharField(max_length=255, blank=True)
+    media = models.ForeignKey(StockMedia, on_delete=models.PROTECT, null=True, blank=True)
+    video = models.ForeignKey(ProjectBlockMedia, on_delete=models.SET_NULL, null=True, blank=True)
+    layer = models.ForeignKey(ProjectBrollAsset, on_delete=models.SET_NULL, null=True, blank=True)
+    revision = models.ForeignKey(TimelineRevision, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['project', 'member', 'request_id'], name='unique_stock_import_request')]
+        indexes = [models.Index(fields=['project', 'member', 'status'], name='stock_import_project_status')]
+
+
+class YouTubeAudioImport(models.Model):
+    """State persisted across editor sessions for one authorised import."""
+    project = models.ForeignKey(ExternalMediaProject, on_delete=models.CASCADE, related_name='youtube_audio_imports')
+    member = models.ForeignKey(Member, on_delete=models.CASCADE)
+    video_id = models.CharField(max_length=11)
+    status = models.CharField(max_length=24, default='queued')
+    metadata = models.JSONField(default=dict)
+    error = models.CharField(max_length=255, blank=True)
+    track = models.ForeignKey(BackgroundMusicTrack, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['project', 'member', 'status'], name='youtube_import_status_idx')]
+
+
+class AudioCatalogAuthorization(models.Model):
+    """Encrypted credentials shared by the editor and its media workers."""
+
+    provider = models.CharField(max_length=16, primary_key=True)
+    credentials = models.TextField()

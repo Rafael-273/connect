@@ -48,7 +48,17 @@ const assert=require('node:assert/strict');
      assert.equal(await page.locator('#review-panel .preview-adjustments__head strong').textContent(),{framing:'Enquadramento',color:'Cor'}[category]);
      assert.equal(await page.locator(`.preview-decision[data-adjustment-category="${category}"]:not([hidden])`).count()>0,true);
     }
-    for(const name of ['add-timeline-media','add-timeline-text','add-timeline-music'])assert.equal(await page.locator(`[data-preview-tool="${name}"]`).isVisible(),true);
+    const otherLayer=page.locator('.editor-track--caption [data-clip-key]').first();
+    await otherLayer.click();
+    assert.equal(await page.locator('#review-panel').getAttribute('aria-hidden'),'false');
+    assert.equal(await page.locator('#review-panel .preview-adjustments__head strong').textContent(),'Legendas');
+    await page.locator('.transcript-card').waitFor({state:'visible'});
+    await clip.click();
+    assert.equal(await page.locator('#review-panel').getAttribute('aria-hidden'),'false');
+    assert.equal(await page.locator('#review-panel .preview-adjustments__head strong').textContent(),'Enquadramento');
+    assert.equal(await page.locator('.preview-decision[data-adjustment-category="framing"]:not([hidden])').count()>0,true);
+    assert.equal(await page.locator('[data-preview-tools-create]').getAttribute('aria-hidden'),'true');
+    assert.equal(await page.locator('[data-preview-tools-context]').getAttribute('aria-hidden'),'false');
    }
    // Clicking the preview itself must preserve the selected take.
    await page.locator('.preview-transform-box__move').click({position:{x:80,y:80}});
@@ -56,7 +66,17 @@ const assert=require('node:assert/strict');
    await clear();
    assert.equal(await page.locator('#editor-tracks .is-selected').count(),0);
    assert.equal(await page.locator('#preview-transform-box.is-active').count(),0);
-   if(!mobile)assert.equal(await page.locator('[data-preview-adjustment]:visible').count(),0);
+   if(!mobile){
+    assert.equal(await page.locator('[data-preview-adjustment]:visible').count(),0);
+    assert.equal(await page.locator('[data-preview-tools-create]').getAttribute('aria-hidden'),'false');
+    assert.equal(await page.locator('[data-preview-tools-context]').getAttribute('aria-hidden'),'true');
+    for(const name of ['add-timeline-media','add-timeline-text','add-timeline-music'])assert.equal(await page.locator(`[data-preview-tool="${name}"]`).isVisible(),true);
+    const textButton=page.locator('#preview-text-menu-trigger'),textMenu=page.locator('#preview-text-menu');
+    await textButton.click();assert.equal(await textButton.getAttribute('aria-expanded'),'true');
+    assert.equal(await textMenu.getByRole('menuitem',{name:'Nova camada de texto Adicione um texto à timeline'}).isVisible(),true);
+    assert.equal(await textMenu.getByRole('menuitem',{name:'Presets de texto Use estilos e composições salvos'}).isVisible(),true);
+    await page.keyboard.press('Escape');assert.equal(await textMenu.isHidden(),true);assert.equal(await textButton.getAttribute('aria-expanded'),'false');
+   }
    assert.equal(await page.locator('#review-panel').getAttribute('aria-hidden'),'true');
    assert.equal(await page.locator('#delete-segment').isDisabled(),true);
    const caption=page.locator('.editor-track--caption [data-clip-key]').first();await select(caption);

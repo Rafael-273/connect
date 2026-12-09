@@ -62,7 +62,7 @@ def workflow_instrumented(func):
             from website.models import external_media as models
             primary = OPERATIONS[operation].primary
             names = {'project': 'ExternalMediaProject', 'project_block_media': 'ProjectBlockMedia',
-                     'broll_asset': 'ProjectBrollAsset', 'preview_artifact': 'ProjectPreviewArtifact',
+                     'broll_asset': 'ProjectBrollAsset', 'stock_import': 'StockImport', 'youtube_audio_import': 'YouTubeAudioImport', 'preview_artifact': 'ProjectPreviewArtifact',
                      'source_proxy': 'ProjectSourceProxy', 'subtitle_review_session': 'SubtitleReviewSession',
                      'project_export': 'ExternalMediaProjectExport'}
             model = getattr(models, names[primary])

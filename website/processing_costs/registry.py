@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def register_render_run(external_id, operation, primary_id, secondary_id, requested_at, **intent_fields):
     from website.models.external_media import (
         ExternalMediaProject, ExternalMediaProjectExport, ProjectBlockMedia,
-        ProjectBrollAsset, ProjectPreviewArtifact, ProjectSourceProxy, SubtitleReviewSession,
+        ProjectBrollAsset, ProjectPreviewArtifact, ProjectSourceProxy, StockImport, SubtitleReviewSession, YouTubeAudioImport,
     )
     from website.models.processing_costs import ProcessingRun
 
@@ -27,6 +27,8 @@ def register_render_run(external_id, operation, primary_id, secondary_id, reques
         'project': ExternalMediaProject,
         'project_block_media': ProjectBlockMedia,
         'broll_asset': ProjectBrollAsset,
+        'stock_import': StockImport,
+        'youtube_audio_import': YouTubeAudioImport,
         'source_proxy': ProjectSourceProxy,
         'preview_artifact': ProjectPreviewArtifact,
         'subtitle_review_session': SubtitleReviewSession,
