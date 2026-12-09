@@ -55,6 +55,7 @@ from ..forms.external_media import (
     VideoMasteringProfileForm,
     VideoMasteringUploadForm,
 )
+from ..models.member import Member
 from ..models.external_media import (
     BackgroundMusicTrack,
     ExternalMediaJob,
@@ -84,6 +85,7 @@ from ..external_media.services import MusicService, ProjectService
 from tempfile import TemporaryDirectory
 
 from ..external_media.editor_persistence import PreviewMutationMixin
+from ..external_media import audio_effects
 from ..external_media.audio_noise import AudioCleanupService, NoiseReductionDecision, ReductionMode
 from ..external_media.audio_mixing import ducking_options, resolved_ducking_config
 from ..external_media.preview import (
@@ -2448,6 +2450,8 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
         return render(request, 'member/external_media/preview.html', self.media_context(
             project=project, revision=revision, session=session, timeline=timeline,
             use_s3=settings.USE_S3, stock_media_enabled=bool(configured()),
+            audio_effects_schema=audio_effects.EDITOR_SCHEMA,
+            audio_effects_presets=self.member.editor_audio_presets,
             person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
             person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
@@ -2555,7 +2559,10 @@ class ExternalMediaProjectPreviewMusicView(ExternalMediaRequiredMixin, PreviewMu
         revision_timeline = (revision.timeline if revision else {}) or {}
         # A requested track is an audition only. It never alters the current
         # revision; the POST endpoint remains the sole save operation.
-        if requested_track_id:
+        if request.GET.get('template') == '1':
+            requested_track_id = None
+            music = MusicService.selected_file(project.editor_settings)
+        elif requested_track_id:
             override = get_object_or_404(
                 BackgroundMusicTrack, pk=requested_track_id, audio_file__isnull=False,
             )
@@ -2781,17 +2788,18 @@ def preview_timeline_with_music(project, timeline):
         music_url = reverse('external_media_project_preview_music', kwargs={'public_id': project.public_id})
         browser_tracks = []
         for item in selected_tracks:
-            url = music_url
+            url = music_url + ('?template=1' if item.get('id') is None else '')
             if item.get('id'):
                 url += f'?track_id={item["id"]}'
             browser_tracks.append({
-                'id': item.get('id'), 'clip_id': item.get('clip_id'), 'name': item.get('name') or '', 'url': url,
+                'id': item.get('id'), 'clip_id': item.get('clip_id') or str(item.get('id') or '0'), 'name': item.get('name') or '', 'url': url,
                 'transition': item.get('transition') or 'CONSTANT_POWER',
                 'transition_duration_ms': int(item.get('transition_duration_ms', 2000)),
                 'start_ms': item.get('start_ms'), 'end_ms': item.get('end_ms'),
                 'source_in_ms': item.get('source_in_ms'),
                 'audio_transition': item.get('audio_transition'),
                 'volume': item.get('volume', 1),
+                **({'audio_effects': item['audio_effects']} if item.get('audio_effects') else {}),
             })
         timeline['music'] = {
             'url': browser_tracks[0]['url'],
@@ -2940,6 +2948,51 @@ class ExternalMediaProjectPreviewVideoTrimView(ExternalMediaRequiredMixin, Previ
         except (AttributeError, TypeError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
         return preview_revision_response(project, self.member, revision)
+
+
+class ExternalMediaProjectAudioEffectsView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
+    def post(self, request, public_id):
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        if project.status not in EDITOR_UPLOAD_STATUSES:
+            return JsonResponse({'error': 'O projeto não está disponível para edição.'}, status=409)
+        try:
+            payload = json.loads(request.body or '{}')
+            if not isinstance(payload.get('effects'), dict):
+                raise ValueError('Configuração de efeitos inválida.')
+            revision = TimelineRevisionService.change_audio_effects(
+                project, self.member, payload.get('kind'), payload.get('clip_id'), payload['effects'],
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        return preview_revision_response(project, self.member, revision)
+
+
+class ExternalMediaAudioEffectPresetsView(ExternalMediaRequiredMixin, View):
+    @transaction.atomic
+    def post(self, request):
+        member = Member.objects.select_for_update().only('editor_audio_presets').get(pk=self.member.pk)
+        presets = dict(member.editor_audio_presets)
+        try:
+            payload = json.loads(request.body or '{}')
+            action, preset_id = payload.get('action'), payload.get('id')
+            if action == 'create' and len(presets) >= 100:
+                raise ValueError('O limite é de 100 presets personalizados.')
+            if action not in {'create', 'rename', 'delete'} or (action != 'create' and preset_id not in presets):
+                raise ValueError('Preset não encontrado.')
+            if action == 'delete':
+                del presets[preset_id]
+            else:
+                name = payload.get('name')
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                    raise ValueError('Informe um nome de até 80 caracteres.')
+                if action == 'create':
+                    preset_id = str(uuid.uuid4())
+                    presets[preset_id] = {'effects': audio_effects.normalize(payload.get('effects'))}
+                presets[preset_id]['name'] = name.strip()
+        except (AttributeError, TypeError, ValueError) as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        Member.objects.filter(pk=member.pk).update(editor_audio_presets=presets)
+        return JsonResponse({'id': preset_id, 'presets': presets})
 
 
 class ExternalMediaProjectPreviewSourceAudioView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):

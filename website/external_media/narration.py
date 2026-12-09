@@ -22,6 +22,7 @@ from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from ..models.external_media import ExternalMediaProject, NarrationPolicy, ProjectNarration
+from .audio_effects import clip_speed
 from .elevenlabs import ElevenLabs, ElevenLabsError
 from .ffmpeg_runner import FFmpegRunner
 from .preview_artifacts import wav_peaks
@@ -267,6 +268,7 @@ def timeline_clips(timeline):
         if length > 0:
             clips.append({
                 **clip, 'end_ms': end,
+                **({'audio_edit_end_ms': clip['end_ms']} if end != clip['end_ms'] and clip.get('audio_effects') else {}),
                 'fade_in_ms': min(clip['fade_in_ms'], length),
                 'fade_out_ms': min(clip['fade_out_ms'], length),
             })
@@ -282,8 +284,10 @@ def _clip_time(value):
 def _clip_values(clip, source_duration, sequence_duration):
     start = _clip_time(clip['start_ms'])
     source = _clip_time(clip['source_in_ms'])
-    end = min(_clip_time(clip['end_ms']), sequence_duration, start + source_duration - source)
-    if end <= start:
+    end = min(_clip_time(clip['end_ms']), start + round((source_duration - source) / clip_speed(clip)))
+    if not clip.get('audio_effects'):
+        end = min(end, sequence_duration)
+    if end <= start or start >= sequence_duration:
         raise ValueError('Posicione a narração dentro do vídeo e do áudio disponível.')
     volume = clip['volume']
     if type(volume) not in (int, float) or not 0 <= volume <= 1 or type(clip['muted']) is not bool:
@@ -350,7 +354,7 @@ def edit_timeline(project, member, payload):
             clips[index] = _clip_values({**clip, 'end_ms': cut, 'fade_out_ms': 0}, narration.duration_ms, duration)
             clips.append(_clip_values({
                 **clip, 'id': selected, 'start_ms': cut,
-                'source_in_ms': clip['source_in_ms'] + cut - clip['start_ms'], 'fade_in_ms': 0,
+                'source_in_ms': clip['source_in_ms'] + round((cut - clip['start_ms']) * clip_speed(clip)), 'fade_in_ms': 0,
             }, narration.duration_ms, duration))
         else:
             clips[index] = _clip_values(

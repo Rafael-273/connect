@@ -1,0 +1,30 @@
+.audio-effects-inspector,
+.audio-effects-section {
+    display: grid;
+    gap: .75rem;
+    min-width: 0;
+}
+.audio-effects-inspector[hidden] { display: none; }
+.audio-effects-inspector .narration-actions { margin: 0; flex-wrap: wrap; }
+.audio-effects-inspector .media-btn[aria-pressed="true"] {
+    border-color: #a73540;
+    background: #43212b;
+    color: #fff;
+}
+.audio-effect {
+    margin: 0;
+    min-width: 0;
+    border-top: 1px solid var(--editor-border, #2b3340);
+}
+.audio-effect legend { padding-right: .5rem; }
+.audio-effect-controls,
+.audio-effect-slider {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .5rem;
+    align-items: center;
+    margin-block: .35rem;
+    font-size: .78rem;
+}
+.audio-effect-slider .preview-range { grid-column: 1 / -1; }
+.audio-effect-slider output { font-variant-numeric: tabular-nums; }

@@ -9,6 +9,7 @@ from website.processing_costs.instrumentation import profiled
 
 from django.conf import settings
 
+from .audio_effects import is_processed, limiter_filter, signal_filters, speed
 from .audio_utils import (
     build_piecewise_expression, clamp, linear_gain_from_db, parse_mean_volume_db,
     settings_from_config,
@@ -382,7 +383,7 @@ class AudioMixingService:
     def build_playlist(
         self, music_paths, output_path, transitions=None, durations_ms=None,
         clip_durations_ms=None, clip_positions_ms=None, clip_source_in_ms=None,
-        clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None,
+        clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None, clip_effects=None,
     ):
         """Create one looping-ready music bed from an ordered playlist.
 
@@ -413,7 +414,7 @@ class AudioMixingService:
         if len(scheduled_positions) == len(paths):
             return self._build_scheduled_playlist(
                 paths, output_path, transitions, durations_ms, scheduled_positions, clip_source_in_ms,
-                clip_transitions, clip_ids, sequence_duration_ms, clip_volumes,
+                clip_transitions, clip_ids, sequence_duration_ms, clip_volumes, clip_effects,
             )
         if any(position is not None for position in clip_positions_ms):
             raise ExternalMediaError('A trilha contém clipes com posições inválidas. Revise os tempos da música na timeline.')
@@ -454,11 +455,11 @@ class AudioMixingService:
 
     def _build_scheduled_playlist(
         self, paths, output_path, transitions, durations_ms, positions_ms, source_in_ms=None,
-        clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None,
+        clip_transitions=None, clip_ids=None, sequence_duration_ms=None, clip_volumes=None, clip_effects=None,
     ):
         filters, labels = self._scheduled_clip_filters(
             paths, transitions, durations_ms, positions_ms, source_in_ms,
-            clip_transitions, clip_ids, clip_volumes,
+            clip_transitions, clip_ids, clip_volumes, clip_effects=clip_effects,
         )
         mix_label = '[music_timeline_mix]' if sequence_duration_ms else '[music_playlist]'
         filters.append(
@@ -476,7 +477,7 @@ class AudioMixingService:
             command.extend(['-stream_loop', '-1', '-i', str(path)])
         command.extend([
             '-filter_complex', ';'.join(filters), '-map', '[music_playlist]',
-            '-c:a', 'pcm_s16le', str(output_path),
+            '-c:a', 'pcm_f32le' if any(map(is_processed, clip_effects or [])) else 'pcm_s16le', str(output_path),
         ])
         self.runner.run(command)
         return Path(output_path)
@@ -484,7 +485,7 @@ class AudioMixingService:
     def _scheduled_clip_filters(
         self, paths, transitions, durations_ms, positions_ms, source_in_ms=None,
         clip_transitions=None, clip_ids=None, clip_volumes=None, *, clip_fades_ms=None, input_offset=0,
-        source_inputs=None,
+        source_inputs=None, clip_effects=None,
     ):
         """Mix a playlist at the exact editorial positions from the timeline.
 
@@ -507,6 +508,8 @@ class AudioMixingService:
             except (TypeError, ValueError, IndexError):
                 source_offsets.append(0)
         original_offsets = list(source_offsets)
+        effects = (list(clip_effects or []) + [None] * len(paths))[:len(paths)]
+        rates = [speed(item) for item in effects]
         clip_volumes = list(clip_volumes or [])
         for index in range(1, len(paths)):
             spec = clip_transitions[index]
@@ -520,12 +523,13 @@ class AudioMixingService:
                 {'start_ms': right_start, 'end_ms': right_end, 'source_in_ms': source_offsets[index], 'audio_transition': spec},
                 round(self._probe_duration_s(paths[index - 1]) * 1000),
                 round(self._probe_duration_s(paths[index]) * 1000),
+                left_rate=rates[index - 1], right_rate=rates[index],
             )
             if not window:
                 continue
             audible_positions[index - 1] = (audible_positions[index - 1][0], window['end_ms'])
             audible_positions[index] = (window['start_ms'], right_end)
-            source_offsets[index] -= right_start - window['start_ms']
+            source_offsets[index] -= round((right_start - window['start_ms']) * rates[index])
             fade_outs[index - 1] = (window['start_ms'], window['duration_ms'])
             fade_ins[index] = (window['start_ms'], window['duration_ms'])
         # Legacy projects can retain their visually overlapping transitions.
@@ -563,19 +567,27 @@ class AudioMixingService:
             input_index, prepare = source_inputs[index] if source_inputs else (index + input_offset, '')
             chain = (
                 f'[{input_index}:a:0]{prepare}aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
-                f'atrim=start={source_start_s:.3f}:duration={duration_s:.3f},asetpts=N/SR/TB'
+                f'atrim=start={source_start_s:.3f}:duration={duration_s * rates[index]:.6f},asetpts=N/SR/TB'
             )
+            processing = signal_filters(effects[index])
+            if processing:
+                chain += ',aformat=sample_fmts=fltp'
+                if rates[index] != 1 or (effects[index].get('pitch') or {}).get('enabled'):
+                    chain += ',apad=pad_dur=0.12'
+                chain += ',' + ','.join(processing)
+                chain += f',apad=whole_dur={duration_s:.3f},atrim=duration={duration_s:.3f},asetpts=N/SR/TB'
             try:
                 clip_volume = max(0.0, min(1.0, float(clip_volumes[index])))
             except (TypeError, ValueError, IndexError):
                 clip_volume = 1.0
             chain += f',volume={clip_volume:.4f}'
             if clip_fades_ms is not None:
-                fade_in, fade_out = clip_fades_ms[index]
+                length = positions_ms[index][1] - positions_ms[index][0]
+                fade_in, fade_out = (min(fade, length) for fade in clip_fades_ms[index])
                 if fade_in:
                     chain += f',afade=t=in:st=0:d={fade_in / 1000:.3f}'
                 if fade_out:
-                    fade_start = (positions_ms[index][1] - positions_ms[index][0] - fade_out) / 1000
+                    fade_start = (length - fade_out) / 1000
                     chain += f',afade=t=out:st={fade_start:.3f}:d={fade_out / 1000:.3f}'
             if index in fade_ins:
                 fade_start, fade_duration = fade_ins[index]
@@ -591,7 +603,7 @@ class AudioMixingService:
             output_labels.append(label)
         return filters, output_labels
 
-    def mix_narrations(self, video_path, paths, clips, output_path, duration_ms):
+    def mix_narrations(self, video_path, paths, clips, output_path, duration_ms, *, protect_peaks=False):
         """Mix finite voice clips against the existing dialogue and music mix."""
         filters, labels = self._scheduled_clip_filters(
             paths, ['NONE'] * (len(clips) - 1), [],
@@ -599,7 +611,7 @@ class AudioMixingService:
             [clip['source_in_ms'] for clip in clips],
             clip_volumes=[clip['volume'] for clip in clips],
             clip_fades_ms=[(clip['fade_in_ms'], clip['fade_out_ms']) for clip in clips],
-            input_offset=1,
+            input_offset=1, clip_effects=[clip.get('audio_effects') for clip in clips],
         )
         length = duration_ms * 48
         filters.append(
@@ -608,7 +620,8 @@ class AudioMixingService:
         )
         filters.append(
             f'[program]{"".join(labels)}amix=inputs={len(labels) + 1}:duration=first:'
-            f'dropout_transition=0:normalize=0[a]'
+            'dropout_transition=0:normalize=0'
+            + (',' + limiter_filter() if protect_peaks else '') + '[a]'
         )
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
         for path in paths:
@@ -631,12 +644,15 @@ class AudioMixingService:
             clip_volumes=[clip['volume'] for clip in clips],
             clip_fades_ms=[(clip['fade_in_ms'], clip['fade_out_ms']) for clip in clips],
             source_inputs=[(indexes[path], source_filters[path]) for path in paths],
+            clip_effects=[clip.get('audio_effects') for clip in clips],
         )
         length = duration_ms * 48
         filters.append(f'anullsrc=r=48000:cl=stereo,atrim=end_sample={length}[silence]')
         filters.append(
             f'[silence]{"".join(labels)}amix=inputs={len(labels) + 1}:duration=first:'
-            'dropout_transition=0:normalize=0[a]'
+            'dropout_transition=0:normalize=0'
+            + (',' + limiter_filter() if any(is_processed(clip.get('audio_effects')) for clip in clips) else '')
+            + '[a]'
         )
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
         for path in unique_paths:
@@ -750,7 +766,7 @@ class AudioMixingService:
         self, video_path: Path, music_path: Path, output_path: Path, *,
         music_volume: float, duration_ms: int, speech_blocks=None, protected_ranges=None,
         settings_: DuckingSettings = None, ducking_enabled: bool = True, spectral_enabled: bool = False,
-        music_keyframes=None, scheduled_music=False,
+        music_keyframes=None, scheduled_music=False, protect_peaks=False,
     ) -> AudioMixResult:
         self._validate_music_input(music_path)
         settings_ = settings_ or DuckingSettings()
@@ -770,7 +786,7 @@ class AudioMixingService:
             loop_metrics = self._mix_flat(
                 video_path, music_path, output_path, music_volume, duration_ms=duration_ms,
                 settings_=settings_, music_keyframes=music_keyframes,
-                scheduled_music=scheduled_music,
+                scheduled_music=scheduled_music, protect_peaks=protect_peaks,
             )
             metrics['duck_db'] = 0.0
             metrics['mode'] = 'flat'
@@ -828,7 +844,7 @@ class AudioMixingService:
             music_label = f'[{current_label}]'
         filters.append(
             f'[dialogue]{music_label}amix=inputs=2:duration=longest:dropout_transition=0,'
-            f'atrim=duration={duration_s:.3f}[a]'
+            f'atrim=duration={duration_s:.3f}' + (',' + limiter_filter() if protect_peaks else '') + '[a]'
         )
 
         self.runner.run([
@@ -934,7 +950,7 @@ class AudioMixingService:
 
     def _mix_flat(
         self, video_path, music_path, output_path, music_volume, *, duration_ms,
-        settings_=None, music_keyframes=None, scheduled_music=False,
+        settings_=None, music_keyframes=None, scheduled_music=False, protect_peaks=False,
     ):
         settings_ = settings_ or DuckingSettings()
         loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms, scheduled_music=scheduled_music)
@@ -952,7 +968,7 @@ class AudioMixingService:
                 *loop_filters,
                 f"{loop_label}volume={float(music_volume):.3f},volume=eval=frame:volume='{manual_expression}'[music]",
                 f'[dialogue][music]amix=inputs=2:duration=longest:dropout_transition=0,'
-                f'atrim=duration={duration_s:.3f}[a]',
+                f'atrim=duration={duration_s:.3f}' + (',' + limiter_filter() if protect_peaks else '') + '[a]',
             ]),
             '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
             '-movflags', '+faststart', str(output_path),

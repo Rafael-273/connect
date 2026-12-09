@@ -404,3 +404,84 @@ class SourceAudioTimelineTests(TestCase):
             project, self.member, effect_revision.timeline['brolls'][0]['id'], {'audio_gain': 1},
         )
         self.verify_sound(self.render(revision), [(0.55, 880), (1.55, 1320), (2.65, 440), (3.4, (440, 1760))])
+
+    def test_audio_effects_are_revisioned_and_render_on_each_audio_lane(self):
+        from website.external_media.narration import edit_timeline
+        from website.test_narration import mp3_tone
+
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [source] = initial.timeline['source_audio_clips']
+        endpoint = reverse('external_media_project_audio_effects', args=[self.project.public_id])
+
+        def change(kind, clip_id, effects, expected=200):
+            response = self.client.post(endpoint, {
+                'kind': kind, 'clip_id': clip_id, 'effects': effects,
+            }, content_type='application/json')
+            self.assertEqual(response.status_code, expected, response.content)
+            self.project.refresh_from_db()
+            return self.project.current_timeline_revision
+
+        slower = {'speed': {'enabled': True, 'rate': .5}}
+        change('audio', source['id'], slower, 400)
+        linked = change('audio', source['id'], {'pitch': {'enabled': True, 'semitones': -3}})
+        self.assertEqual(linked.timeline['clips'], initial.timeline['clips'])
+        self.assertTrue(linked.timeline['source_audio_requires_mix'])
+        self.assertNotIn('audio_effects', initial.timeline['source_audio_clips'][0])
+        self.command('unlink', audio_id=source['id'])
+        trimmed = self.command('trim', audio_id=source['id'], start_ms=0, end_ms=1000)
+        independent = change('audio', source['id'], {
+            **slower, 'pitch': {'enabled': True, 'semitones': -3},
+        })
+        self.assertEqual(independent.timeline['source_audio_clips'][0]['end_ms'], 2000)
+        self.assertEqual(independent.timeline['clips'], trimmed.timeline['clips'])
+
+        narration = ProjectNarration.objects.create(
+            project=self.project, created_by=self.member, script='Fala', voice_id='test', voice_name='Test',
+            model_id='test', characters=4, request_key=uuid4(), duration_ms=1000,
+            status=ProjectNarration.Status.READY,
+            audio_file=ContentFile(mp3_tone(660, 1), name='efeitos-narracao.mp3'),
+        )
+        _, narration_clip = edit_timeline(self.project, self.member, {
+            'action': 'add', 'narration_id': str(narration.public_id), 'start_ms': 2000,
+        })
+        change('narration', narration_clip, {'pitch': {'enabled': True, 'semitones': 3}})
+        music = BackgroundMusicTrack.objects.create(
+            name='Trilha com efeito', audio_file=ContentFile(mp3_tone(1320, 1), name='efeitos-musica.mp3'),
+        )
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [{
+            'track_id': music.pk, 'clip_id': 'music-effect-test', 'start_ms': 3000, 'end_ms': 4000,
+        }])
+        TimelineRevisionService.update_music_volume(self.project, self.member, 1)
+        final = change('music', 'music-effect-test', {'pitch': {'enabled': True, 'semitones': -4}})
+        TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+        self.project.refresh_from_db()
+        self.assertNotIn('audio_effects', self.project.current_timeline_revision.timeline['music_tracks'][0])
+        TimelineRevisionService.navigate_history(self.project, self.member, 'redo')
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision_id, final.pk)
+        self.assertContains(self.client.get(reverse('external_media_project_preview', args=[self.project.public_id])),
+                            'Efeitos de áudio')
+        self.verify_sound(self.render(final), [(1.10, 370), (2.40, 785), (3.40, 1048)])
+
+    def test_custom_audio_presets_persist_outside_project_revisions(self):
+        url = reverse('external_media_audio_effect_presets')
+
+        def command(**payload):
+            response = self.client.post(url, payload, content_type='application/json')
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+
+        created = command(action='create', name=' Minha voz ', effects={
+            'pitch': {'enabled': True, 'semitones': -3.5}, 'unknown': {'enabled': True},
+        })
+        key = created['id']
+        self.assertEqual(created['presets'][key], {
+            'name': 'Minha voz', 'effects': {'pitch': {'enabled': True, 'semitones': -3.5}},
+        })
+        command(action='rename', id=key, name='Minha voz 2')
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.editor_audio_presets[key]['name'], 'Minha voz 2')
+        command(action='delete', id=key)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.editor_audio_presets, {})
+        self.assertFalse(self.project.timeline_revisions.exists())

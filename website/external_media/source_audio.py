@@ -11,6 +11,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 
+from .audio_effects import clip_speed, is_processed
 from .canonical import SourceManifestBuilder
 from .exceptions import ExternalMediaError
 from .s3_upload import S3DirectUpload
@@ -252,6 +253,7 @@ def needs_source_audio_mix(timeline):
     )
     return expected != actual or any(
         clip.get('enabled') is False or clip['muted'] or clip['volume'] != 1 or clip['fade_in_ms'] or clip['fade_out_ms']
+        or is_processed(clip.get('audio_effects'))
         for clip in timeline.get('source_audio_clips', [])
     )
 
@@ -279,6 +281,8 @@ def edit_source_audio(timeline, payload):
         raise ValueError('Selecione um clipe de áudio original desta revisão.')
     group = item.get('link_group_id')
     if action == 'link':
+        if clip_speed(item) != 1:
+            raise ValueError('Restaure a velocidade para 1× antes de vincular ao vídeo.')
         key = payload.get('video_key')
         if key not in videos or not videos[key].get('source_audio_managed') or group or links[key]:
             raise ValueError('Selecione um vídeo e um clipe de áudio sem vínculo.')
@@ -317,7 +321,7 @@ def edit_source_audio(timeline, payload):
             left, right = int(payload['start_ms']), int(payload['end_ms'])
             if not start <= left < right <= end or right - left < MIN_CLIP_MS:
                 raise ValueError('Mantenha ao menos um quadro de áudio dentro do clipe.')
-            item.update(start_ms=left, end_ms=right, source_in_ms=item['source_in_ms'] + left - start)
+            item.update(start_ms=left, end_ms=right, source_in_ms=item['source_in_ms'] + round((left - start) * clip_speed(item)))
             _limit_fades(item)
         elif action == 'split':
             point = int(payload['at_ms'])
@@ -328,7 +332,7 @@ def edit_source_audio(timeline, payload):
             audio.append(_limit_fades({
                 **item, 'id': f'original:{uuid4().hex}', 'start_ms': point,
                 'link_group_id': group if keep_right else None,
-                'source_in_ms': item['source_in_ms'] + point - start, 'fade_in_ms': 0,
+                'source_in_ms': item['source_in_ms'] + round((point - start) * clip_speed(item)), 'fade_in_ms': 0,
             }))
             item.update(end_ms=point, fade_out_ms=0, link_group_id=None if keep_right else group)
             _limit_fades(item)

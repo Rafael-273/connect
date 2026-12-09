@@ -35,6 +35,7 @@ class Member(BaseModel):
 
     user = models.OneToOneField('User', on_delete=models.CASCADE, null=True, blank=True)
     name = models.CharField(max_length=150)
+    editor_audio_presets = models.JSONField(default=dict, blank=True)
     profile_picture = models.ImageField(
         upload_to='profile_pictures/',
         blank=True,

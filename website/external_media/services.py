@@ -46,6 +46,7 @@ from website.models.external_media import (
     project_editor_settings,
 )
 
+from .audio_effects import is_processed
 from .audio_mastering import AudioMasteringService, MasteringTarget
 from .audio_mixing import AudioMixingService, DuckingSettings, ducking_options, group_speech_blocks
 from .audio_noise import (
@@ -1874,20 +1875,22 @@ class MusicService:
         if isinstance(requested, list):
             ids = []
             requested_clips = []
-            for item in requested:
-                try:
-                    track_id = int((item or {}).get('track_id'))
-                except (TypeError, ValueError):
-                    continue
-                if track_id > 0:
-                    if track_id not in ids:
+            for index, item in enumerate(requested):
+                track_id = (item or {}).get('track_id')
+                if track_id != 'template':
+                    try:
+                        track_id = int(track_id)
+                    except (TypeError, ValueError):
+                        continue
+                if track_id == 'template' or track_id > 0:
+                    if track_id != 'template' and track_id not in ids:
                         ids.append(track_id)
                     try:
                         transition_duration_ms = int((item or {}).get('transition_duration_ms', 2000))
                     except (TypeError, ValueError):
                         transition_duration_ms = 2000
                     requested_clips.append({
-                        'clip_id': str((item or {}).get('clip_id') or f'legacy-{len(requested_clips)}'),
+                        'clip_id': str((item or {}).get('clip_id') or f'legacy-{index}'),
                         'track_id': track_id,
                         'transition': str((item or {}).get('transition') or 'CONSTANT_POWER').upper(),
                         'transition_duration_ms': max(0, min(10_000, transition_duration_ms)),
@@ -1896,6 +1899,7 @@ class MusicService:
                         'source_in_ms': (item or {}).get('source_in_ms'),
                         'audio_transition': (item or {}).get('audio_transition'),
                         'volume': (item or {}).get('volume', 1),
+                        **({'audio_effects': item['audio_effects']} if item.get('audio_effects') else {}),
                     })
             available = {
                 item.pk: item for item in BackgroundMusicTrack.objects.filter(pk__in=ids).exclude(audio_file='')
@@ -1903,7 +1907,11 @@ class MusicService:
             resolved = []
             for clip in requested_clips:
                 track = available.get(clip['track_id'])
-                if track:
+                if clip['track_id'] == 'template':
+                    field = MusicService.selected_file(version)
+                    if field:
+                        resolved.append({'id': None, 'name': '', 'file': field, **clip})
+                elif track:
                     resolved.append({
                         'id': track.pk, 'name': track.name, 'file': track.audio_file,
                         **clip,
@@ -3378,6 +3386,7 @@ class ExternalMediaProjectPipeline:
                 [item.get('clip_id') or item.get('id') for item in music_tracks],
                 sequence_duration_ms=(music_timeline.get('sequence') or {}).get('duration_ms'),
                 clip_volumes=[item.get('volume', 1) for item in music_tracks],
+                clip_effects=[item.get('audio_effects') for item in music_tracks],
             )
         else:
             music = local_music_tracks[0] if local_music_tracks else None
@@ -4360,6 +4369,15 @@ class ExternalMediaProjectPipeline:
         return AudioMixingService(runner).mix_narrations(
             video_path, [paths[clip['narration_id']] for clip in clips], clips,
             workdir / 'narration-mixed.mp4', duration_ms,
+            protect_peaks=self._has_clip_audio_effects(timeline),
+        )
+
+    @staticmethod
+    def _has_clip_audio_effects(timeline):
+        return any(
+            is_processed(clip.get('audio_effects'))
+            for lane in ('music_tracks', 'narration_clips', 'source_audio_clips')
+            for clip in timeline.get(lane, [])
         )
 
     def _finalize_audio(self, project, job, workdir, video_path, music_path, plan):
@@ -4446,6 +4464,7 @@ class ExternalMediaProjectPipeline:
                         revision_ducking.get('spectral_enabled', version.audio_spectral_ducking_enabled)
                     ),
                     music_keyframes=revision_mix.get('music_keyframes') or [],
+                    protect_peaks=self._has_clip_audio_effects(revision_timeline),
                     scheduled_music=any(
                         clip.get('start_ms') is not None and clip.get('end_ms') is not None
                         for clip in (revision_timeline.get('music_tracks') or [])

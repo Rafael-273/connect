@@ -23,25 +23,49 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         this.sequenceDurationMs = 0;
         this.captions = [];
         this.sourceDurations = new Map();
+        this.auditionOriginal = null;
+        this.config = null;
+        this.needsEffects = false;
+        this.workletReady = false;
     }
 
     invalidateTiming() { this.bedCache=null; this.automationCache=new WeakMap(); }
 
     unlock() {
-        if (!this.useAudioGraph) return;
+        if (!this.useAudioGraph && !this.needsEffects && !this.audioContext) return;
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (!AudioContext) return;
         try {
-            this.audioContext ||= new AudioContext();
-            this.channels.forEach(channel => this.connectChannel(channel));
-            this.audioContext.resume().catch(() => {});
+            if (!this.audioContext) {
+                this.audioContext = new AudioContext();
+                if (this.config) this.sync(this.config, this.globalMs);
+                else this.channels.forEach(channel => this.connectChannel(channel));
+            }
+            if (this.audioContext.state !== 'running') this.audioContext.resume().catch(() => {});
+            if (this.needsEffects && !this.workletLoading) {
+                this.workletLoading = window.ConnectAudioEffects.load(this.audioContext).then(ready => {
+                    this.workletReady = ready;
+                    if (this.config) this.sync(this.config, this.globalMs);
+                    return ready;
+                });
+            }
         } catch (_) { /* Keep native playback if Web Audio is unavailable. */ }
     }
 
     connectChannel(channel) {
-        if (!this.audioContext || this.audioNodes.has(channel)) return this.audioNodes.get(channel);
+        if (!this.audioContext) return null;
+        const existing = this.audioNodes.get(channel);
+        if (existing) {
+            if (existing.detached) {
+                existing.source.connect(existing.gain);
+                existing.gain.connect(this.audioContext.destination);
+                existing.detached = false;
+            }
+            return existing;
+        }
         const source = this.audioContext.createMediaElementSource(channel);
         const gain = this.audioContext.createGain();
+        channel.addEventListener?.('seeking', () => window.ConnectAudioEffects?.reset(this.audioNodes.get(channel)));
         gain.gain.value = Number.isFinite(channel.volume) ? channel.volume : 1;
         source.connect(gain);
         gain.connect(this.audioContext.destination);
@@ -51,12 +75,34 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         return nodes;
     }
 
+    releaseChannel(channel, discard = false) {
+        const nodes = this.audioNodes.get(channel);
+        if (nodes) {
+            window.ConnectAudioEffects?.release(nodes);
+            if (!nodes.detached) {
+                nodes.source.disconnect();
+                nodes.gain.disconnect();
+                nodes.detached = true;
+            }
+            if (discard) this.audioNodes.delete(channel);
+        }
+    }
+
     configure(config) {
+        this.config = config;
         this.invalidateTiming();
         if (!config) {
             this.pause();
-            this.channels.forEach(channel=>{if(channel.dataset?.loadedSource){channel.removeAttribute('src');channel.load();delete channel.dataset.loadedSource;}});
+            this.channels.forEach(channel => {
+                this.releaseChannel(channel, channel !== this.audio);
+                if (channel.dataset?.loadedSource) {
+                    channel.removeAttribute('src');
+                    channel.load();
+                    delete channel.dataset.loadedSource;
+                }
+            });
             this.tracks = [];
+            this.needsEffects = false;
             this.signature = '';
             this.position = {index: -1, local: 0, overlap: 0, active: []};
             this.audio.removeAttribute('src');
@@ -69,15 +115,27 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             track.clip_id || track.id || track.url, track.url,
         ]));
         this.tracks = tracks;
+        this.needsEffects = tracks.some(track => window.ConnectAudioEffects?.needsGraph(track.audio_effects));
+        if (this.audioContext && this.needsEffects && !this.workletLoading) this.unlock();
         if (this.signature !== signature) {
             this.pause();
-            this.channels.forEach(channel=>{if(channel.dataset?.loadedSource){const duration=Number(channel.duration);if(duration>0&&Number.isFinite(duration))this.sourceDurations.set(channel.dataset.loadedSource,duration);channel.removeAttribute('src');channel.load();delete channel.dataset.loadedSource;}});
+            this.channels.forEach(channel => {
+                this.releaseChannel(channel, channel !== this.audio);
+                if (!channel.dataset.loadedSource) return;
+                const duration = Number(channel.duration);
+                if (duration > 0 && Number.isFinite(duration)) this.sourceDurations.set(channel.dataset.loadedSource, duration);
+                channel.removeAttribute('src');
+                channel.load();
+                delete channel.dataset.loadedSource;
+            });
             this.signature = signature;
             this.position = {index: -1, local: 0, overlap: 0, active: []};
             this.tracks = tracks;
             this.channels = tracks.map((track, index) => index === 0 ? this.audio : new Audio());
             this.channels.forEach((channel, index) => {
                 channel.loop = this.loop;
+                if ('preservesPitch' in channel) channel.preservesPitch = true;
+                else if ('webkitPreservesPitch' in channel) channel.webkitPreservesPitch = true;
                 channel.playbackRate = this.playbackRate;
                 channel.preload = 'none';
                 channel.dataset.source = tracks[index].url;
@@ -105,11 +163,23 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             if(needed.has(index)){
                 const current=this.position.index>=0?this.position.index:0;
                 channel.preload=scheduled||index===current||index===current+1?'auto':'metadata';
-                if(channel.dataset.loadedSource!==source){channel.dataset.loadedSource=source;if(this.useAudioGraph){const url=new URL(source,window.location.href);url.searchParams.set('audio_graph','1');channel.src=url.href}else channel.src=source;channel.load()}
+                const graph = this.useAudioGraph || this.audioNodes.has(channel)
+                    || window.ConnectAudioEffects?.needsGraph(this.tracks[index].audio_effects) ? '1' : '';
+                if (channel.dataset.loadedSource !== source || (channel.dataset.audioGraph || '') !== graph) {
+                    channel.dataset.loadedSource = source;
+                    channel.dataset.audioGraph = graph;
+                    if (graph) {
+                        const url = new URL(source, window.location.href);
+                        url.searchParams.set('audio_graph', '1');
+                        channel.src = url.href;
+                    } else channel.src = source;
+                    channel.load();
+                }
             }else if(channel.dataset.loadedSource){
                 const duration=Number(channel.duration);
                 if(duration>0&&Number.isFinite(duration))this.sourceDurations.set(source,duration);
                 channel.pause();channel.removeAttribute('src');channel.load();delete channel.dataset.loadedSource;channel.preload='none';
+                this.releaseChannel(channel);
             }
         });
     }
@@ -124,14 +194,17 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         // Apply the final gain before starting a newly active channel. Never
         // pass through mute or the unattenuated volume on the video clock.
         this.applyVolumes(config, this.globalMs, this.volumeFactorAt(config, this.globalMs));
+        const active = position.active && new Map(position.active.map(item => [item.index, item]));
         this.channels.forEach((channel, index) => {
-            const shouldBeActive = position.active ? position.active.some(item => item.index === index) : index === position.index || index === position.index + 1 && position.overlap > 0;
+            const shouldBeActive = active ? active.has(index) : index === position.index || index === position.index + 1 && position.overlap > 0;
             if (!shouldBeActive) {
-                channel.pause();
+                if (!channel.paused) channel.pause();
                 return;
             }
-            const target = position.active ? position.active.find(item => item.index === index).local : index === position.index ? position.local : (position.nextLocal ?? Math.max(0, position.local - this.duration(index) + position.overlap));
-            if (Math.abs(channel.currentTime - target) > (force ? .025 : .12)) channel.currentTime = target;
+            this.applyPlaybackRate(channel, index);
+            if (channel.readyState === 0) return;
+            const target = active ? active.get(index).local : index === position.index ? position.local : (position.nextLocal ?? Math.max(0, position.local - this.duration(index) + position.overlap));
+            if ((!channel.seeking || force) && Math.abs(channel.currentTime - target) > (force ? .025 : .12)) channel.currentTime = target;
             if (this.isPlaying && channel.paused) channel.play().catch(() => {});
         });
     }
@@ -155,20 +228,41 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         return factor;
     }
 
+    effectsAt(index) {
+        const track = this.tracks[index];
+        return this.auditionOriginal !== null && String(track?.clip_id || track?.id) === this.auditionOriginal
+            ? null : track?.audio_effects;
+    }
+
+    clipRate(index) {
+        return window.ConnectAudioEffects?.speed(this.effectsAt(index)) || 1;
+    }
+
+    applyPlaybackRate(channel, index) {
+        const rate = this.playbackRate * this.clipRate(index);
+        if (channel.playbackRate !== rate) channel.playbackRate = rate;
+    }
+
     setPlaybackRate(rate) {
         this.playbackRate = Number.isFinite(rate) && rate > 0 ? rate : 1;
-        this.channels.forEach(channel => { if (channel.playbackRate !== this.playbackRate) channel.playbackRate = this.playbackRate; });
+        this.channels.forEach((channel, index) => this.applyPlaybackRate(channel, index));
     }
 
     pause() {
         this.isPlaying = false;
-        this.channels.forEach(channel => channel.pause());
+        this.channels.forEach(channel => {
+            channel.pause();
+            const nodes = this.audioNodes.get(channel);
+            if (nodes) nodes.gain.gain.value = 0;
+        });
     }
 
     play() {
         this.isPlaying = true;
+        if (this.config) this.applyVolumes(this.config, this.globalMs, this.volumeFactorAt(this.config, this.globalMs));
         if (this.position.index < 0) return Promise.resolve();
-        if (this.position.active) return Promise.all(this.position.active.map(item => this.channels[item.index].play())).then(() => undefined);
+        if (this.position.active) return Promise.all(this.position.active.filter(item => this.channels[item.index].readyState !== 0)
+            .map(item => this.channels[item.index].play())).then(() => undefined);
         const current = this.channels[this.position.index] || this.audio;
         const next = this.channels[this.position.index + 1];
         const promises = [current.play()];
@@ -186,10 +280,25 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         const nowMs = Math.max(0, Number(globalMs) || 0);
         const scheduled = this.tracks.every(track => Number.isFinite(Number(track.start_ms)) && Number.isFinite(Number(track.end_ms)) && Number(track.end_ms) > Number(track.start_ms));
         if (scheduled) {
-            const ranges = this.tracks.map(track => ({start:Number(track.start_ms),end:Number(track.end_ms),source:Number(track.source_in_ms)||0, gain:Math.max(0, Math.min(1, Number(track.volume ?? 1)))}));
+            const ranges = this.tracks.map((track, index) => {
+                const rate = this.clipRate(index);
+                const start = Number(track.start_ms);
+                const editedRate = window.ConnectAudioEffects?.speed(track.audio_effects) || 1;
+                const end = rate === editedRate ? Number(track.end_ms)
+                    : start + Math.round((Number(track.audio_edit_end_ms ?? track.end_ms) - start) * editedRate);
+                return {
+                    start, end,
+                    source: Number(track.source_in_ms) || 0, gain: Math.max(0, Math.min(1, Number(track.volume ?? 1))),
+                    rate,
+                };
+            });
             this.tracks.slice(1).forEach((track, offset) => {
                 const index=offset+1,left=this.tracks[offset];
-                let fadeWindow=window.ConnectMusicTransitions?.windowFor(left,track,this.duration(offset)*1000,this.duration(index)*1000)||null;
+                let fadeWindow = track.audio_transition ? window.ConnectMusicTransitions?.windowFor(
+                    {...left, end_ms: ranges[offset].end, rate: ranges[offset].rate},
+                    {...track, end_ms: ranges[index].end, rate: ranges[index].rate},
+                    this.duration(offset) * 1000, this.duration(index) * 1000,
+                ) : null;
                 if (!track.audio_transition && String(track.transition||'NONE').toUpperCase()==='CONSTANT_POWER') {
                     const start=Math.max(Number(left.start_ms),Number(track.start_ms));
                     const duration=Math.min(Math.max(0,Number(left.end_ms)-start),Number(track.end_ms)-start,Math.max(0,Number(track.transition_duration_ms??2000)));
@@ -198,7 +307,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
                 if(!fadeWindow)return;
                 if(track.audio_transition){
                     ranges[offset].end=fadeWindow.end_ms;
-                    ranges[index].source-=Number(track.start_ms)-fadeWindow.start_ms;
+                    ranges[index].source-=Math.round((Number(track.start_ms)-fadeWindow.start_ms)*ranges[index].rate);
                     ranges[index].start=fadeWindow.start_ms;
                 }
                 const progress=Math.max(0,Math.min(1,(nowMs-fadeWindow.start_ms)/fadeWindow.duration_ms));
@@ -206,14 +315,16 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
                 ranges[index].gain*=Math.sin(progress*Math.PI/2);
             });
             const active = ranges.flatMap((range, index) => {
+                if (nowMs < range.start || nowMs >= range.end) return [];
                 const duration = this.duration(index);
-                if (!duration || nowMs < range.start || nowMs >= range.end) return [];
+                if (!duration) return [];
                 const track = this.tracks[index];
                 const elapsed = nowMs - range.start;
-                const local = (range.source + elapsed) / 1000;
+                const local = (range.source + elapsed * range.rate) / 1000;
                 if (!this.loop && local >= duration) return [];
-                const fadeIn = track.fade_in_ms ? Math.min(1, elapsed / track.fade_in_ms) : 1;
-                const fadeOut = track.fade_out_ms ? Math.min(1, (range.end - nowMs) / track.fade_out_ms) : 1;
+                const length = range.end - range.start;
+                const fadeIn = track.fade_in_ms ? Math.min(1, elapsed / Math.min(length, track.fade_in_ms)) : 1;
+                const fadeOut = track.fade_out_ms ? Math.min(1, (range.end - nowMs) / Math.min(length, track.fade_out_ms)) : 1;
                 return [{
                     index, local: this.loop ? local % duration : local,
                     gain: track.muted ? 0 : range.gain * fadeIn * fadeOut,
@@ -258,9 +369,14 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             const volume = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 0;
             // Repeated HTMLMediaElement.volume writes reach the browser audio
             // mixer. Write only the final value, and only when it changes.
-            const nodes = this.audioContext ? this.connectChannel(channel) : null;
+            const nodes = this.audioContext && (!this.config || channel.dataset?.audioGraph === '1' && channel.dataset.loadedSource)
+                ? this.connectChannel(channel) : this.audioNodes.get(channel);
             if (nodes) {
-                if (nodes.gain.gain.value !== volume) nodes.gain.gain.value = volume;
+                if (channel.dataset?.loadedSource) {
+                    window.ConnectAudioEffects?.update(nodes, this.audioContext, this.effectsAt(index), this.workletReady);
+                }
+                const target = this.config && !this.isPlaying ? 0 : volume;
+                if (nodes.gain.gain.value !== target) nodes.gain.gain.value = target;
             } else if (channel.volume !== volume) channel.volume = volume;
         });
     }

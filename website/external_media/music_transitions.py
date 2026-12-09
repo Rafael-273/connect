@@ -6,7 +6,7 @@ Half-clip limits prevent transitions on adjacent joins from colliding.
 """
 
 
-def transition_window(left, right, source_duration_ms, incoming_duration_ms=None):
+def transition_window(left, right, source_duration_ms, incoming_duration_ms=None, *, left_rate=1, right_rate=1):
     spec = right.get('audio_transition')
     if not isinstance(spec, dict) or spec.get('type') != 'CONSTANT_POWER':
         return None
@@ -20,10 +20,10 @@ def transition_window(left, right, source_duration_ms, incoming_duration_ms=None
     requested = max(0, min(10000, int(spec.get('duration_ms') or 0)))
     left_length = cut - int(left['start_ms'])
     right_length = int(right['end_ms']) - cut
-    head = min(max(0, int(right.get('source_in_ms') or 0)), left_length // 2)
+    head = min(max(0, int(int(right.get('source_in_ms') or 0) / right_rate)), left_length // 2)
     if incoming_duration_ms is not None and int(right.get('source_in_ms') or 0) > incoming_duration_ms:
         head = 0  # A loop iteration is not an original-file handle.
-    tail = min(max(0, int(source_duration_ms) - int(left.get('source_in_ms') or 0) - left_length), right_length // 2)
+    tail = min(max(0, int((source_duration_ms - int(left.get('source_in_ms') or 0)) / left_rate) - left_length), right_length // 2)
     before = min(requested // 2, head)
     after = min(requested - before, tail)
     before = min(requested - after, head)

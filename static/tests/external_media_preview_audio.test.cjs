@@ -78,3 +78,27 @@ test('narration follows the shared clock, uses its source offset and never loops
     assert.equal(audio.positionAt(2800).active[0].gain, .25);
     assert.equal(audio.positionAt(4800).active.length, 0);
 });
+
+test('A/B keeps the source offset and switches independently between the two playback rates', () => {
+    window.ConnectAudioEffects = {speed: effects => effects?.speed?.enabled ? effects.speed.rate : 1};
+    try {
+        const channel = {duration: 8};
+        const audio = new window.ConnectPreviewAudio(channel, {loop: false});
+        audio.tracks = [{
+            clip_id: 'narration-a', start_ms: 500, end_ms: 3500, audio_edit_end_ms: 4500,
+            source_in_ms: 400, audio_effects: {speed:{enabled:true, rate:.8}},
+        }];
+        assert.equal(audio.positionAt(1500).active[0].local, 1.2);
+        audio.setPlaybackRate(1.25);
+        assert.equal(channel.playbackRate, 1);
+        audio.auditionOriginal = 'narration-a';
+        assert.equal(audio.positionAt(1500).active[0].local, 1.4);
+        assert.equal(audio.positionAt(3600).active.length, 1);
+        audio.setPlaybackRate(1.25);
+        assert.equal(channel.playbackRate, 1.25);
+        audio.auditionOriginal = null;
+        assert.equal(audio.positionAt(3600).active.length, 0);
+    } finally {
+        delete window.ConnectAudioEffects;
+    }
+});

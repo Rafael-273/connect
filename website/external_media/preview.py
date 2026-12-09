@@ -33,7 +33,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
-from . import broll_keyframes, source_audio
+from . import audio_effects, broll_keyframes, source_audio
 from .workspace import JobWorkspace
 from .video_order import clip_range, order_clips, timeline_mapping, relocate_item
 
@@ -1169,6 +1169,51 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
+    def change_audio_effects(cls, project, member, kind, clip_id, raw):
+        locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        timeline = deepcopy(current.timeline)
+        if kind == 'audio':
+            cls.hydrate_source_audio(locked, current, timeline)
+        layer = {'audio': 'source_audio_clips', 'narration': 'narration_clips', 'music': 'music_tracks'}.get(kind)
+        if not layer:
+            raise ValueError('Tipo de faixa de áudio inválido.')
+        clips = timeline.get(layer)
+        if kind == 'music' and clips is None:
+            clips = []
+            for track in MusicService.selected_tracks(locked.editor_settings, timeline, locked.configuration):
+                clips.append({
+                    'track_id': track['id'] or 'template',
+                    'clip_id': str(track['id'] or '0'),
+                    'start_ms': 0, 'end_ms': timeline['sequence']['duration_ms'], 'source_in_ms': 0,
+                    'transition': 'NONE', 'transition_duration_ms': 0, 'volume': 1,
+                })
+        if kind == 'music':
+            for index, item in enumerate(clips or []):
+                if not item.get('clip_id'):
+                    item['clip_id'] = f'legacy-{index}'
+            if clips and all(item.get('start_ms') is None for item in clips):
+                cls._distribute_music_tracks(clips, timeline['sequence']['duration_ms'])
+        id_field = 'clip_id' if kind == 'music' else 'id'
+        clip = next((item for item in clips or [] if str(item.get(id_field)) == str(clip_id)), None)
+        if clip is None:
+            raise ValueError('Clipe de áudio não encontrado.')
+        before = deepcopy(clip)
+        effects = audio_effects.normalize(raw)
+        audio_effects.set_clip_effects(clip, effects)
+        if clip == before:
+            return current
+        changes = {'original_audio' if kind == 'audio' else layer: clips}
+        revision = cls._create(
+            locked, current.source_manifest, current.edit_decision_set, 'Efeitos de áudio alterados',
+            member, current, reuse_review_video=kind != 'audio', **changes,
+        )
+        cls._record(cls.session(locked, member, revision), current, revision, 'SET_AUDIO_EFFECTS',
+                    {'kind': kind, 'clip': clip}, {'kind': kind, 'clip': before}, member)
+        return revision
+
+    @classmethod
+    @transaction.atomic
     def mutate_source_audio(cls, project, member, payload):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
@@ -1698,14 +1743,16 @@ class TimelineRevisionService:
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         normalized = []
         for item in (tracks or []):
-            try:
-                track_id = int((item or {}).get('track_id'))
-            except (TypeError, ValueError):
-                continue
+            track_id = (item or {}).get('track_id')
+            if track_id != 'template':
+                try:
+                    track_id = int(track_id)
+                except (TypeError, ValueError):
+                    continue
+                if track_id <= 0:
+                    continue
             # A music source may occur more than once after the editor splits
             # it into independently adjustable clips.
-            if track_id <= 0:
-                continue
             transition = str((item or {}).get('transition') or 'NONE').upper()
             if transition not in {'CONSTANT_POWER', 'NONE'}:
                 transition = 'NONE'
@@ -1723,6 +1770,8 @@ class TimelineRevisionService:
                 normalized_item['volume'] = max(0.0, min(1.0, float((item or {}).get('volume', 1))))
             except (TypeError, ValueError):
                 normalized_item['volume'] = 1.0
+            if effects := audio_effects.normalize(item.get('audio_effects')):
+                normalized_item['audio_effects'] = effects
             # Structured transitions are explicit and tied to a neighbour. A null
             # value is a deliberate removal, never a legacy automatic fade.
             if 'audio_transition' in item:
@@ -1797,7 +1846,7 @@ class TimelineRevisionService:
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set,
             'Trilha sonora alterada', member, current,
-            music_override_track_id=normalized[0]['track_id'] if normalized else '',
+            music_override_track_id=normalized[0]['track_id'] if normalized and normalized[0]['track_id'] != 'template' else '',
             music_tracks=normalized, reuse_review_video=True,
         )
         session = cls.session(locked, member, revision)
