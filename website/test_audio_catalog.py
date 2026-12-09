@@ -55,6 +55,31 @@ class AudioProviderTests(TestCase):
         self.assertFalse({item['id'] if 'id' in item else item['identifier'] for item in first['items']} &
                          {item['id'] if 'id' in item else item['identifier'] for item in second['items']})
 
+    def test_search_and_pagination_work_when_redis_is_unavailable(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from redis.exceptions import ConnectionError
+        from website.external_media.audio_catalog.providers import AudioResult
+        from website.external_media.audio_catalog.search import search
+
+        item = AudioResult('jamendo', '', 'Faixa', '', 1, '', '', '', '', '', 'music', None)
+        provider = Mock(kinds=('music',))
+        provider.search.side_effect = lambda query, kind, page, page_size: (
+            [replace(item, identifier=str(page * 100 + index)) for index in range(15)], page < 2,
+        )
+        broken = Mock()
+        for operation in ('get', 'set', 'add', 'delete'):
+            getattr(broken, operation).side_effect = ConnectionError('Redis unavailable')
+        with patch('website.external_media.audio_catalog.search.configured', return_value={'jamendo': provider}),                 patch('website.external_media.audio_catalog.cache.caches') as cache_backends:
+            from django.core.cache import caches
+            cache_backends.__getitem__.side_effect = lambda key: broken if key == 'stock_media' else caches['default']
+            with self.assertLogs('website.external_media.audio_catalog.cache', level='WARNING'):
+                first = search('redis-fallback-test', '', 'music', member_id=1)
+                second = search('redis-fallback-test', '', 'music', member_id=1, cursor=first['next_cursor'])
+        self.assertEqual(len(first['items']), 15)
+        self.assertEqual(len(second['items']), 15)
+        self.assertNotEqual(first['items'][0]['identifier'], second['items'][0]['identifier'])
+
     def test_failed_provider_does_not_block_other_provider(self):
         from dataclasses import replace
         from unittest.mock import Mock

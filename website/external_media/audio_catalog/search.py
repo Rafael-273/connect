@@ -9,9 +9,9 @@ from dataclasses import asdict
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.core.cache import caches
 from django.core import signing
 
+from .cache import CatalogCache
 from .providers import AudioResult, Freesound, Jamendo, Openverse, ProviderError
 
 
@@ -44,7 +44,7 @@ def search(query, provider, kind, *, member_id, cursor=''):
         raise SearchError('O fornecedor selecionado está indisponível.')
     providers = {key: value for key, value in providers.items()
                  if (not provider or key == provider) and (not kind or kind in value.kinds)}
-    cache = caches['stock_media']
+    cache = CatalogCache()
     fingerprint = hashlib.sha256(json.dumps([query, provider, kind, member_id]).encode()).hexdigest()
     if cursor:
         if len(cursor) != 32 or not all(c in '0123456789abcdef' for c in cursor):

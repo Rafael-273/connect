@@ -5,9 +5,10 @@ import math
 from uuid import UUID
 
 from django.conf import settings
-from django.core.cache import caches
 
 import requests
+
+from .cache import CatalogCache
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ class Openverse(AudioProvider):
     def headers(self):
         if not settings.OPENVERSE_CLIENT_ID or not settings.OPENVERSE_CLIENT_SECRET:
             return {}
-        cache = caches['stock_media']
+        cache = CatalogCache()
         identity = f'{settings.OPENVERSE_CLIENT_ID}:{settings.OPENVERSE_CLIENT_SECRET}'
         key = 'openverse-audio-token:' + hashlib.sha256(identity.encode()).hexdigest()
         token = cache.get(key)
