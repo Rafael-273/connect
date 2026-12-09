@@ -484,6 +484,7 @@ class AudioMixingService:
     def _scheduled_clip_filters(
         self, paths, transitions, durations_ms, positions_ms, source_in_ms=None,
         clip_transitions=None, clip_ids=None, clip_volumes=None, *, clip_fades_ms=None, input_offset=0,
+        source_inputs=None,
     ):
         """Mix a playlist at the exact editorial positions from the timeline.
 
@@ -559,8 +560,9 @@ class AudioMixingService:
                 source_start_s = source_offsets[index] / 1000
             except (TypeError, ValueError, IndexError):
                 source_start_s = 0
+            input_index, prepare = source_inputs[index] if source_inputs else (index + input_offset, '')
             chain = (
-                f'[{index + input_offset}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
+                f'[{input_index}:a:0]{prepare}aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,'
                 f'atrim=start={source_start_s:.3f}:duration={duration_s:.3f},asetpts=N/SR/TB'
             )
             try:
@@ -615,6 +617,37 @@ class AudioMixingService:
             *command, *FFmpegRunner.filter_graph_args(filters, output_path.with_suffix('.filters')),
             '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac',
             '-b:a', '192k', '-movflags', '+faststart', str(output_path),
+        ])
+        return output_path
+
+    def replace_source_audio(self, video_path, paths, clips, output_path, duration_ms, *, source_filters, black_tail_ms=0):
+        """Replace the assembled track with the explicit original-audio composition."""
+        unique_paths = list(dict.fromkeys(paths))
+        indexes = {path: index for index, path in enumerate(unique_paths, start=1)}
+        filters, labels = self._scheduled_clip_filters(
+            paths, ['NONE'] * (len(clips) - 1), [],
+            [(clip['start_ms'], clip['end_ms']) for clip in clips],
+            [clip['source_in_ms'] for clip in clips],
+            clip_volumes=[clip['volume'] for clip in clips],
+            clip_fades_ms=[(clip['fade_in_ms'], clip['fade_out_ms']) for clip in clips],
+            source_inputs=[(indexes[path], source_filters[path]) for path in paths],
+        )
+        length = duration_ms * 48
+        filters.append(f'anullsrc=r=48000:cl=stereo,atrim=end_sample={length}[silence]')
+        filters.append(
+            f'[silence]{"".join(labels)}amix=inputs={len(labels) + 1}:duration=first:'
+            'dropout_transition=0:normalize=0[a]'
+        )
+        command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
+        for path in unique_paths:
+            command.extend(['-i', FFmpegRunner.input_arg(path)])
+        video_args = ['-map', '0:v:0', '-c:v', 'copy']
+        if black_tail_ms:
+            filters.append(f'[0:v]tpad=stop_mode=add:stop_duration={black_tail_ms / 1000:.3f}[v]')
+            video_args = ['-map', '[v]', '-c:v', 'libx264', '-preset', 'fast', '-crf', '18']
+        self.runner.run([
+            *command, *FFmpegRunner.filter_graph_args(filters, output_path.with_suffix('.filters')),
+            *video_args, '-map', '[a]', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(output_path),
         ])
         return output_path
 

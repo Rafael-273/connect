@@ -1,15 +1,33 @@
 import json
 import io
+import subprocess
 import wave
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from website.external_media.youtube_import import download_audio, run
+from website.external_media.youtube_import import download_audio, extract, run
 from website.models.external_media import YouTubeAudioImport
 from website.test_editor_persistence import EditorFixture
 from website.views.youtube_audio import dispatch
+
+
+class YouTubeExtractorTests(SimpleTestCase):
+    def test_failed_extractor_logs_diagnostic_without_urls(self):
+        failure = subprocess.CalledProcessError(1, ['yt-dlp'], stderr=(
+            b'ERROR: Sign in to confirm you are not a bot. '
+            b'https://example.com/path?token=secret\n'
+        ))
+        with patch('website.external_media.youtube_import.importlib.util.find_spec', return_value=True), \
+             patch('website.external_media.youtube_import.shutil.which', return_value='/usr/bin/node'), \
+             patch('website.external_media.youtube_import.subprocess.run', side_effect=failure), \
+             self.assertLogs('website.external_media.youtube_import', level='ERROR') as logs:
+            with self.assertRaises(subprocess.CalledProcessError):
+                extract('abcDEF123_-')
+        self.assertIn('Sign in to confirm', logs.output[0])
+        self.assertNotIn('secret', logs.output[0])
+        self.assertNotIn('https://', logs.output[0])
 
 
 class YouTubeImportTests(EditorFixture, TestCase):

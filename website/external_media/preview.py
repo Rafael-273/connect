@@ -33,7 +33,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
-from . import broll_keyframes
+from . import broll_keyframes, source_audio
 from .workspace import JobWorkspace
 from .video_order import clip_range, order_clips, timeline_mapping, relocate_item
 
@@ -1147,6 +1147,64 @@ class TimelineRevisionService:
         }
 
     @classmethod
+    def hydrate_source_audio(cls, project, revision, timeline):
+        has_snapshot = 'source_audio_clips' in timeline
+        pending = [
+            asset for asset in timeline.get('assets', [])
+            if not asset.get('asset_id') and asset.get('url') and asset.get('has_audio') is None
+        ]
+        if has_snapshot and not pending:
+            return timeline
+        previous = deepcopy(timeline) if has_snapshot else None
+        manifest = deepcopy(revision.source_manifest)
+        source_audio.detect_source_audio(project, manifest, timeline, StorageService(), VideoAssemblyService())
+        if not has_snapshot or any(asset.get('has_audio') is not None for asset in pending):
+            source_audio.compose_source_audio(timeline, previous)
+        return timeline
+
+    @classmethod
+    @transaction.atomic
+    def mutate_source_audio(cls, project, member, payload):
+        locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        previous = cls.hydrate_source_audio(locked, current, deepcopy(current.timeline))
+        action = payload.get('action')
+        item = next((clip for clip in previous['source_audio_clips'] if clip['id'] == payload.get('audio_id')), None)
+        video = next((
+            clip for clip in previous['clips']
+            if item and item.get('link_group_id') and clip.get('link_group_id') == item['link_group_id']
+        ), None)
+        if video:
+            if action == 'delete':
+                return cls.create_manual_cut(locked, member, video['master_in_ms'], video['master_out_ms'])
+            if action == 'trim':
+                left, right = int(payload['start_ms']), int(payload['end_ms'])
+                if not item['start_ms'] <= left < right <= item['end_ms'] or right - left < MIN_MANUAL_CUT_MS:
+                    raise ValueError('Mantenha ao menos um quadro de áudio dentro do clipe.')
+                start = video['source_in_ms']
+                end = video['source_out_ms']
+                start = min(start + left - item['start_ms'], end - MIN_MANUAL_CUT_MS)
+                end = max(end - (item['end_ms'] - right), start + MIN_MANUAL_CUT_MS)
+                return cls.trim_video(locked, member, clip_range(video), start, end)
+            if action == 'split':
+                point = int(payload['at_ms'])
+                if not item['start_ms'] + MIN_MANUAL_CUT_MS <= point <= item['end_ms'] - MIN_MANUAL_CUT_MS:
+                    raise ValueError('Mantenha ao menos um quadro de áudio em cada lado.')
+                if video['timeline_in_ms'] + MIN_MANUAL_CUT_MS <= point <= video['timeline_out_ms'] - MIN_MANUAL_CUT_MS:
+                    return cls.create_video_split(
+                        locked, member, video['master_in_ms'] + point - video['timeline_in_ms'],
+                    )
+        audio, links = source_audio.edit_source_audio(previous, payload)
+        revision = cls._create(
+            locked, current.source_manifest, deepcopy(current.edit_decision_set), 'Áudio original editado',
+            member, current, original_audio=audio, original_audio_links=links,
+        )
+        cls._record(cls.session(locked, member, revision), current, revision, 'SOURCE_AUDIO', {
+            'action': action, 'audio_id': payload.get('audio_id'),
+        }, {}, member)
+        return revision
+
+    @classmethod
     @transaction.atomic
     def trim_video(cls, project, member, take, source_start_ms, source_end_ms):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
@@ -1295,6 +1353,13 @@ class TimelineRevisionService:
         remaining.insert(index, selected)
         if remaining == order:
             return current
+        clips_by_range = {
+            (clip['asset_id'], clip['master_in_ms'], clip['master_out_ms']): clip for clip in clips
+        }
+        ordered_clips = [
+            clips_by_range[(entry['source_id'], entry['start_ms'], entry['end_ms'])] for entry in remaining
+        ]
+        source_audio.validate_video_reorder(current.timeline, ordered_clips)
         decisions = deepcopy(current.edit_decision_set)
         decisions['video_order'] = remaining
         revision = cls._create(locked, current.source_manifest, decisions, 'Vídeo e áudio movidos', member, current)
@@ -2188,7 +2253,7 @@ class TimelineRevisionService:
             from .person_composition import ready_masks
             ready_masks(locked, revision)
         if locked.is_free:
-            if not revision.timeline.get('clips'):
+            if not revision.timeline.get('clips') and not revision.timeline.get('source_audio_clips'):
                 raise ValueError('Adicione um vídeo à faixa principal antes de renderizar.')
             ExternalMediaProjectPipeline.ensure_free_render_job(locked)
         # The revision proxy improves visual review, but it is asynchronous
@@ -2219,7 +2284,7 @@ class TimelineRevisionService:
         cls, project, manifest, decisions, reason, member, parent=None,
         overlays=None, brolls=None, music_override_track_id=None, music_tracks=None, music_volume=None, audio_mix=None,
         reuse_review_video=False, hidden_caption_track_ids=None, new_source_id=None, new_source_transcript=None,
-        restored_cut=None, narration_clips=None,
+        restored_cut=None, narration_clips=None, original_audio=None, original_audio_links=None,
     ):
         number = (project.timeline_revisions.aggregate(value=Max('revision'))['value'] or 0) + 1
         # Overlay edits live in the revision itself. Preserve them when another
@@ -2281,6 +2346,13 @@ class TimelineRevisionService:
                     project, composition_manifest, decisions, number,
                     overlays_override=overlays, brolls_override=brolls,
                 )
+        source_audio.detect_source_audio(project, composition_manifest, timeline, StorageService(), VideoAssemblyService())
+        previous = parent.timeline if parent else None
+        if previous is not None and 'source_audio_clips' not in previous:
+            previous = cls.hydrate_source_audio(project, parent, deepcopy(previous))
+        source_audio.compose_source_audio(
+            timeline, previous, audio_override=original_audio, video_links=original_audio_links,
+        )
         # Keep the selected track through every unrelated mutation.  ``None``
         # means inherit the parent; callers changing music pass an explicit
         # id (or the empty-string sentinel when clearing it in the future).

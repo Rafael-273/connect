@@ -1,0 +1,315 @@
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from unittest import skipUnless
+from uuid import uuid4
+
+from django.conf import settings
+from django.core.files.base import ContentFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from website.external_media.preview import TimelineRevisionService
+from website.external_media.services import ExternalMediaProjectPipeline
+from website.models import Member, Ministry, MinistryMembership, User
+from website.models.external_media import (
+    BackgroundMusicTrack, ExternalMediaProject, MediaAsset, ProjectBlockMedia, ProjectBrollAsset,
+    ProjectNarration, ProjectSourceProxy, ProxyProfile,
+    RenderPreset, SubtitleStyle, TimelineMutation,
+)
+
+
+@skipUnless(shutil.which(settings.FFMPEG_BINARY), 'FFmpeg is required for source audio integration tests')
+class SourceAudioTimelineTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        media_settings = override_settings(MEDIA_ROOT=directory.name)
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+        self.user = User.objects.create_user('source-audio@example.com', 'test')
+        self.member = Member.objects.create(user=self.user, name='Editor')
+        ministry, _ = Ministry.objects.get_or_create(code='midia_externa', defaults={'name': 'Mídia Externa'})
+        MinistryMembership.objects.create(member=self.member, ministry=ministry)
+        self.client.force_login(self.user)
+        self.preset, _ = RenderPreset.objects.update_or_create(
+            code='av-test', defaults={'name': 'AV test', 'width': 160, 'height': 90},
+        )
+        SubtitleStyle.objects.get_or_create(name='AV test', defaults={'is_active': True})
+        self.project = ExternalMediaProject.objects.create(
+            name='Áudio da timeline', created_by=self.member, free_preset=self.preset,
+            status=ExternalMediaProject.Status.AWAITING_REVIEW,
+        )
+        self.profile, _ = ProxyProfile.objects.get_or_create(code='av-test', defaults={'name': 'AV test'})
+        self.first = self.make_take('primario', 1, 440)
+        self.second = self.make_take('sem-audio', 2)
+
+    def make_take(self, name, position, tone=None):
+        path = self.root / f'{name}.mp4'
+        audio = ['-f', 'lavfi', '-i', f'sine=f={tone}:r=48000', '-c:a', 'aac'] if tone else []
+        subprocess.run([
+            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi',
+            '-i', 'color=c=blue:s=160x90:r=30', *audio, '-t', '2', '-c:v', 'libx264', str(path),
+        ], check=True, capture_output=True, timeout=20)
+        media = ProjectBlockMedia.objects.create(
+            project=self.project, position=position, original_filename=path.name, duration_ms=2000,
+            file=ContentFile(path.read_bytes(), name=path.name),
+        )
+        ProjectSourceProxy.objects.create(
+            project=self.project, source_id=f'project-media-{media.pk}', profile=self.profile,
+            source_storage_name=media.file.name, proxy_file=media.file.name, duration_ms=2000,
+            status=ProjectSourceProxy.Status.READY,
+        )
+        return media
+
+    def command(self, action, **fields):
+        response = self.client.post(
+            reverse('external_media_project_preview_source_audio', args=[self.project.public_id]),
+            {'action': action, **fields}, content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.project.refresh_from_db()
+        return self.project.current_timeline_revision
+
+    def render(self, revision):
+        project = self.project
+        self.assertEqual(TimelineRevisionService.approve(project, self.member).pk, revision.pk)
+        ExternalMediaProjectPipeline().render(project.pk)
+        project.refresh_from_db()
+        self.assertEqual(project.status, ExternalMediaProject.Status.FINISHED)
+        return project.render_job.assets.get(kind=MediaAsset.Kind.VIDEO).file.path
+
+    def verify_sound(self, path, windows):
+        import numpy as np
+
+        for second, tone in windows:
+            samples = subprocess.run([
+                settings.FFMPEG_BINARY, '-loglevel', 'error', '-ss', str(second), '-i', path,
+                '-t', '0.25', '-vn', '-ac', '1', '-ar', '48000', '-f', 's16le', '-',
+            ], check=True, capture_output=True, timeout=15).stdout
+            values = np.frombuffer(samples, dtype='<i2').astype(float)
+            rms = np.sqrt(np.mean(values**2))
+            if tone is None:
+                self.assertLess(rms, 8, (second, rms))
+            else:
+                self.assertGreater(rms, 300, (second, rms))
+                spectrum = abs(np.fft.rfft(values))
+                peak = np.fft.rfftfreq(len(values), 1 / 48000)[spectrum.argmax()]
+                if isinstance(tone, tuple):
+                    frequencies = np.fft.rfftfreq(len(values), 1 / 48000)
+                    for frequency in tone:
+                        nearby = spectrum[np.abs(frequencies - frequency) < 5]
+                        self.assertGreater(nearby.max(), spectrum.max() * .12)
+                else:
+                    self.assertAlmostEqual(peak, tone, delta=5)
+
+    def test_revisions_and_final_audio_after_unlink_move_delete_and_undo(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline['source_audio_clips']
+        original_id = audio['id']
+        first, second = initial.timeline['clips']
+        self.assertEqual(first['link_group_id'], audio['link_group_id'])
+        self.assertNotIn('link_group_id', second)
+        initial_file = self.render(initial)
+        self.verify_sound(initial_file, [(0.65, 440), (2.65, None)])
+
+        unlinked = self.command('unlink', audio_id=original_id)
+        [unlinked_audio] = unlinked.timeline['source_audio_clips']
+        self.assertEqual({**audio, 'link_group_id': None}, unlinked_audio)
+        self.assertFalse(unlinked.timeline['source_audio_requires_mix'])
+        self.verify_sound(self.render(unlinked), [(0.65, 440), (2.65, None)])
+
+        moved = self.command('move', audio_id=original_id, start_ms=1750)
+        self.assertEqual(moved.timeline['clips'][0]['timeline_in_ms'], 0)
+        self.verify_sound(self.render(moved), [(0.65, None), (2.65, 440)])
+
+        deleted = self.command('delete', audio_id=original_id)
+        self.assertEqual(deleted.timeline['clips'], moved.timeline['clips'])
+        self.assertEqual(deleted.timeline['source_audio_clips'], [])
+        self.verify_sound(self.render(deleted), [(0.65, None), (2.65, None)])
+        self.assertTrue(self.first.file.storage.exists(self.first.file.name))
+        self.assertTrue(TimelineRevisionService.navigate_history(self.project, self.member, 'undo'))
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision_id, moved.pk)
+        response = self.client.get(reverse('external_media_project_preview', args=[self.project.public_id]))
+        self.assertContains(response, original_id)
+        TimelineRevisionService.navigate_history(self.project, self.member, 'redo')
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision_id, deleted.pk)
+
+    def test_linked_move_trim_split_and_delete_are_single_mutations(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline['source_audio_clips']
+        first, second = initial.timeline['clips']
+        moved = TimelineRevisionService.move_video(self.project, self.member, first['asset_id'], 0, 2000)
+        self.assertEqual([clip['asset_id'] for clip in moved.timeline['clips']], [second['asset_id'], first['asset_id']])
+        self.assertEqual(moved.timeline['source_audio_clips'][0]['start_ms'], 2000)
+        trimmed = self.command('trim', audio_id=audio['id'], start_ms=2300, end_ms=3700)
+        [trimmed_audio] = trimmed.timeline['source_audio_clips']
+        self.assertEqual((trimmed_audio['start_ms'], trimmed_audio['end_ms'], trimmed_audio['source_in_ms']), (2000, 3400, 300))
+        split = self.command('split', audio_id=audio['id'], at_ms=2700)
+        left, right = split.timeline['source_audio_clips']
+        self.assertEqual((left['end_ms'], right['start_ms'], right['source_in_ms']), (2700, 2700, 1000))
+        self.assertNotEqual(left['link_group_id'], right['link_group_id'])
+        deleted = self.command('delete', audio_id=left['id'])
+        self.assertEqual(len(deleted.timeline['clips']), 2)
+        [retained] = deleted.timeline['source_audio_clips']
+        self.assertEqual(retained['source_in_ms'], 1000)
+        self.assertEqual(TimelineMutation.objects.filter(project=self.project).count(), 4)
+
+    def test_detached_audio_survives_picture_removal_and_can_be_relinked_at_an_offset(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline['source_audio_clips']
+        first, silent = initial.timeline['clips']
+        self.command('unlink', audio_id=audio['id'])
+        removed = TimelineRevisionService.create_manual_cut(self.project, self.member, first['master_in_ms'], first['master_out_ms'])
+        self.assertEqual(removed.timeline['source_audio_clips'][0]['asset_id'], first['asset_id'])
+        self.assertEqual(removed.timeline['clips'][0]['asset_id'], silent['asset_id'])
+        trimmed = self.command('trim', audio_id=audio['id'], start_ms=200, end_ms=1800)
+        self.assertEqual(trimmed.timeline['clips'][0]['timeline_in_ms'], 0)
+        self.command('properties', audio_id=audio['id'], volume=.5, fade_in_ms=100)
+        relinked = self.command('link', audio_id=audio['id'], video_key=silent['editor_key'])
+        [relinked_audio] = relinked.timeline['source_audio_clips']
+        self.assertEqual(relinked_audio['link_group_id'], relinked.timeline['clips'][0]['link_group_id'])
+        self.assertEqual((relinked_audio['start_ms'], relinked_audio['source_in_ms'], relinked_audio['volume']), (200, 200, .5))
+        self.verify_sound(self.render(relinked), [(0.65, 440)])
+        self.command('unlink', audio_id=audio['id'])
+        audio_only = TimelineRevisionService.create_manual_cut(
+            self.project, self.member, silent['master_in_ms'], silent['master_out_ms'],
+        )
+        self.assertEqual(audio_only.timeline['clips'], [])
+        self.verify_sound(self.render(audio_only), [(0.65, 440)])
+
+    def test_relinked_offset_survives_move_and_split_outside_the_partner(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        first, second = initial.timeline['clips']
+        [audio] = initial.timeline['source_audio_clips']
+        self.command('unlink', audio_id=audio['id'])
+        self.command('move', audio_id=audio['id'], start_ms=1500)
+        self.command('link', audio_id=audio['id'], video_key=first['editor_key'])
+        moved = TimelineRevisionService.move_video(self.project, self.member, first['asset_id'], 0, 2000)
+        [moved_audio] = moved.timeline['source_audio_clips']
+        self.assertEqual(moved_audio['start_ms'], 3500)
+        self.assertEqual(moved.timeline['clips'][-1]['timeline_in_ms'], 2000)
+        self.assertEqual(moved.timeline['sequence']['duration_ms'], 5500)
+
+        split = self.command('split', audio_id=audio['id'], at_ms=4500)
+        left, right = split.timeline['source_audio_clips']
+        self.assertEqual([clip['asset_id'] for clip in split.timeline['clips']], [second['asset_id'], first['asset_id']])
+        self.assertEqual(left['link_group_id'], split.timeline['clips'][-1]['link_group_id'])
+        self.assertIsNone(right['link_group_id'])
+        self.assertEqual((left['end_ms'], right['start_ms'], right['source_in_ms']), (4500, 4500, 1000))
+        self.verify_sound(self.render(split), [(0.5, None), (3.8, 440), (4.8, 440)])
+
+    def test_library_insertion_and_new_canvas_keep_existing_clip_state(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline['source_audio_clips']
+        self.command('unlink', audio_id=audio['id'])
+        library_video = self.make_take('biblioteca-com-audio', 3, 660)
+        library_video.editor_only = True
+        library_video.save(update_fields=['editor_only'])
+        silent_library_video = self.make_take('biblioteca-sem-audio', 4)
+        silent_library_video.editor_only = True
+        silent_library_video.save(update_fields=['editor_only'])
+        new_preset = RenderPreset.objects.create(code='av-portrait', name='Vertical', width=90, height=160)
+        self.project.free_preset = new_preset
+        self.project.save(update_fields=['free_preset'])
+        inserted = TimelineRevisionService.insert_video(self.project, self.member, library_video.pk, 500, 1500)
+        [old, new] = inserted.timeline['source_audio_clips']
+        self.assertIsNone(old['link_group_id'])
+        self.assertEqual(new['link_group_id'], inserted.timeline['clips'][-1]['link_group_id'])
+        self.assertEqual((new['start_ms'], new['end_ms'], new['source_in_ms']), (4000, 5000, 500))
+        self.assertEqual((inserted.timeline['sequence']['width'], inserted.timeline['sequence']['height']), (90, 160))
+        silent = TimelineRevisionService.insert_video(self.project, self.member, silent_library_video.pk)
+        self.assertEqual(len(silent.timeline['source_audio_clips']), 2)
+        self.assertNotIn('link_group_id', silent.timeline['clips'][-1])
+
+    def test_legacy_revision_can_unlink_and_duplicate_preserves_edited_audio(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline.pop('source_audio_clips')
+        initial.timeline.pop('source_audio_requires_mix')
+        for clip in initial.timeline['clips']:
+            for key in ('editor_key', 'source_audio_managed', 'link_group_id'):
+                clip.pop(key, None)
+        for asset in initial.timeline['assets']:
+            asset.pop('has_audio', None)
+        for source in initial.source_manifest['sources']:
+            source['metadata'].pop('has_audio', None)
+        initial.save(update_fields=['timeline', 'source_manifest'])
+        self.command('unlink', audio_id=audio['id'])
+        moved = self.command('move', audio_id=audio['id'], start_ms=1000)
+
+        response = self.client.post(reverse('external_media_project_duplicate', args=[self.project.public_id]))
+        self.assertEqual(response.status_code, 302)
+        duplicate = ExternalMediaProject.objects.exclude(pk=self.project.pk).get()
+        [copied] = duplicate.current_timeline_revision.timeline['source_audio_clips']
+        self.assertEqual(copied['start_ms'], moved.timeline['source_audio_clips'][0]['start_ms'])
+        self.assertIsNone(copied['link_group_id'])
+        new_media = duplicate.block_media.get(position=1)
+        self.assertEqual(copied['asset_id'], f'project-media-{new_media.pk}')
+        self.assertEqual(new_media.file.name, self.first.file.name)
+        self.assertContains(
+            self.client.get(reverse('external_media_project_preview', args=[duplicate.public_id])),
+            copied['id'],
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse('external_media_project_delete', args=[self.project.public_id]))
+        self.assertTrue(new_media.file.storage.exists(new_media.file.name))
+        self.project = duplicate
+        self.verify_sound(self.render(duplicate.current_timeline_revision), [(0.4, None), (1.6, 440)])
+
+    def test_music_narration_and_sound_effect_mix_over_moved_source_audio(self):
+        initial = TimelineRevisionService.ensure_initial(self.project, self.member)
+        [audio] = initial.timeline['source_audio_clips']
+        self.command('unlink', audio_id=audio['id'])
+        moved = self.command('move', audio_id=audio['id'], start_ms=2000)
+        path = self.root / 'narration.mp3'
+        subprocess.run([
+            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=f=880:r=48000',
+            '-t', '2', str(path),
+        ], check=True, capture_output=True, timeout=15)
+        narration = ProjectNarration.objects.create(
+            project=self.project, created_by=self.member, script='fala', voice_id='test', voice_name='Test',
+            model_id='test', characters=4, request_key=uuid4(), duration_ms=2000,
+            status=ProjectNarration.Status.READY, audio_file=ContentFile(path.read_bytes(), name=path.name),
+        )
+        music_path = self.root / 'song.mp3'
+        subprocess.run([
+            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=f=1320:r=48000',
+            '-t', '2', str(music_path),
+        ], check=True, capture_output=True, timeout=15)
+        music = BackgroundMusicTrack.objects.create(
+            name='Music', audio_file=ContentFile(music_path.read_bytes(), name=music_path.name),
+        )
+        TimelineRevisionService._create(
+            self.project, moved.source_manifest, moved.edit_decision_set, 'Música e narração', self.member, moved,
+            music_tracks=[{
+                'clip_id': 'music', 'track_id': music.pk, 'start_ms': 1000, 'end_ms': 2000,
+                'source_in_ms': 0, 'volume': 1, 'transition': 'NONE',
+            }],
+            music_volume=1,
+            narration_clips=[{
+                'id': uuid4().hex, 'narration_id': str(narration.public_id), 'start_ms': 0, 'end_ms': 1000,
+                'source_in_ms': 0, 'duration_ms': 2000, 'volume': 1, 'fade_in_ms': 0, 'fade_out_ms': 0, 'muted': False,
+            }],
+        )
+        effect_path = self.root / 'effect.mp4'
+        subprocess.run([
+            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=160x90:r=30',
+            '-f', 'lavfi', '-i', 'sine=f=1760:r=48000', '-t', '1', '-c:v', 'libx264', '-c:a', 'aac',
+            str(effect_path),
+        ], check=True, capture_output=True, timeout=15)
+        project = self.project
+        project.status = ExternalMediaProject.Status.AWAITING_REVIEW
+        project.save(update_fields=['status'])
+        effect = ProjectBrollAsset.objects.create(
+            project=project, media_type=ProjectBrollAsset.MediaType.VIDEO, original_filename='effect.mp4',
+            file=ContentFile(effect_path.read_bytes(), name=effect_path.name), duration_ms=1000,
+        )
+        effect_revision = TimelineRevisionService.add_broll(project, self.member, effect, start_ms=3000)
+        revision = TimelineRevisionService.mutate_broll(
+            project, self.member, effect_revision.timeline['brolls'][0]['id'], {'audio_gain': 1},
+        )
+        self.verify_sound(self.render(revision), [(0.55, 880), (1.55, 1320), (2.65, 440), (3.4, (440, 1760))])

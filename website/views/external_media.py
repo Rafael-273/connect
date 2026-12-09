@@ -27,6 +27,7 @@ from django.utils.http import content_disposition_header
 from django.views import View
 from safedelete.models import HARD_DELETE
 
+from ..external_media.editor_duplicate import duplicate_revision, referenced_project_files
 from ..external_media.s3_upload import S3DirectUpload, UploadError
 from ..external_media.tasks import (
     analyze_video_mastering,
@@ -939,7 +940,11 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
             project.delete(force_policy=HARD_DELETE)
 
             def remove_files():
+                prefix = f'external_media/projects/{project.public_id}'
+                retained = referenced_project_files({name for _, name in files}, prefix)
                 for storage, name in set((id(storage), name) for storage, name in files):
+                    if name in retained:
+                        continue
                     storage = storages[storage]
                     try:
                         storage.delete(name)
@@ -951,28 +956,30 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
                 # Direct browser uploads can leave an object in S3 before a
                 # database row is created.  Every project-owned object lives
                 # under this isolated prefix, so remove it as a final sweep.
-                prefix = f'external_media/projects/{project.public_id}'
                 for storage in list(storages.values()) or [get_external_media_storage()]:
-                    self._delete_storage_prefix(storage, prefix)
+                    self._delete_storage_prefix(storage, prefix, retained)
 
             transaction.on_commit(remove_files)
         messages.success(request, f'Projeto “{project_name}” excluído.')
         return redirect('external_media_dashboard')
 
     @classmethod
-    def _delete_storage_prefix(cls, storage, prefix):
+    def _delete_storage_prefix(cls, storage, prefix, retained=()):
         """Best-effort recursive cleanup for all project-owned storage objects."""
         try:
             directories, filenames = storage.listdir(prefix)
         except Exception:
             return
         for filename in filenames:
+            name = f'{prefix}/{filename}'
+            if name in retained:
+                continue
             try:
-                storage.delete(f'{prefix}/{filename}')
+                storage.delete(name)
             except Exception:
                 continue
         for directory in directories:
-            cls._delete_storage_prefix(storage, f'{prefix}/{directory}')
+            cls._delete_storage_prefix(storage, f'{prefix}/{directory}', retained)
 
 
 class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
@@ -1796,7 +1803,8 @@ class ExternalMediaProjectMediaDeleteView(ExternalMediaRequiredMixin, View):
             ProjectBlockMedia, pk=media_id, project__public_id=public_id,
             project__status=ExternalMediaProject.Status.DRAFT,
         )
-        if not item.file.name.startswith('external_media/shared-stock/'):
+        if (not item.file.name.startswith('external_media/shared-stock/')
+                and not ProjectBlockMedia.objects.filter(file=item.file.name).exclude(pk=item.pk).exists()):
             item.file.delete(save=False)
         item.delete()
         messages.success(request, 'Vídeo removido do bloco.')
@@ -1917,9 +1925,11 @@ class ExternalMediaProjectBrollDeleteView(ExternalMediaRequiredMixin, View):
             project__status=ExternalMediaProject.Status.DRAFT,
         )
         project = asset.project
-        if not asset.file.name.startswith('external_media/shared-stock/'):
+        if (not asset.file.name.startswith('external_media/shared-stock/')
+                and not ProjectBrollAsset.objects.filter(file=asset.file.name).exclude(pk=asset.pk).exists()):
             asset.file.delete(save=False)
-        if not asset.preview_file.name.startswith('external_media/shared-proxies/'):
+        if (not asset.preview_file.name.startswith('external_media/shared-proxies/')
+                and not ProjectBrollAsset.objects.filter(preview_file=asset.preview_file.name).exclude(pk=asset.pk).exists()):
             asset.preview_file.delete(save=False)
         asset.delete()
         # Defensive: an asset removed here (rather than through the review's
@@ -2004,7 +2014,7 @@ class ExternalMediaProjectMediaPreviewView(ExternalMediaRequiredMixin, View):
             if not item.thumbnail:
                 raise Http404('Miniatura indisponível.')
             return protected_file_response(request, item.thumbnail)
-        return protected_file_response(request, preview, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1')
+        return protected_file_response(request, preview, force_stream=any(request.GET.get(mode) == '1' for mode in ('filmstrip', 'matte', 'audio_graph')))
 
 
 class ExternalMediaProjectMediaStatusView(ExternalMediaRequiredMixin, View):
@@ -2431,6 +2441,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
         timeline['review_rendered_layers'] = []
         timeline['review_proxy_status'] = 'SOURCE'
         timeline = preview_timeline_with_music(project, timeline)
+        TimelineRevisionService.hydrate_source_audio(project, revision, timeline)
         hydrate_person_cutouts(project, timeline)
         from ..external_media.stock.providers import configured
 
@@ -2487,7 +2498,7 @@ class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
         # filmstrip requests same-origin; normal player playback can still use
         # the efficient signed-storage redirect.
         return protected_file_response(
-            request, proxy.proxy_file, force_stream=request.GET.get('filmstrip') == '1' or request.GET.get('matte') == '1',
+            request, proxy.proxy_file, force_stream=any(request.GET.get(mode) == '1' for mode in ('filmstrip', 'matte', 'audio_graph')),
         )
 
 
@@ -2714,6 +2725,7 @@ def preview_revision_response(project, member, revision, *, status=200, **extra)
     timeline['review_master_is_edited'] = False
     timeline['review_rendered_layers'] = []
     timeline['review_proxy_status'] = 'SOURCE'
+    TimelineRevisionService.hydrate_source_audio(project, revision, timeline)
     hydrate_person_cutouts(project, timeline)
     return JsonResponse({
         'revision': revision.revision,
@@ -2926,6 +2938,17 @@ class ExternalMediaProjectPreviewVideoTrimView(ExternalMediaRequiredMixin, Previ
                 project, self.member, payload.get('take'), payload.get('source_in_ms'), payload.get('source_out_ms'),
             )
         except (AttributeError, TypeError, ValueError) as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        return preview_revision_response(project, self.member, revision)
+
+
+class ExternalMediaProjectPreviewSourceAudioView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
+    def post(self, request, public_id):
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        try:
+            payload = json.loads(request.body or '{}')
+            revision = TimelineRevisionService.mutate_source_audio(project, self.member, payload)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
         return preview_revision_response(project, self.member, revision)
 
@@ -3397,8 +3420,9 @@ class ExternalMediaProjectStatusView(ExternalMediaRequiredMixin, View):
 
 
 class ExternalMediaProjectDuplicateView(ExternalMediaRequiredMixin, View):
+    @transaction.atomic
     def post(self, request, public_id):
-        source = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        source = get_object_or_404(ExternalMediaProject.objects.select_for_update(), public_id=public_id)
         duplicate = ExternalMediaProject.objects.create(
             name=f'Cópia de {source.name}',
             template_version=source.template_version,
@@ -3410,7 +3434,11 @@ class ExternalMediaProjectDuplicateView(ExternalMediaRequiredMixin, View):
                 if source.is_free else dict(source.configuration)
             ),
         )
-        messages.success(request, 'Projeto duplicado. Os uploads começam vazios.')
+        if source.current_timeline_revision_id:
+            duplicate_revision(source, duplicate, source.current_timeline_revision, self.member)
+            messages.success(request, 'Projeto duplicado com a edição atual.')
+        else:
+            messages.success(request, 'Projeto duplicado. Os uploads começam vazios.')
         return redirect('external_media_project_detail', public_id=duplicate.public_id)
 
 

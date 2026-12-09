@@ -3,6 +3,7 @@ import ipaddress
 import importlib.util
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,17 @@ from .workspace import JobWorkspace
 from .youtube_metadata import InvalidYouTubeMedia, validate_metadata
 
 logger = logging.getLogger(__name__)
+
+
+def _extractor_diagnostic(stderr):
+    """Keep extractor errors useful without logging signed URLs or terminal controls."""
+    text = stderr.decode('utf-8', errors='replace') if isinstance(stderr, bytes) else (stderr or '')
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+    text = re.sub(r'https?://\S+', '[URL removida]', text, flags=re.IGNORECASE)
+    text = ''.join(char if char.isprintable() else ' ' for char in text)
+    return text[:2000] or 'sem detalhes no stderr'
+
+
 def max_bytes():
     return settings.YOUTUBE_AUDIO_MAX_MB * 1024 * 1024
 
@@ -31,7 +43,12 @@ def extract(video_id):
     url = 'https://www.youtube.com/watch?v=' + video_id
     command = [sys.executable, '-m', 'yt_dlp', '--ignore-config', '--no-playlist', '--skip-download',
                '--dump-single-json', '--no-warnings', '--socket-timeout', '15', '--no-cache-dir', '--js-runtimes', 'node', url]
-    result = subprocess.run(command, capture_output=True, timeout=90, check=True)
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=90, check=True)
+    except subprocess.CalledProcessError as error:
+        logger.error('youtube_metadata_extractor_failed exit_code=%s diagnostic=%s',
+                     error.returncode, _extractor_diagnostic(error.stderr))
+        raise
     if len(result.stdout) > 5 * 1024 * 1024:
         raise ValueError('Metadados excessivos')
     info = json.loads(result.stdout)

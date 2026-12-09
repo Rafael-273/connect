@@ -11,7 +11,7 @@ function setup({rate=1,nextSource='b',nextIn=0}={}){
  const context=vm.createContext({video,activeClip:first,first,second,globalMs:0,loading:false,draggingTimelineNeedle:false,
   playbackIn,playbackOut,timeline:{sequence:{duration_ms:2000}},performance:{now:()=>100},frameDurationMs:()=>1000/30,
   useReviewMaster:()=>false,nextClipAfter:clip=>clip===first?second:null,sourceFor:clip=>clip.asset_id,
-  seek:(...args)=>seeks.push(args),renderPosition:()=>renders.push(1),warmNextClip:()=>{},
+  seek:(...args)=>seeks.push(args),renderPosition:()=>renders.push(1),warmNextClip:()=>{},updateDialogueVolume:()=>{},
   setTimeout:(fn,delay)=>{timers.set(++id,{fn,delay});return id},clearTimeout:id=>timers.delete(id)});
  vm.runInContext(clockCode,context);
  return {context,video,timers,seeks,renders,run:code=>vm.runInContext(code,context)};
@@ -44,7 +44,7 @@ test('preparation skips continuous blade spans to warm the next actual discontin
 test('save reconciliation at the current frame avoids a seek while manual seeks remain explicit',()=>{
  const start=template.indexOf('    function seek('),end=template.indexOf('    function renderPosition(',start),calls=[];
  const clip={source_in_ms:1000,timeline_in_ms:0},video={paused:false};let prepared=true;
- const context=vm.createContext({playbackIn,playbackOut,video,globalMs:500,activeClip:clip,previewTransition:null,timeline:{sequence:{duration_ms:1000}},cancelPlaybackBoundary:()=>{},clipAt:()=>clip,useReviewMaster:()=>false,sourceFor:()=>'/a.mp4',sourcePlayer:{isAt:()=>prepared,seek:(...args)=>calls.push(args)},warmNextClip:()=>{},renderPosition:()=>{},syncMusicPosition:()=>{}});
+ const context=vm.createContext({playbackIn,playbackOut,video,globalMs:500,activeClip:clip,previewTransition:null,timeline:{sequence:{duration_ms:1000}},stopAudioTail:()=>{},updateDialogueVolume:()=>{},previewStage:{classList:{toggle:()=>{}}},cancelPlaybackBoundary:()=>{},clipAt:()=>clip,useReviewMaster:()=>false,sourceFor:()=>'/a.mp4',sourcePlayer:{isAt:()=>prepared,seek:(...args)=>calls.push(args)},warmNextClip:()=>{},renderPosition:()=>{},syncMusicPosition:()=>{}});
  vm.runInContext(template.slice(start,end),context);
  vm.runInContext('seek(500,true,{preserveContinuous:true})',context);assert.equal(calls.length,0);
  vm.runInContext('seek(500,true)',context);assert.equal(calls.length,1);

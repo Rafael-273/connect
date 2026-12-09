@@ -60,6 +60,7 @@ from .audio_validation import AudioValidationService
 from .auto_reframe import AUTO_REFRAME_PLAN_VERSION, AutoReframePlan, AutoReframeService, ReframeKeyframe
 from .background_voice import BackgroundVoiceRemovalService
 from .broll import BrollRenderService, BrollTimelineService, import_missing_template_brolls
+from . import source_audio
 from .canonical import (
     EditDecisionSetBuilder,
     EffectiveCapabilities,
@@ -3247,7 +3248,9 @@ class ExternalMediaProjectPipeline:
                     estimated_bytes=self._job_workspace_estimate(project.render_job),
                 ) as workspace:
                     source = self.storage.ffmpeg_input(project.render_job.original_video)
-                    silent_mix = {'allow_silence': True} if getattr(project, 'is_free', False) else {}
+                    silent_mix = {'allow_silence': True} if (
+                        getattr(project, 'is_free', False) or (revision and 'source_audio_clips' in revision.timeline)
+                    ) else {}
                     self.quality.validate_media(source, deep_audio=True, **silent_mix).require_ok()
                     ExternalMediaPipeline._remove_stale_video_assets(project.render_job, project.render_job.original_language)
                     self.storage.save_asset_from_field(
@@ -3526,6 +3529,18 @@ class ExternalMediaProjectPipeline:
         else:
             sources, lut_path, music_path = self._materialize(project, plugins, workdir)
         assembled = workdir / 'project_master_original.mp4'
+        if not preview and revision and not revision.timeline.get('clips') and revision.timeline.get('source_audio_clips'):
+            sequence = revision.timeline['sequence']
+            width = version.preset.width or sequence['width']
+            height = version.preset.height or sequence['height']
+            self.assembly.runner.run([
+                settings.FFMPEG_BINARY, '-y', '-f', 'lavfi', '-i', f'color=c=black:s={width}x{height}:r=30',
+                '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+                '-t', f'{sequence["duration_ms"] / 1000:.3f}', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                '-c:a', 'aac', '-movflags', '+faststart', str(assembled),
+            ])
+            self.assembly.last_block_ranges = []
+            return assembled, music_path, [], {'ok': True, 'coordinate_space': 'source_local'}
         source_intervals = (
             self._approved_source_intervals(approved_revision, sources) if approved_revision else None
         )
@@ -3648,7 +3663,7 @@ class ExternalMediaProjectPipeline:
         combined_cuts = []
         original_duration_ms = (
             int(self.assembly.last_block_ranges[-1]['end_ms'])
-            if source_intervals is not None
+            if source_intervals
             else SpeechEditService(self.assembly.runner).duration_ms(assembled)
         )
         timeline_report = preflight_report or self._validate_analysis_timeline(
@@ -3658,7 +3673,7 @@ class ExternalMediaProjectPipeline:
             source_intervals=source_intervals,
         )
         exact_approved_timeline_cuts = False
-        if approved:
+        if approved and source_intervals != []:
             snapshot_cuts = self._cuts_from_approved_timeline(
                 approved, self.assembly.last_block_ranges, original_duration_ms,
             )
@@ -3687,7 +3702,7 @@ class ExternalMediaProjectPipeline:
                     self.assembly.last_block_ranges,
                     original_duration_ms,
                 ))
-        else:
+        elif not approved:
             if background_plan and background_plan.cuts:
                 combined_cuts.extend(background_plan.cuts)
             if plan and plan.cuts:
@@ -3729,9 +3744,16 @@ class ExternalMediaProjectPipeline:
             combined_plan = SpeechEditPlan.normalized((), original_duration_ms)
         expected_duration_ms = (
             sum(item['end_ms'] - item['start_ms'] for item in source_intervals)
-            if source_intervals is not None
+            if source_intervals
             else max(1, original_duration_ms - combined_plan.saved_ms)
         )
+        if revision and 'source_audio_clips' in revision.timeline:
+            video_duration = max((clip['timeline_out_ms'] for clip in revision.timeline['clips']), default=0)
+            duration = revision.timeline['sequence']['duration_ms']
+            tail = max(0, duration - video_duration) if video_duration else 0
+            if tail or source_audio.needs_source_audio_mix(revision.timeline):
+                final_path = self._replace_source_audio(project, revision, final_path, workdir, duration, tail)
+                expected_duration_ms = duration
         timing_report = self.quality.validate_media(final_path, expected_duration_ms=expected_duration_ms, deep_audio=False)
         logger.info('final_master_duration_checkpoint project=%s stage=assembly expected_ms=%s actual_ms=%s',
                     project.public_id, expected_duration_ms, timing_report.metrics.get('duration_ms'))
@@ -3896,7 +3918,9 @@ class ExternalMediaProjectPipeline:
                 BrollRenderService(self.assembly.runner, self.storage).mix_audio(
                     project, input_path, workdir / 'project_master_broll_audio.mp4', all_brolls, expected_duration_ms,
                 ))
-        silent_mix = {'allow_silence': True} if getattr(project, 'is_free', False) else {}
+        silent_mix = {'allow_silence': True} if (
+            getattr(project, 'is_free', False) or (revision and 'source_audio_clips' in revision.timeline)
+        ) else {}
         quality_report = self.quality.validate_media(
             final_path,
             expected_duration_ms=expected_duration_ms,
@@ -4280,6 +4304,36 @@ class ExternalMediaProjectPipeline:
             offset = max(0, value_ms - analysis_start)
             return min(final_end, final_start + offset)
         return min(max(0, int(final_duration_ms)), value_ms)
+
+    def _replace_source_audio(self, project, revision, video_path, workdir, duration_ms, tail):
+        clips = [
+            clip for clip in revision.timeline['source_audio_clips']
+            if clip.get('enabled', True) and not clip['muted'] and clip['volume'] > 0
+        ]
+        manifest = {source['id']: source for source in revision.source_manifest['sources']}
+        paths = {}
+
+        def source_path(asset_id):
+            source = manifest[asset_id]
+            storage_name = source['storage_name']
+            if storage_name not in paths:
+                field = SourceManifestBuilder.resolve_field(project, source)
+                paths[storage_name] = self.storage.ffmpeg_input(field)
+            return paths[storage_name]
+
+        # Keep the legacy audio on any source whose streams could not be
+        # identified when this snapshot was saved.
+        for video in revision.timeline['clips']:
+            if not video.get('source_audio_managed') and self.assembly._has_audio(source_path(video['asset_id'])):
+                clips.append(source_audio.original_audio(video, None))
+        clip_paths = [source_path(clip['asset_id']) for clip in clips]
+        source_filters = {
+            path: ','.join(self.assembly._audio_timeline_filters(path)) + ',' for path in set(clip_paths)
+        }
+        return AudioMixingService(self.assembly.runner).replace_source_audio(
+            video_path, clip_paths, clips, workdir / 'source-audio-mixed.mp4', duration_ms,
+            source_filters=source_filters, black_tail_ms=tail,
+        )
 
     def _mix_narrations(self, project, timeline, video_path, workdir):
         from ..models.external_media import ProjectNarration
