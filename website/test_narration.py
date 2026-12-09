@@ -227,6 +227,34 @@ class NarrationIntegrationTests(EditorFixture, TestCase):
         self.assertEqual(response.json(), {'script': 'Roteiro corrigido.'})
         self.assertIn('Meu roteirro', service.return_value.generate_text.call_args.args[0])
 
+    def test_script_failure_distinguishes_missing_configuration_and_provider_quota(self):
+        from openai import RateLimitError
+
+        from website.ai.exceptions import AIConfigurationError, AIServiceError
+
+        request = httpx.Request('POST', 'https://api.openai.com/v1/responses')
+        cause = RateLimitError(
+            'private provider detail', response=httpx.Response(429, request=request),
+            body={'code': 'insufficient_quota'},
+        )
+        quota_failure = AIServiceError('Não foi possível gerar a resposta de IA.')
+        quota_failure.__cause__ = cause
+        for failure, code in [
+            (AIConfigurationError('missing key'), 'configuration'),
+            (quota_failure, 'insufficient_quota'),
+        ]:
+            with self.subTest(code=code), patch('website.views.narration.get_ai_service') as service:
+                service.return_value.generate_text.side_effect = failure
+                with self.assertLogs('website.views.narration', level='WARNING') as logs:
+                    response = self.request('script', {
+                        'action': 'generate', 'context': 'Roteiro confidencial', 'seconds': 30,
+                    })
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()['code'], code)
+                self.assertIn(code, logs.output[0])
+                self.assertNotIn('Roteiro confidencial', logs.output[0])
+                self.assertNotIn('private provider detail', logs.output[0])
+
     def test_timeline_edits_replacement_undo_and_reopen_preserve_other_clips(self):
         first, second = self.saved_version(), self.saved_version('Nova voz')
         add = self.request('timeline', {'action': 'add', 'narration_id': str(first.public_id), 'start_ms': 1000}).json()

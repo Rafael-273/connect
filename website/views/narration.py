@@ -1,4 +1,5 @@
 import json
+import logging
 
 from django.conf import settings
 from django.db import transaction
@@ -7,6 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views import View
 from django.utils.decorators import method_decorator
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 
 from ..ai.exceptions import AIConfigurationError, AIServiceError
 from ..ai.service import get_ai_service
@@ -19,6 +21,9 @@ from ..external_media.narration import (
 from ..models.external_media import ExternalMediaProject, NarrationVoiceFavorite, ProjectNarration
 from .external_media import preview_revision_response, protected_file_response
 from .mixins import ExternalMediaRequiredMixin
+
+
+logger = logging.getLogger(__name__)
 
 
 def audio_url(project_id, narration_id):
@@ -213,8 +218,35 @@ class NarrationScriptView(ExternalMediaRequiredMixin, View):
                 ),
             )
             return _json({'script': text})
-        except (AIConfigurationError, AIServiceError):
-            return _json({'error': 'O serviço de roteiro com IA está indisponível.'}, status=503)
+        except AIServiceError as exc:
+            provider_error = exc.__cause__
+            provider_status = None
+            reason = 'unavailable'
+            message = 'O serviço de roteiro com IA está indisponível. Tente novamente em instantes.'
+            if isinstance(exc, AIConfigurationError):
+                reason = 'configuration'
+                message = 'A geração de roteiro com IA precisa ser configurada no servidor.'
+            elif isinstance(provider_error, APITimeoutError):
+                reason = 'timeout'
+                message = 'A geração de roteiro demorou mais que o esperado. Tente novamente.'
+            elif isinstance(provider_error, APIConnectionError):
+                reason = 'connection'
+            elif isinstance(provider_error, APIStatusError):
+                provider_status = provider_error.status_code
+                if provider_status in (400, 401, 403, 404):
+                    reason = 'provider_configuration'
+                elif provider_status == 429:
+                    if provider_error.code == 'insufficient_quota':
+                        reason = 'insufficient_quota'
+                        message = 'A geração de roteiro atingiu a cota da OpenAI. Confira a conta usada pelo Connect.'
+                    else:
+                        reason = 'rate_limit'
+                        message = 'A geração de roteiro atingiu o limite de solicitações. Tente novamente em instantes.'
+            logger.warning(
+                'Falha no roteiro com IA: projeto=%s modelo=%s categoria=%s status_openai=%s',
+                project.public_id, settings.EXTERNAL_MEDIA_OFF_CONTEXT_MODEL, reason, provider_status,
+            )
+            return _json({'error': message, 'code': reason}, status=503)
         except ValueError as exc:
             return _json({'error': str(exc)}, status=400)
 
