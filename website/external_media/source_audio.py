@@ -3,17 +3,71 @@ from bisect import bisect_right
 from collections import defaultdict
 from copy import deepcopy
 from hashlib import sha256
+from struct import unpack_from
 from uuid import uuid4
 
+from botocore.exceptions import BotoCoreError, ClientError
+from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 
 from .canonical import SourceManifestBuilder
 from .exceptions import ExternalMediaError
+from .s3_upload import S3DirectUpload
 from ..models.external_media import ProjectBlockMedia, ProjectSourceProxy
 
 
 MIN_CLIP_MS = 33
+
+
+# Preview MP4s place their metadata near the beginning with +faststart.
+_PREVIEW_HEADER_LIMIT = 4 * 1024 * 1024
+
+
+def _mp4_boxes(data):
+    offset = 0
+    while offset + 8 <= len(data):
+        size, kind = unpack_from('>I4s', data, offset)
+        header = 8
+        if size == 1:
+            if offset + 16 > len(data):
+                break
+            size = unpack_from('>Q', data, offset + 8)[0]
+            header = 16
+        if size < header or offset + size > len(data):
+            break
+        yield kind, data[offset + header:offset + size]
+        offset += size
+
+
+def _preview_header_has_audio(preview):
+    try:
+        if settings.USE_S3:
+            source = S3DirectUpload(preview.storage)
+            result = source.client.get_object(
+                **source.target(preview.name), Range=f'bytes=0-{_PREVIEW_HEADER_LIMIT - 1}',
+            )
+            with result['Body'] as stream:
+                data = stream.read(_PREVIEW_HEADER_LIMIT)
+        else:
+            with preview.open('rb') as stream:
+                data = stream.read(_PREVIEW_HEADER_LIMIT)
+    except (BotoCoreError, ClientError, OSError, ValueError):
+        return None
+    for kind, movie in _mp4_boxes(memoryview(data)):
+        if kind != b'moov':
+            continue
+        handlers = [
+            handler[8:12].tobytes()
+            for track_kind, track in _mp4_boxes(movie) if track_kind == b'trak'
+            for media_kind, media in _mp4_boxes(track) if media_kind == b'mdia'
+            for handler_kind, handler in _mp4_boxes(media) if handler_kind == b'hdlr' and len(handler) >= 12
+        ]
+        if b'soun' in handlers:
+            return True
+        if b'vide' in handlers:
+            return False
+    return None
 
 
 def detect_source_audio(project, manifest, timeline, storage, assembly):
@@ -54,7 +108,9 @@ def detect_source_audio(project, manifest, timeline, storage, assembly):
                     try:
                         has_audio = assembly._has_audio(storage.ffmpeg_input(preview))
                     except (ExternalMediaError, OSError, ValueError):
-                        continue
+                        has_audio = _preview_header_has_audio(preview)
+                        if has_audio is None:
+                            continue
                 cache.set(key, has_audio, timeout=86400)
             metadata['has_audio'] = has_audio
         asset['has_audio'] = has_audio

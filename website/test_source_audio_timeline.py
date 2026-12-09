@@ -52,7 +52,7 @@ class SourceAudioTimelineTests(TestCase):
         audio = ['-f', 'lavfi', '-i', f'sine=f={tone}:r=48000', '-c:a', 'aac'] if tone else []
         subprocess.run([
             settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi',
-            '-i', 'color=c=blue:s=160x90:r=30', *audio, '-t', '2', '-c:v', 'libx264', str(path),
+            '-i', 'color=c=blue:s=160x90:r=30', *audio, '-t', '2', '-c:v', 'libx264', '-movflags', '+faststart', str(path),
         ], check=True, capture_output=True, timeout=20)
         media = ProjectBlockMedia.objects.create(
             project=self.project, position=position, original_filename=path.name, duration_ms=2000,
@@ -271,20 +271,11 @@ class SourceAudioTimelineTests(TestCase):
         clip.pop('link_group_id', None)
         source['metadata'].pop('has_audio', None)
         cache.clear()
-        probe = VideoAssemblyService._has_audio
-        attempts = []
-
-        def fail_original_once(assembly, path):
-            attempts.append(path)
-            if len(attempts) == 1:
-                raise ExternalMediaError('original indisponível')
-            return probe(assembly, path)
-
-        with patch.object(VideoAssemblyService, '_has_audio', fail_original_once):
+        with patch.object(VideoAssemblyService, '_has_audio', side_effect=ExternalMediaError('FFprobe indisponível')) as probe:
             recovered = TimelineRevisionService.hydrate_source_audio(self.project, inserted, timeline)
         recovered_audio = next(item for item in recovered['source_audio_clips'] if item['asset_id'] == source['id'])
         self.assertEqual(recovered_audio['link_group_id'], clip['link_group_id'])
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual(probe.call_count, 2)
 
     def test_known_audio_with_unmanaged_legacy_clips_is_recovered(self):
         from copy import deepcopy
