@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import re
+import shutil
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -219,6 +220,9 @@ def generate(project, member, payload):
     policy = narration_policy()
     if not policy.enabled or not (settings.USE_S3 or settings.DEBUG):
         raise ElevenLabsError('Configure o armazenamento privado no S3 e habilite a geração.', 503)
+    if not shutil.which(settings.FFMPEG_BINARY):
+        logger.error('narration_ffmpeg_unavailable')
+        raise ElevenLabsError('O processamento de áudio está indisponível. Tente novamente após a atualização do serviço.', 503)
     provider = ElevenLabs()
     request = _request(project, member, payload, provider, policy)
     narration, created = _reserve(project, member, key, digest, payload, request)

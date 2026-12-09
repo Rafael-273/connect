@@ -138,6 +138,14 @@ class NarrationIntegrationTests(EditorFixture, TestCase):
             status=ProjectNarration.Status.READY, audio_file='qa.mp3', duration_ms=3000,
         )
 
+    @override_settings(ELEVENLABS_API_KEY='mock-key', FFMPEG_BINARY='/missing/ffmpeg')
+    def test_missing_ffmpeg_fails_before_contacting_provider(self):
+        with patch('website.external_media.narration.ElevenLabs') as provider:
+            response = self.request('generate', self.generation_payload())
+        self.assertEqual(response.status_code, 503)
+        provider.assert_not_called()
+        self.assertFalse(self.project.narrations.exists())
+
     @override_settings(ELEVENLABS_API_KEY='mock-key', USE_S3=True)
     def test_generate_and_replay_saves_the_original_mp3_to_private_s3_once(self):
         audio = mp3_tone()

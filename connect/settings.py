@@ -339,6 +339,14 @@ RENDER_API_KEY = os.getenv('RENDER_API_KEY', '')
 RENDER_WORKFLOW_COMPUTE_PLAN = os.getenv('RENDER_WORKFLOW_COMPUTE_PLAN', '')
 RENDER_WORKFLOW_CODE_VERSION = os.getenv('RENDER_WORKFLOW_CODE_VERSION', '')
 FFMPEG_BINARY = os.getenv('FFMPEG_BINARY', 'ffmpeg')
+if FFMPEG_BINARY == 'ffmpeg':
+    import shutil
+    if not shutil.which(FFMPEG_BINARY):
+        try:
+            from imageio_ffmpeg import get_ffmpeg_exe
+            FFMPEG_BINARY = get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            pass
 FFPROBE_BINARY = os.getenv('FFPROBE_BINARY', 'ffprobe')
 YOUTUBE_AUDIO_MAX_MB = max(1, int(os.getenv('YOUTUBE_AUDIO_MAX_MB', '200')))
 YOUTUBE_AUDIO_MAX_SECONDS = max(1, int(os.getenv('YOUTUBE_AUDIO_MAX_SECONDS', '1800')))
