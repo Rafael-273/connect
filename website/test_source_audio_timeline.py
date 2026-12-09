@@ -246,6 +246,63 @@ class SourceAudioTimelineTests(TestCase):
         self.assertEqual(recovered['source_audio_clips'], [])
         self.verify_sound(self.render(deleted), [(0.65, None), (2.65, None)])
 
+    def test_free_editor_upload_recovers_audio_from_upload_preview_without_project_proxy(self):
+        from copy import deepcopy
+        from django.core.cache import cache
+        from website.external_media.exceptions import ExternalMediaError
+        from website.external_media.services import VideoAssemblyService
+
+        TimelineRevisionService.ensure_initial(self.project, self.member)
+        self.first.editor_only = True
+        self.first.preview_status = ProjectBlockMedia.PreviewStatus.READY
+        self.first.preview_file.name = self.first.file.name
+        self.first.save(update_fields=['editor_only', 'preview_status', 'preview_file'])
+        self.project.source_proxies.filter(source_id=f'project-media-{self.first.pk}').delete()
+        inserted = TimelineRevisionService.insert_video(self.project, self.member, self.first.pk)
+        timeline = deepcopy(inserted.timeline)
+        source = next(source for source in inserted.source_manifest['sources'] if source.get('proxy_source_id'))
+        asset = next(asset for asset in timeline['assets'] if asset['id'] == source['id'])
+        clip = next(clip for clip in timeline['clips'] if clip['asset_id'] == source['id'])
+        timeline['source_audio_clips'] = [
+            item for item in timeline['source_audio_clips'] if item['asset_id'] != source['id']
+        ]
+        asset.pop('has_audio', None)
+        clip.pop('source_audio_managed', None)
+        clip.pop('link_group_id', None)
+        source['metadata'].pop('has_audio', None)
+        cache.clear()
+        probe = VideoAssemblyService._has_audio
+        attempts = []
+
+        def fail_original_once(assembly, path):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise ExternalMediaError('original indisponível')
+            return probe(assembly, path)
+
+        with patch.object(VideoAssemblyService, '_has_audio', fail_original_once):
+            recovered = TimelineRevisionService.hydrate_source_audio(self.project, inserted, timeline)
+        recovered_audio = next(item for item in recovered['source_audio_clips'] if item['asset_id'] == source['id'])
+        self.assertEqual(recovered_audio['link_group_id'], clip['link_group_id'])
+        self.assertEqual(len(attempts), 2)
+
+    def test_known_audio_with_unmanaged_legacy_clips_is_recovered(self):
+        from copy import deepcopy
+
+        revision = TimelineRevisionService.ensure_initial(self.project, self.member)
+        timeline = deepcopy(revision.timeline)
+        timeline['source_audio_clips'] = []
+        for clip in timeline['clips']:
+            clip.pop('source_audio_managed', None)
+            clip.pop('link_group_id', None)
+        recovered = TimelineRevisionService.hydrate_source_audio(self.project, revision, timeline)
+        self.assertEqual(len(recovered['source_audio_clips']), 1)
+        self.assertEqual(
+            recovered['source_audio_clips'][0]['link_group_id'],
+            recovered['clips'][0]['link_group_id'],
+        )
+        self.assertFalse(recovered['source_audio_requires_mix'])
+
     def test_library_insertion_and_new_canvas_keep_existing_clip_state(self):
         initial = TimelineRevisionService.ensure_initial(self.project, self.member)
         [audio] = initial.timeline['source_audio_clips']

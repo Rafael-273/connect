@@ -1153,12 +1153,17 @@ class TimelineRevisionService:
             asset for asset in timeline.get('assets', [])
             if not asset.get('asset_id') and asset.get('has_audio') is None
         ]
-        if has_snapshot and not pending:
+        assets_with_audio = {asset['id'] for asset in timeline.get('assets', []) if asset.get('has_audio') is True}
+        unmanaged_audio = any(
+            clip.get('asset_id') in assets_with_audio and not clip.get('source_audio_managed')
+            for clip in timeline.get('clips', [])
+        )
+        if has_snapshot and not pending and not unmanaged_audio:
             return timeline
         previous = deepcopy(timeline) if has_snapshot else None
         manifest = deepcopy(revision.source_manifest)
         source_audio.detect_source_audio(project, manifest, timeline, StorageService(), VideoAssemblyService())
-        if not has_snapshot or any(asset.get('has_audio') is not None for asset in pending):
+        if not has_snapshot or unmanaged_audio or any(asset.get('has_audio') is not None for asset in pending):
             source_audio.compose_source_audio(timeline, previous)
         return timeline
 

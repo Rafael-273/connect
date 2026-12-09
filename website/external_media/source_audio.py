@@ -10,7 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist
 
 from .canonical import SourceManifestBuilder
 from .exceptions import ExternalMediaError
-from ..models.external_media import ProjectSourceProxy
+from ..models.external_media import ProjectBlockMedia, ProjectSourceProxy
 
 
 MIN_CLIP_MS = 33
@@ -43,10 +43,16 @@ def detect_source_audio(project, manifest, timeline, storage, assembly):
                     proxy = proxies.get(source_id)
                     if not proxy and '-trecho-' in source_id:
                         proxy = proxies.get(source_id.rsplit('-trecho-', 1)[0])
-                    if not proxy:
+                    preview = proxy.proxy_file if proxy else None
+                    if not preview and source.get('kind') in {'upload', 'custom_upload', 'project_upload'}:
+                        media = project.block_media.filter(
+                            pk=source.get('source_reference'), preview_status=ProjectBlockMedia.PreviewStatus.READY,
+                        ).first()
+                        preview = media.preview_file if media else None
+                    if not preview:
                         continue
                     try:
-                        has_audio = assembly._has_audio(storage.ffmpeg_input(proxy.proxy_file))
+                        has_audio = assembly._has_audio(storage.ffmpeg_input(preview))
                     except (ExternalMediaError, OSError, ValueError):
                         continue
                 cache.set(key, has_audio, timeout=86400)

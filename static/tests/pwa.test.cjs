@@ -41,3 +41,26 @@ test('worker ignores writes, foreign origins and private data; navigation fails 
     assert.equal((await response).status, 503);
     assert.match(await (await response).text(), /sem conexão/);
 });
+
+test('worker clones a static response before returning it to the browser', async () => {
+    const listeners = {};
+    let resolveCache;
+    const cacheReady = new Promise(resolve => { resolveCache = resolve; });
+    let cached;
+    const caches = {open: () => cacheReady};
+    const original = new Response('stylesheet');
+    vm.runInNewContext(read('sw.js'), {
+        self: {location: {origin: 'https://connect.test'}, addEventListener: (name, fn) => {listeners[name] = fn;}},
+        URL, Response, caches, fetch: () => Promise.resolve(original),
+    });
+    let response, caching;
+    listeners.fetch({
+        request: {method: 'GET', url: 'https://connect.test/static/base.css'},
+        respondWith(promise) { response = promise; },
+        waitUntil(promise) { caching = promise; },
+    });
+    assert.equal(await (await response).text(), 'stylesheet');
+    resolveCache({put: async (request, copy) => { cached = await copy.text(); }});
+    await caching;
+    assert.equal(cached, 'stylesheet');
+});
