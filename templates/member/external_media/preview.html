@@ -3271,6 +3271,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         switch(inspectorSelection.kind){
             case 'video':
                 if(inspectorSelection.cameraSegmentId)return (timeline.camera_segments||[]).some(item=>String(item.id)===String(inspectorSelection.cameraSegmentId));
+                return videoSegments().some(item=>String(item.assetId)===String(inspectorSelection.id)
+                    &&Number(item.masterStartMs)===Number(inspectorSelection.masterStartMs)
+                    &&Number(item.masterEndMs)===Number(inspectorSelection.masterEndMs));
             case 'audio': return (timeline.source_audio_clips||[]).some(clip=>clip.id===inspectorSelection.id);
             case 'person-mask': return (timeline.person_cutouts||[]).some(item=>item.enabled
                 &&item.source_id===inspectorSelection.sourceId&&item.request_id===inspectorSelection.requestId
