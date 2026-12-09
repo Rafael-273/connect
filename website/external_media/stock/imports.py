@@ -83,7 +83,9 @@ def download(url, allowed_hosts, kind, destination, limit, *, authorization=None
                     continue
                 if response.status != 200:
                     raise StockError('O fornecedor não entregou o arquivo.')
-                mime = (response.getheader('Content-Type') or '').split(';', 1)[0].lower().strip()
+                content_type = response.getheader('Content-Type') or ''
+                media_types = [part.split(';', 1)[0].strip().lower() for part in content_type.split(',')]
+                mime = media_types[0] if media_types and all(part == media_types[0] for part in media_types) else ''
                 accepted = ('video/mp4', 'application/octet-stream') if kind == 'video' else (
                     'image/jpeg', 'image/png', 'image/webp', 'application/octet-stream',
                 )
@@ -95,7 +97,7 @@ def download(url, allowed_hosts, kind, destination, limit, *, authorization=None
                     'application/binary', 'binary/octet-stream',
                 }
                 if (mime not in accepted and not mislabeled_flac and not generic_audio) or (response.getheader('Content-Encoding') or 'identity').lower() != 'identity':
-                    logger.warning('stock_download_rejected_type host=%s type=%s encoding=%s', parsed.hostname, mime, response.getheader('Content-Encoding') or 'identity')
+                    logger.warning('stock_download_rejected_type host=%s type=%s encoding=%s', parsed.hostname, content_type[:160], response.getheader('Content-Encoding') or 'identity')
                     raise StockError('O fornecedor entregou um formato de mídia incompatível.')
                 length = response.getheader('Content-Length')
                 if length and (not length.isdecimal() or int(length) > limit):
