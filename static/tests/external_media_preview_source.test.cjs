@@ -98,9 +98,23 @@ test('a next take starting at zero becomes ready without a seeked event',()=>{
 });
 
 test('preloading a trimmed take waits for its target frame',()=>{
-    const h=harness();h.video.dataset.source='a.mp4';h.player.warm('b.mp4',3);
-    const incoming=h.player.preloader;incoming.metadata();
+    const h=harness();h.video.dataset.source='a.mp4';
+    const incoming=h.player.preloader;incoming.requestVideoFrameCallback=()=>1;
+    h.player.warm('b.mp4',3);
+    assert.equal(incoming.currentTime,3,'request the cut position before metadata');
+    incoming.metadata();
     incoming.readyState=2;incoming.dispatchEvent(new Event('canplay'));
+    assert.equal(h.player.preloadedSource,'');
+    incoming.frame();assert.equal(h.player.preloadedSource,'b.mp4');
+    assert.equal(incoming.paused,true,'a decoded seek does not need to start and rewind');
+});
+
+test('reusing a proxy in the standby decoder keeps its loaded resource',()=>{
+    const h=harness({explicitLoad:true});
+    const incoming=readyWarm(h,'b.mp4',2);
+    h.player.warm('b.mp4',5);
+    assert.equal(incoming.loads,1);
+    assert.equal(incoming.currentTime,5);
     assert.equal(h.player.preloadedSource,'');
     incoming.frame();assert.equal(h.player.preloadedSource,'b.mp4');
 });
@@ -196,12 +210,12 @@ test('muted decoder priming rewinds the opening frame before a reserved take is 
     const h=harness();h.video.dataset.source='a.mp4';h.video.readyState=3;
     const incoming=h.player.preloader;incoming.requestVideoFrameCallback=()=>1;
     let resolve;incoming.play=()=>{incoming.paused=false;return new Promise(done=>resolve=done)};
-    h.player.warm('b.mp4',3);incoming.metadata();incoming.frame();
+    h.player.warm('b.mp4',0);incoming.metadata();incoming.frame();
     assert.equal(h.player.preloadedSource,'');
-    h.player.seek('b.mp4',3,{autoplay:true});incoming._time=3.12;resolve();await Promise.resolve();
-    assert.equal(incoming.currentTime,3);assert.equal(incoming.paused,true);assert.equal(h.player.video,h.video);
+    h.player.seek('b.mp4',0,{autoplay:true});incoming._time=.12;resolve();await Promise.resolve();
+    assert.equal(incoming.currentTime,0);assert.equal(incoming.paused,true);assert.equal(h.player.video,h.video);
     incoming.seeking=false;incoming.readyState=3;incoming.dispatchEvent(new Event('seeked'));
-    assert.equal(h.player.video,incoming);assert.equal(h.plays,1);assert.equal(incoming.currentTime,3);
+    assert.equal(h.player.video,incoming);assert.equal(h.plays,1);assert.equal(incoming.currentTime,0);
 });
 
 test('a reserved decoder without progress exits loading and explicit retry reloads the requested take',()=>{

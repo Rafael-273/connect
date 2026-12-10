@@ -11,7 +11,7 @@ assert.ok(start>=0&&end>start);
   const page=await browser.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.setContent('<div id="broll"></div><div id="stage"></div><details id="panel"></details><p id="error" hidden></p>');
   await page.addStyleTag({content:template.match(/\.preview-broll-item\.is-fullscreen\.is-buffering\{[^}]+\}/)[0]});
-  for(const name of ['external_media_editor_view.js','external_media_preview_source.js','external_media_preview_metrics.js','external_media_multicam.js'])await page.addScriptTag({path:path.join(root,'static',name)});
+  for(const name of ['external_media_editor_view.js','external_media_preview_source.js','external_media_preview_metrics.js','external_media_multicam.js','external_media_broll_framing.js'])await page.addScriptTag({path:path.join(root,'static',name)});
   const encoded=await page.evaluate(async()=>{
    const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;
    const drawing=canvas.getContext('2d'),stream=canvas.captureStream(30),recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'}),chunks=[];
@@ -25,6 +25,7 @@ assert.ok(start>=0&&end>start);
    const brollLayer=document.getElementById('broll'),video={paused:true,playbackRate:1};
    let globalMs=0,baked=false,items=[],indexes=null,renderQueued=false;
    const brollSources={},asset=id=>({url:brollSources[id]||mediaURL}),reviewRenders=()=>baked;
+   const audioTailFrame=null, isPreviewPlaying=()=>!video.paused, depthLayer=(_kind,_id,order)=>order;
    function indexedPreview(){return indexes||=( {brolls:new ConnectEditorView.IntervalIndex(items),brollResources:new ConnectEditorView.IntervalIndex(items.filter(item=>item.enabled!==false),item=>item.start_ms-5000,item=>item.end_ms+1000)} )}
    function requestPreviewRender(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;renderBrolls()})}
    ${template.slice(start,end)}
@@ -101,6 +102,20 @@ assert.ok(start>=0&&end>start);
   await page.evaluate(()=>{cameraTime=100;camera.sync()});
   await page.waitForFunction(()=>{const node=document.querySelector('#stage video');return !node.hidden&&!node.seeking&&Math.abs(node.currentTime-.1)<=1/30});
   console.log('PASS native camera frame at zero without seeked and accurate paused small seek');
+  await page.evaluate(()=>{
+   const stage=document.createElement('div'),video=document.createElement('video');
+   stage.append(video);document.body.append(stage);
+   window.trimmedPlayer=new ConnectPreviewSource(video);
+   trimmedPlayer.warm(mediaURL,.2);
+  });
+  await page.waitForFunction(()=>trimmedPlayer.isPrepared(mediaURL,.2,false));
+  const trimmedCut=await page.evaluate(()=>{
+   const incoming=trimmedPlayer.preloader;
+   trimmedPlayer.seek(mediaURL,.2);
+   return trimmedPlayer.video===incoming&&Math.abs(incoming.currentTime-.2)<1/30;
+  });
+  assert.equal(trimmedCut,true,'preparing a trimmed proxy must reuse its decoder at the actual edit point');
+  console.log('PASS trimmed proxy switches at the requested frame in Chrome');
   let releaseFirst;const gate=new Promise(resolve=>releaseFirst=resolve);let requests=0;
   await page.route('http://preview.test/blocked.webm',async route=>{if(++requests===1)await gate;await route.fulfill({contentType:'video/webm',body:Buffer.from(encoded,'base64')}).catch(()=>{})});
   await page.evaluate(()=>{

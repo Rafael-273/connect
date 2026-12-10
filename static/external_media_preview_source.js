@@ -396,14 +396,14 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         const requestId = ++this.preloadRequestId;
         this.warmController?.abort();this.warmController=new AbortController();
         const warmOptions={signal:this.warmController.signal},preloader=this.preloader;
+        const reuseSource = preloader.dataset.source === source && !preloader.error;
+        preloader.pause();
         this.preloadedSource = '';
         this.preloadedTime = time;
         this.preloader.dataset.source = source;
-        this.preloader.src = source;
-        // Starting a fully paused media pipeline at the cut can still cost
-        // several frames even with all bytes buffered. Prime it muted, then
-        // rewind while hidden; presentation never consumes the edit's opening.
-        let priming = typeof preloader.requestVideoFrameCallback === 'function';
+        // At zero there is no seek to prime the decoder. Briefly start it
+        // muted, then restore the edit's first frame while still hidden.
+        let priming = time === 0 && !reuseSource && typeof preloader.requestVideoFrameCallback === 'function';
         const valid = () => requestId === this.preloadRequestId && preloader === this.preloader;
         const markReady = () => {
             if (!valid() || priming) return;
@@ -412,8 +412,8 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             this.preloadedSource = source;
             this.resumePreload?.();
         };
-        this.preloader.addEventListener('loadedmetadata', () => {
-            if (requestId !== this.preloadRequestId || preloader !== this.preloader) return;
+        const prepareAtMetadata = () => {
+            if (!valid()) return;
             const target = Math.min(time, Math.max(0, preloader.duration - .001));
             // Assigning zero to an already-zero decoder may never emit seeked.
             if (Math.abs(preloader.currentTime - target) > .001) preloader.currentTime = target;
@@ -426,12 +426,23 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
                     markReady();
                 }).catch(() => { if (valid()) { priming = false; markReady(); } });
             } else markReady();
-        }, {...warmOptions,once:true});
+        };
+        preloader.addEventListener('loadedmetadata', prepareAtMetadata, {...warmOptions,once:true});
         this.preloader.addEventListener('seeked', markReady, warmOptions);
         this.preloader.addEventListener('loadeddata', markReady, warmOptions);
         this.preloader.addEventListener('canplay', markReady, warmOptions);
         this.preloader.addEventListener('progress', markReady, warmOptions);
         this.onTransition({phase:'warm', source, time});
-        this.preloader.load();
+        if (!reuseSource) {
+            preloader.src = source;
+            if (this.explicitLoad) preloader.load();
+        }
+        if (preloader.readyState >= HTMLMediaElement.HAVE_METADATA) {
+            prepareAtMetadata();
+        } else if (time > 0) {
+            // Before metadata, currentTime sets the browser's initial playback
+            // position. Give it the cut point before it requests video data.
+            preloader.currentTime = time;
+        }
     }
 };
