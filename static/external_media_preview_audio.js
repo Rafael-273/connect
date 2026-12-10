@@ -294,6 +294,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             });
             this.tracks.slice(1).forEach((track, offset) => {
                 const index=offset+1,left=this.tracks[offset];
+                if (track.layer !== left.layer) return;
                 let fadeWindow = track.audio_transition ? window.ConnectMusicTransitions?.windowFor(
                     {...left, end_ms: ranges[offset].end, rate: ranges[offset].rate},
                     {...track, end_ms: ranges[index].end, rate: ranges[index].rate},

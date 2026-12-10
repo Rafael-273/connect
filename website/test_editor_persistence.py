@@ -60,6 +60,31 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_generate_captions_from_music_with_style_and_timeline_offset(self):
+        from website.ai import TranscriptionSegment
+        from website.models.external_media import BackgroundMusicTrack, SubtitleStyle
+        music = BackgroundMusicTrack.objects.create(name='Fala', audio_file=SimpleUploadedFile('fala.wav', b'audio'))
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [
+            {'clip_id': 'fala', 'track_id': music.pk, 'start_ms': 5000, 'end_ms': 9000, 'source_in_ms': 1000},
+        ])
+        self.project.refresh_from_db()
+        style = SubtitleStyle.objects.create(name='Fonte nova', font_name='Arial')
+        endpoint = reverse('external_media_project_preview_transcribe_audio', args=[self.project.public_id])
+        payload = {'kind': 'music', 'clip_id': 'fala', 'style_id': style.pk, 'editorial_version': self.project.editorial_version}
+        with patch('website.external_media.services.StorageService.ffmpeg_input', return_value='/tmp/audio.wav'), \
+             patch('website.external_media.ffmpeg_runner.FFmpegRunner.run'), \
+             patch('website.external_media.services.AudioExtractor.extract', return_value=[]), \
+             patch('website.external_media.services.TranscriptionService.transcribe', return_value=[TranscriptionSegment(500, 1500, 'Olá mundo', 'segment')]):
+            response = self.client.post(endpoint, json.dumps(payload), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        cue = SubtitleCue.objects.get(track=self.cue.track, text='Olá mundo')
+        self.assertEqual((cue.start_ms, cue.end_ms), (5500, 6500))
+        self.project.render_job.refresh_from_db()
+        self.assertEqual(self.project.render_job.subtitle_style_id, style.pk)
+        self.assertTrue(any(item['text'] == 'Olá mundo' for item in response.json()['timeline']['captions']))
+        stale = self.client.post(endpoint, json.dumps(payload), content_type='application/json')
+        self.assertEqual(stale.status_code, 409)
+
     def test_compact_split_can_be_retried_and_its_cues_are_addressable_before_reconciliation(self):
         track = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
         translation = SubtitleCue.objects.create(track=track, cue_index=self.cue.cue_index,
@@ -385,6 +410,31 @@ class EditorPersistenceTests(EditorFixture, TestCase):
             self.assertEqual(after[row['clip_id']],row)
         added=next(row for row in after.values() if row['track_id']==124)
         self.assertEqual((added['start_ms'],added['end_ms']),(2000,4000))
+
+    def test_music_layers_preserve_transition_order_for_preview_and_render(self):
+        from website.external_media.services import MusicService
+        from website.models.external_media import BackgroundMusicTrack
+
+        original = BackgroundMusicTrack.objects.create(name='Original', audio_file=SimpleUploadedFile('original.wav', b'music'))
+        extra = BackgroundMusicTrack.objects.create(name='Adicional', audio_file=SimpleUploadedFile('additional.wav', b'music'))
+        clips = [
+            {'clip_id': 'left', 'track_id': original.pk, 'layer': 0, 'start_ms': 0, 'end_ms': 5000},
+            {'clip_id': 'other', 'track_id': extra.pk, 'layer': 1, 'start_ms': 1000, 'end_ms': 9000},
+            {'clip_id': 'right', 'track_id': original.pk, 'layer': 0, 'start_ms': 5000, 'end_ms': 10000,
+             'audio_transition': {'type': 'CONSTANT_POWER', 'from_clip_id': 'left', 'duration_ms': 1500}},
+        ]
+        revision = TimelineRevisionService.update_music_tracks(self.project, self.member, clips)
+        self.assertEqual([item['clip_id'] for item in revision.timeline['music_tracks']], ['left', 'right', 'other'])
+        resolved = MusicService.selected_tracks(self.project.editor_settings, revision.timeline, {})
+        self.assertEqual([(item['clip_id'], item['layer']) for item in resolved], [('left', 0), ('right', 0), ('other', 1)])
+        self.assertEqual(resolved[1]['audio_transition']['from_clip_id'], 'left')
+        self.project.refresh_from_db()
+        moved = [dict(item, layer=2) if item['clip_id'] == 'right' else item for item in revision.timeline['music_tracks']]
+        updated = TimelineRevisionService.update_music_tracks(self.project, self.member, moved)
+        self.assertEqual(next(item for item in updated.timeline['music_tracks'] if item['clip_id'] == 'right')['audio_transition']['from_clip_id'], 'left')
+        self.project.refresh_from_db()
+        restored = TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+        self.assertEqual(next(item for item in restored.timeline['music_tracks'] if item['clip_id'] == 'right')['layer'], 0)
 
     def test_cutting_legacy_template_music_persists_both_clips(self):
         from website.models.external_media import BackgroundMusicTrack

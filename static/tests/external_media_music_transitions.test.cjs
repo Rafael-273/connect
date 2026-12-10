@@ -303,3 +303,17 @@ test('scheduled music loads near the cursor and releases distant decoders withou
     assert.ok(c.channels.filter(channel=>channel.src).length<=3);
     c.configure(null);assert.ok(c.channels.every(channel=>!channel.src));
 });
+
+test('music layers keep existing transition partners adjacent when a new track overlaps them',()=>{
+    const {assignLayers,sortLayers}=require('../external_media_music_transitions.js');
+    const tracks=[
+        {clip_id:'left',start_ms:0,end_ms:5000,transition:'NONE'},
+        {clip_id:'right',start_ms:5000,end_ms:10000,transition:'NONE',audio_transition:{type:'CONSTANT_POWER',from_clip_id:'left',duration_ms:1000}},
+    ];
+    const assigned=assignLayers(tracks);
+    assert.deepEqual(assigned.map(item=>item.layer),[0,0]);
+    const extra={clip_id:'new',start_ms:1000,end_ms:9000,layer:1,transition:'NONE'};
+    const sorted=sortLayers([assigned[0],extra,assigned[1]]);
+    assert.deepEqual(sorted.map(item=>item.clip_id),['left','right','new']);
+    assert.equal(sorted[1].audio_transition.from_clip_id,'left');
+});

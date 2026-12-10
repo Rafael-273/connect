@@ -528,6 +528,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             <button type="button" data-preview-tool="add-timeline-text" id="preview-text-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="preview-text-menu"><i class="fas fa-font" aria-hidden="true"></i><span>Texto</span></button>
             <button type="button" data-preview-tool="add-timeline-music"><i class="fas fa-music" aria-hidden="true"></i><span>Música</span></button>
             <button type="button" data-open-narration><i class="fas fa-microphone-lines" aria-hidden="true"></i><span>Narração com IA</span></button>
+            <button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button>
             <button type="button" data-preview-tool="add-timeline-camera" hidden><i class="fas fa-camera" aria-hidden="true"></i><span>Câmera</span></button>
             </div>
             <span class="editor-preview-tools__divider" hidden aria-hidden="true"></span>
@@ -567,7 +568,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     </div>
     <div class="editor-timeline__transport preview-controls"><div class="editor-timeline-actions" role="toolbar" aria-label="Ferramentas da timeline"></div><button type="button" class="preview-transport-step" id="preview-previous" aria-label="Voltar um quadro"><i class="fas fa-backward-step"></i></button><button class="preview-play" id="preview-play" aria-label="Reproduzir"><i class="fas fa-play"></i></button><button type="button" class="preview-transport-step" id="preview-next" aria-label="Avançar um quadro"><i class="fas fa-forward-step"></i></button><span class="text-sm tabular-nums" id="preview-time"><span id="preview-current-time">00:00</span><span class="preview-time-separator"> / </span><span id="preview-total-time">00:00</span></span><input class="preview-range" id="preview-range" type="range" min="0" max="1" value="0" aria-hidden="true" tabindex="-1"><div class="timeline-zoom-control" aria-label="Zoom e visualização da timeline"><button type="button" id="timeline-display-open" aria-label="Visualização da timeline" title="Visualização da timeline" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i></button><button type="button" id="timeline-zoom-decrease" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-magnifying-glass-minus"></i></button><input id="timeline-zoom-range" type="range" min="1" max="16" step=".1" value="1" aria-label="Zoom da timeline"><button type="button" id="timeline-zoom-increase" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-magnifying-glass-plus"></i></button></div></div>
     <p class="editor-mobile-help" id="mobile-gesture-help">Arraste os takes para mover · arraste o espaço vazio para navegar · pinça para zoom</p>
-    <div class="editor-timeline" aria-label="Linha do tempo da edição"><div class="editor-timeline__bar" id="mobile-timeline-tools"><strong class="text-xs uppercase tracking-wider text-gray-500">Timeline</strong><div class="flex items-center gap-2"><button type="button" class="editor-tool is-active" data-tool="select" title="Ferramenta de seleção (V)" aria-label="Ferramenta de seleção"><i class="fas fa-arrow-pointer"></i><span class="sr-only">Seleção</span></button><button type="button" class="editor-tool" data-tool="blade" title="Lâmina: clique em vídeo, música, legenda ou elemento para dividir (B)" aria-label="Ferramenta lâmina"><i class="fas fa-scissors"></i><span class="sr-only">Lâmina</span></button><button type="button" class="editor-tool" id="add-timeline-media" data-open-media title="Adicionar mídia" aria-label="Adicionar mídia"><i class="fas fa-folder-plus" aria-hidden="true"></i><span class="sr-only">Adicionar mídia</span></button><button type="button" class="editor-tool" id="add-timeline-element" title="Adicionar elemento visual" aria-label="Adicionar elemento visual"><i class="fas fa-photo-film"></i><span class="sr-only">Adicionar elemento</span></button><button type="button" class="editor-tool" id="add-timeline-camera" title="Adicionar take de câmera extra no cursor" aria-label="Adicionar câmera extra" hidden><i class="fas fa-camera"></i></button><button type="button" class="editor-tool" id="add-timeline-text" title="Adicionar texto" aria-label="Adicionar texto"><i class="fas fa-font"></i><span class="sr-only">Adicionar texto</span></button><button type="button" class="editor-tool" id="add-timeline-music" title="Adicionar música à timeline" aria-label="Adicionar música à timeline"><i class="fas fa-music"></i><span class="sr-only">Adicionar música</span></button><button type="button" class="editor-tool" id="add-timeline-narration" data-open-narration title="Narração com IA" aria-label="Narração com IA"><i class="fas fa-microphone-lines" aria-hidden="true"></i></button><span class="editor-timeline__tool-divider" aria-hidden="true"></span><button type="button" class="editor-tool" data-timeline-zoom="out" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-minus"></i></button><output class="editor-timeline__zoom-value" id="timeline-zoom-value" aria-live="polite">100%</output><button type="button" class="editor-tool" data-timeline-zoom="in" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-plus"></i><span class="sr-only">Aumentar zoom</span></button><button type="button" class="editor-tool is-active" id="timeline-snap" aria-pressed="true" title="Encaixe magnético (S); Alt suspende durante o arraste" aria-label="Encaixe magnético"><i class="fas fa-magnet"></i></button><button type="button" class="editor-tool" id="timeline-precision" title="Ajustar início e fim por quadro (T)" aria-label="Ajustar tempos por quadro"><i class="fas fa-stopwatch"></i></button><button type="button" class="editor-tool" id="timeline-shortcuts" title="Ajuda e atalhos (?)" aria-label="Ajuda e atalhos"><i class="fas fa-circle-question" aria-hidden="true"></i></button><button type="button" id="source-av-link" class="editor-tool" hidden><i class="fas fa-link" aria-hidden="true"></i><span class="sr-only"></span></button><button type="button" id="delete-segment" disabled class="text-xs font-bold rounded bg-red-600 px-2 py-1 text-white disabled:opacity-40" title="Remover trecho selecionado (Del)" aria-label="Remover trecho selecionado"><i class="fas fa-trash"></i><span class="sr-only">Remover</span></button></div></div><div class="editor-timeline__scroller" id="editor-scroller" title="Use a roda do mouse para ampliar ou reduzir a timeline"><div class="editor-timeline__canvas" id="editor-canvas"><div class="editor-ruler"><span></span><div class="editor-ruler__scale"><span>00:00</span><span id="timeline-middle">00:00</span><span id="timeline-end">00:00</span></div></div><div id="editor-tracks"></div></div></div></div>
+    <div class="editor-timeline" aria-label="Linha do tempo da edição"><div class="editor-timeline__bar" id="mobile-timeline-tools"><strong class="text-xs uppercase tracking-wider text-gray-500">Timeline</strong><div class="flex items-center gap-2"><button type="button" class="editor-tool is-active" data-tool="select" title="Ferramenta de seleção (V)" aria-label="Ferramenta de seleção"><i class="fas fa-arrow-pointer"></i><span class="sr-only">Seleção</span></button><button type="button" class="editor-tool" data-tool="blade" title="Lâmina: clique em vídeo, música, legenda ou elemento para dividir (B)" aria-label="Ferramenta lâmina"><i class="fas fa-scissors"></i><span class="sr-only">Lâmina</span></button><button type="button" class="editor-tool" id="add-timeline-media" data-open-media title="Adicionar mídia" aria-label="Adicionar mídia"><i class="fas fa-folder-plus" aria-hidden="true"></i><span class="sr-only">Adicionar mídia</span></button><button type="button" class="editor-tool" id="add-timeline-element" title="Adicionar elemento visual" aria-label="Adicionar elemento visual"><i class="fas fa-photo-film"></i><span class="sr-only">Adicionar elemento</span></button><button type="button" class="editor-tool" id="add-timeline-camera" title="Adicionar take de câmera extra no cursor" aria-label="Adicionar câmera extra" hidden><i class="fas fa-camera"></i></button><button type="button" class="editor-tool" id="add-timeline-text" title="Adicionar texto" aria-label="Adicionar texto"><i class="fas fa-font"></i><span class="sr-only">Adicionar texto</span></button><button type="button" class="editor-tool" id="add-timeline-music" title="Adicionar música à timeline" aria-label="Adicionar música à timeline"><i class="fas fa-music"></i><span class="sr-only">Adicionar música</span></button><button type="button" class="editor-tool" id="add-timeline-narration" data-open-narration title="Narração com IA" aria-label="Narração com IA"><i class="fas fa-microphone-lines" aria-hidden="true"></i></button><span class="editor-timeline__tool-divider" aria-hidden="true"></span><button type="button" class="editor-tool" data-timeline-zoom="out" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-minus"></i></button><output class="editor-timeline__zoom-value" id="timeline-zoom-value" aria-live="polite">100%</output><button type="button" class="editor-tool" data-timeline-zoom="in" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-plus"></i><span class="sr-only">Aumentar zoom</span></button><button type="button" class="editor-tool is-active" id="timeline-snap" aria-pressed="true" title="Encaixe magnético (S); Alt suspende durante o arraste" aria-label="Encaixe magnético"><i class="fas fa-magnet"></i></button><button type="button" class="editor-tool" id="music-multi-select" aria-pressed="false" title="Selecionar vários trechos de música" aria-label="Selecionar vários trechos de música"><i class="fas fa-object-group"></i></button><button type="button" class="editor-tool" id="timeline-precision" title="Ajustar início e fim por quadro (T)" aria-label="Ajustar tempos por quadro"><i class="fas fa-stopwatch"></i></button><button type="button" class="editor-tool" id="timeline-shortcuts" title="Ajuda e atalhos (?)" aria-label="Ajuda e atalhos"><i class="fas fa-circle-question" aria-hidden="true"></i></button><button type="button" id="source-av-link" class="editor-tool" hidden><i class="fas fa-link" aria-hidden="true"></i><span class="sr-only"></span></button><button type="button" id="delete-segment" disabled class="text-xs font-bold rounded bg-red-600 px-2 py-1 text-white disabled:opacity-40" title="Remover trecho selecionado (Del)" aria-label="Remover trecho selecionado"><i class="fas fa-trash"></i><span class="sr-only">Remover</span></button></div></div><div class="editor-timeline__scroller" id="editor-scroller" title="Use a roda do mouse para ampliar ou reduzir a timeline"><div class="editor-timeline__canvas" id="editor-canvas"><div class="editor-ruler"><span></span><div class="editor-ruler__scale"><span>00:00</span><span id="timeline-middle">00:00</span><span id="timeline-end">00:00</span></div></div><div id="editor-tracks"></div></div></div></div>
     <nav class="editor-mobile-actions" aria-label="Ferramentas da edição" aria-describedby="mobile-gesture-help">
         {% if person_segmentation_enabled %}<button type="button" data-mobile-adjustment="cutout" hidden><i class="fas fa-user" aria-hidden="true"></i><span>Recorte Inteligente</span></button>{% endif %}
             <button type="button" data-mobile-adjustment="framing" hidden><i class="fas fa-crop-simple" aria-hidden="true"></i><span>Enquadrar</span></button>
@@ -591,7 +592,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     <div class="preview-modal__card">
         <div class="editor-mobile-sheet__head"><strong id="mobile-tools-title">Mais ferramentas</strong><button type="button" id="mobile-tools-close" aria-label="Fechar ferramentas"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
         <div class="editor-mobile-sheet__grid" data-mobile-section="add"></div>
-        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
+        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
     </div>
 </div>
 
@@ -631,6 +632,13 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     </div>
 </div>
 
+<div class="preview-modal" id="audio-captions-modal" role="dialog" aria-modal="true" aria-labelledby="audio-captions-title">
+ <div class="preview-modal__card"><div class="flex items-center justify-between gap-4"><h2 id="audio-captions-title" class="text-xl font-black">Criar legendas do áudio</h2><button type="button" id="audio-captions-close" aria-label="Fechar" class="media-btn media-muted">×</button></div>
+ <p class="text-sm text-gray-400 mt-2">Escolha um trecho da timeline para transcrever a fala.</p>
+ <label class="block mt-4 text-sm">Faixa de áudio<select id="audio-captions-source" class="preview-input w-full mt-1"></select></label>
+ <label class="block mt-4 text-sm">Modelo de legenda<select id="audio-captions-style" class="preview-input w-full mt-1"><option value="">Manter modelo atual</option>{% for style in subtitle_styles %}<option value="{{ style.pk }}">{{ style.name }}</option>{% endfor %}</select></label>
+ <p class="text-xs text-gray-400 mt-2">O modelo escolhido será aplicado às legendas originais do projeto.</p>
+ <p id="audio-captions-status" role="status" class="text-sm mt-3"></p><div class="flex justify-end mt-4"><button type="button" id="audio-captions-generate" class="media-btn media-primary">Gerar legendas</button></div></div></div>
 <div id="caption-context-menu" class="caption-context-menu" role="menu" hidden><button type="button" role="menuitem"></button></div>
 
 <dialog id="editor-media-library" class="editor-media-library" aria-labelledby="editor-media-title">
@@ -795,6 +803,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script>
 (() => {
     let timeline = JSON.parse(document.getElementById('preview-timeline').textContent);
+    function normalizeMusicLayers(value){
+        const tracks=value.music?.tracks;
+        if(!tracks?.length)return;
+        const duration=Number(value.sequence?.duration_ms||0),slot=duration/tracks.length;
+        const withBounds=tracks.map((track,index)=>({
+            ...track,
+            start_ms:track.start_ms??Math.max(0,index*slot-(index&&track.transition==='CONSTANT_POWER'?Math.min(Number(track.transition_duration_ms??2000),slot*.45):0)),
+            end_ms:track.end_ms??Math.min(duration,(index+1)*slot+(index<tracks.length-1&&tracks[index+1].transition==='CONSTANT_POWER'?Math.min(Number(tracks[index+1].transition_duration_ms||2000),slot*.45):0)),
+        }));
+        value.music.tracks=ConnectMusicTransitions.sortLayers(ConnectMusicTransitions.assignLayers(withBounds));
+    }
+    normalizeMusicLayers(timeline);
     const musicTracks = JSON.parse(document.getElementById('music-tracks').textContent);
     let video = document.getElementById('preview-video'); const range = document.getElementById('preview-range'), temperatureMatrix=document.getElementById('preview-temperature-matrix');
     const sourceCaption = document.getElementById('preview-caption-source'), translatedCaption = document.getElementById('preview-caption-translated');
@@ -985,6 +1005,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     let avSelection=new Set(), pickingAVPartner=false;
     const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1] || '';
     let activeClip = null, globalMs = {{ session.position_ms|default:0 }}, loading = false, saveTimer, timelineZoom = 1, editTool = 'select', bladePoints = [...(timeline.video_splits_ms||[])], selectedSegment = null, editingSubtitleCue = null, inspectorSelection = null, activePreviewRevision = {{ revision.revision }};
+    let selectedMusicIds = new Set(), musicMultiSelect = false;
     let selectedBrollIds = new Set(), selectedCaptionIds = new Set(), activeAdjustmentTab = '', activeTranscriptCueId = null;
     const captionClipboardKey='connect-caption-clipboard-{{ project.public_id }}';
     let captionClipboard=null;
@@ -2584,6 +2605,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             event.preventDefault();event.stopPropagation();
             const minimum=Math.min(item.end-item.start,narration||original||picture?minimumCutMs():1000);
             const originalStart=Number(item.start),originalEnd=Number(item.end),length=Math.max(minimum,originalEnd-originalStart);
+            const group=kind==='music'&&mode==='move'&&selectedMusicIds.has(String(item.id))?Array.from(document.querySelectorAll('.editor-track--music [data-clip-key]')).filter(node=>selectedMusicIds.has(String(node._timeline.item.id))).map(node=>({node,item:node._timeline.item})):[];
             const laneRect=timelineLaneGeometry(lane),pointerStart=timelinePoint(event,lane,duration,laneRect);
             const originalSourceIn=Math.max(0,Number(item.sourceInMs||0)),magnetic=beginMagneticGesture(clip,lane,duration);
             const sourceRate=item.sourceRate||1;
@@ -2593,17 +2615,27 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             editorPersistence.beginGesture();
             clip.setPointerCapture?.(event.pointerId);clip.classList.add('is-timeline-dragging');
             const touchStart={x:event.clientX,y:event.clientY};
+            let targetLayer=kind==='music'?item.layer:null;
             const move=frameLatest(pointerEvent=>{
                 if(pointerEvent.pointerType==='touch'&&!moved&&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;
                 const delta=timelinePoint(pointerEvent,lane,duration,laneRect)-pointerStart;
                 if(mode==='start')nextStart=Math.max(earliest,Math.min(originalEnd-minimum,snapToFrame(originalStart+delta)));
                 else if(mode==='end')nextEnd=Math.max(originalStart+minimum,Math.min(latest,snapToFrame(originalEnd+delta)));
                 else{nextStart=Math.max(0,Math.min(duration-length,snapToFrame(originalStart+delta)));nextEnd=nextStart+length}
+                if(group.length>1){const minDelta=Math.max(...group.map(entry=>-entry.item.start)),maxDelta=Math.min(...group.map(entry=>duration-entry.item.end));nextStart=originalStart+Math.max(minDelta,Math.min(maxDelta,nextStart-originalStart));nextEnd=nextStart+length}
                 const aligned=magnetic.align(nextStart,nextEnd,mode,pointerEvent,minimum);
                 nextStart=mode==='start'?Math.max(earliest,aligned.start):aligned.start;
                 nextEnd=mode==='end'?Math.min(latest,aligned.end):aligned.end;
+                if(group.length>1){const minDelta=Math.max(...group.map(entry=>-entry.item.start)),maxDelta=Math.min(...group.map(entry=>duration-entry.item.end));nextStart=originalStart+Math.max(minDelta,Math.min(maxDelta,nextStart-originalStart));nextEnd=nextStart+length}
                 if(mode==='start')nextSourceIn=Math.max(0,originalSourceIn+(nextStart-originalStart)*sourceRate);
-                moved=moved||Math.abs(nextStart-originalStart)>=minimumCutMs()||Math.abs(nextEnd-originalEnd)>=minimumCutMs();
+                if(kind==='music'&&mode==='move'){
+                    const destination=[...document.querySelectorAll('.editor-track--music .editor-track__lane[data-music-layer]')].find(candidate=>{
+                        const bounds=candidate.getBoundingClientRect();return pointerEvent.clientY>=bounds.top&&pointerEvent.clientY<=bounds.bottom;
+                    });
+                    if(destination)targetLayer=Number(destination.dataset.musicLayer);
+                }
+                moved=moved||Math.abs(nextStart-originalStart)>=minimumCutMs()||Math.abs(nextEnd-originalEnd)>=minimumCutMs()||targetLayer!==item.layer&&kind==='music';
+                if(group.length>1)group.forEach(entry=>{entry.node.style.left=`${(entry.item.start+nextStart-originalStart)/duration*100}%`});
                 clip.style.left=`${nextStart/duration*100}%`;
                 clip.style.width=`${Math.max(.02,(nextEnd-nextStart)/duration*100)}%`;
             });
@@ -2631,7 +2663,20 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                         editorPersistence.flushScheduled();
                         const tracks=currentMusicTracks();
                         if(!tracks[item.trackIndex])return;
-                        Object.assign(tracks[item.trackIndex],fields);
+                        if(group.length>1){
+                            const layerDelta=targetLayer-item.layer,timeDelta=fields.start_ms-originalStart;
+                            const indices=new Set(group.map(entry=>entry.item.trackIndex));
+                            const changes=group.map(entry=>({index:entry.item.trackIndex,layer:entry.item.layer+layerDelta,start_ms:Math.round(entry.item.start+timeDelta),end_ms:Math.round(entry.item.end+timeDelta)}));
+                            if(changes.some(change=>change.layer<0||change.layer>100||tracks.some((other,index)=>!indices.has(index)&&other.layer===change.layer&&other.start_ms<change.end_ms&&other.end_ms>change.start_ms))){
+                                saveStatus.textContent='Não é possível mover a seleção para esse intervalo ou camada.';renderEditorTimeline();return;
+                            }
+                            changes.forEach(({index,...change})=>Object.assign(tracks[index],change));
+                        }else{
+                            if(targetLayer!==item.layer&&tracks.some((other,index)=>index!==item.trackIndex&&other.layer===targetLayer&&other.start_ms<fields.end_ms&&other.end_ms>fields.start_ms)){
+                                saveStatus.textContent='Já existe uma música nesse intervalo da camada.';renderEditorTimeline();return;
+                            }
+                            Object.assign(tracks[item.trackIndex],fields);tracks[item.trackIndex].layer=targetLayer;
+                        }
                         applyLocalMusicTracks(tracks);
                         const data=await api('{% url "external_media_project_preview_music" project.public_id %}',{tracks});
                         applyTimeline(data,true,false);
@@ -3089,6 +3134,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                         selectAVItem(selectKind,item,event);return;
                     }
                     if(isSourceSegment){selectSourceSegment();if(selectKind)selectInspector(selectKind,item.inspectorId??item.assetId,item.label,item);renderTimelineSelection();return}
+                    if(selectKind==='music'&&(musicMultiSelect||event.shiftKey||event.metaKey||event.ctrlKey)){toggleMusicSelection(item);return}
                     if(selectKind==='overlay'){selectGraphic(graphicEditor.model(item.id),event.shiftKey||event.metaKey||event.ctrlKey);return}
                     if(selectKind){selectInspector(selectKind,item.inspectorId??item.id,item.label,null);renderTimelineSelection();return}
                     if(!isCaption)seek(item.start,!video.paused);
@@ -3104,6 +3150,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 }
                 if(isCaption)clip.ondblclick=event=>{event.preventDefault();event.stopPropagation();const cue=timeline.captions.find(value=>value.id===item.id);if(cue)openSubtitleEditor(cue)};
                 if(isSourceSegment)clip.title+=' · arraste para mover ou ajuste pelas bordas';
+                if(selectKind==='music')clip.title+=' · arraste para mudar de camada ou ajuste em Áudio';
                 if(item.linkGroupId){
                     clip.title+=' · Áudio e vídeo vinculados';
                 }
@@ -3271,12 +3318,15 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 const fade=index&&track.transition==='CONSTANT_POWER'?Math.min(Number(track.transition_duration_ms??2000),slot*.45):0;
                 const defaultStart=Math.max(0,index*slot-fade),defaultEnd=Math.min(duration,(index+1)*slot+(index<musicTracks.length-1&&musicTracks[index+1].transition==='CONSTANT_POWER'?Math.min(Number(musicTracks[index+1].transition_duration_ms||2000),slot*.45):0));
                 const start=track.start_ms!=null?Math.max(0,Number(track.start_ms)):defaultStart,end=track.end_ms!=null?Math.min(duration,Number(track.end_ms)):defaultEnd;
-                return {id:`music-${track.clip_id||track.id||index}`,clipId:track.clip_id||`legacy-${track.id}`,trackIndex:index,start,end:Math.max(start+1,end),sourceRate:audioEffects.speed(track.audio_effects),sourceInMs:Math.max(0,Number(track.source_in_ms||0)),transition:String(track.transition||'CONSTANT_POWER').toUpperCase(),audioUrl:track.url||'',label:`${index+1}. ${track.name||'Trilha de fundo'}`};
+                return {id:`music-${track.clip_id||track.id||index}`,clipId:track.clip_id||`legacy-${track.id}`,trackIndex:index,layer:Number(track.layer??0),start,end:Math.max(start+1,end),sourceRate:audioEffects.speed(track.audio_effects),sourceInMs:Math.max(0,Number(track.source_in_ms||0)),transition:String(track.transition||'CONSTANT_POWER').toUpperCase(),audioUrl:track.url||'',label:`${index+1}. ${track.name||'Trilha de fundo'}`};
             });
             const musicLanes=new Map();
-            stackElementLayers(musicItems).forEach((items,layerIndex)=>{
+            const lastLayer=Math.max(0,...musicItems.map(item=>item.layer));
+            for(let layerIndex=0;layerIndex<=Math.min(100,lastLayer+1);layerIndex++){
+                const items=musicItems.filter(item=>item.layer===layerIndex);
                 makeTrack('Música',items,'editor-track__music',false,false,'music',true,`music:${layerIndex}`);
                 const lane=lastRenderedTrack.querySelector('.editor-track__lane');
+                lane.dataset.musicLayer=String(layerIndex);
                 items.forEach(item=>musicLanes.set(item.id,lane));
                 [...lane.querySelectorAll('.editor-track__clip')].forEach(clip=>{
                     const item=clip._timeline?.item;if(!item?.audioUrl)return;
@@ -3284,9 +3334,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                     clip.dataset.musicWaveformStart=String(item.sourceInMs||0);clip.dataset.musicWaveformEnd=String(Number(item.sourceInMs||0)+(item.end-item.start)*(item.sourceRate||1));
                     if(!clip.querySelector('.editor-music-waveform'))clip.innerHTML=`<canvas class="editor-music-waveform" aria-hidden="true"></canvas><span class="editor-music-waveform__label editor-clip__text">${esc(item.label)}</span>`;
                 });
-            });
+            }
             musicItems.slice(0,-1).forEach((item,index)=>{
                 const next=musicItems[index+1],left=musicTracks[index],right=musicTracks[index+1];
+                if(item.layer!==next.layer)return;
                 const transitionWindow=window.ConnectMusicTransitions.windowFor(left,right,musicController.duration(index)*1000,musicController.duration(index+1)*1000);
                 const legacyStart=Math.max(item.start,next.start),legacyEnd=Math.min(item.end,next.end,legacyStart+Number(right.transition_duration_ms??2000));
                 const legacy=right.transition==='CONSTANT_POWER'&&legacyEnd>legacyStart;
@@ -3317,6 +3368,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const descriptor=clip._timeline,item=descriptor.item;
             const selected=item.videoKey?avSelection.has(item.videoKey)||Boolean(selectedSegment&&sameSourceTake(selectedSegment,item))
                 :descriptor.kind==='audio'&&item.id?avSelection.has(item.id)
+                :descriptor.kind==='music'?selectedMusicIds.has(String(item.id))
                 :descriptor.kind==='broll'?selectedBrollIds.has(String(item.id))
                 :descriptor.kind==='caption'?selectedCaptionIds.has(String(item.id))
                 :descriptor.kind==='overlay'&&selectedGraphicIds.has(item.id)?true
@@ -3436,6 +3488,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(!options.keepAV){avSelection.clear();pickingAVPartner=false;}
         if(!['video','audio'].includes(kind))selectedSegment=null;
         if(kind!=='overlay'){selectedGraphicIds.clear();pickingGraphicGroup=false}
+        if(kind==='music'){if(!selectedMusicIds.has(String(id)))selectedMusicIds=new Set([String(id)])}else selectedMusicIds.clear();
         if(kind==='caption')selectedCaptionIds=new Set([String(id)]);else selectedCaptionIds.clear();
         if(kind==='broll'){if(!selectedBrollIds.has(String(id)))selectedBrollIds=new Set([String(id)])}else selectedBrollIds.clear();
         inspectorSelection={kind,id:id??null,label:label||'',masterStartMs:segment?.masterStartMs,masterEndMs:segment?.masterEndMs,cameraSegmentId:segment?.cameraSegmentId||null,noiseDecisionId:options.noiseDecisionId||null};
@@ -3444,6 +3497,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             setReviewPanel(!(['video','audio','music','caption'].includes(kind)&&window.matchMedia('(min-width:900px)').matches));
         renderList();renderDirectTransformControl();updateEditControls()
     }
+    function toggleMusicSelection(item){
+        const id=String(item.id);
+        if(selectedMusicIds.has(id))selectedMusicIds.delete(id);else selectedMusicIds.add(id);
+        selectedSegment=null;selectedCaptionIds.clear();selectedBrollIds.clear();
+        const selected=[...document.querySelectorAll('.editor-track--music [data-clip-key]')].map(node=>node._timeline.item).find(value=>selectedMusicIds.has(String(value.id)));
+        inspectorSelection=selected?{kind:'music',id:selected.id,label:selected.label}:null;
+        setReviewPanel(false);renderList();updateEditControls();renderTimelineSelection();
+    }
+    document.getElementById('music-multi-select').addEventListener('click',()=>{
+        musicMultiSelect=!musicMultiSelect;
+        const button=document.getElementById('music-multi-select');button.classList.toggle('is-active',musicMultiSelect);button.setAttribute('aria-pressed',String(musicMultiSelect));
+    });
     function toggleCaptionSelection(cue){
         const id=String(cue.id);
         if(selectedCaptionIds.has(id))selectedCaptionIds.delete(id);else selectedCaptionIds.add(id);
@@ -3454,7 +3519,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     function clearInspectorSelection(){
         avSelection.clear();pickingAVPartner=false;
-        selectedSegment=null;inspectorSelection=null;selectedCaptionIds.clear();selectedBrollIds.clear();selectedGraphicIds.clear();pickingGraphicGroup=false;
+        selectedSegment=null;inspectorSelection=null;selectedCaptionIds.clear();selectedBrollIds.clear();selectedMusicIds.clear();selectedGraphicIds.clear();pickingGraphicGroup=false;
         setReviewPanel(false);renderList();renderDirectTransformControl();updateEditControls();renderTimelineSelection();
     }
     document.querySelector('.preview-layout').addEventListener('click',event=>{
@@ -3804,6 +3869,39 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const mix=config.audio_mix||timeline.audio_mix||{}, duck=mix.ducking||{}, keyframes=mix.music_keyframes||[];
             const keyframeRows=keyframes.map((point,index)=>`<div class="flex items-center gap-2 text-xs mt-2"><span class="text-gray-400 w-14">${fmt(point.time_ms||0)}</span><input data-music-keyframe-gain data-index="${index}" type="number" min="-60" max="12" step=".5" value="${Number(point.gain_db||0)}" class="preview-input !py-1 flex-1" aria-label="Ganho do keyframe em decibéis"><span>dB</span><button type="button" class="text-red-500" data-remove-music-keyframe data-index="${index}" aria-label="Remover keyframe"><i class="fas fa-trash"></i></button></div>`).join('');
             card.innerHTML=`<div class="flex items-center justify-between"><div><span class="preview-pill">Música</span><strong class="block mt-2">${esc(selectedMusicClip?.name||config.name||'Trilha de fundo')}</strong></div><i class="fas fa-music text-emerald-600"></i></div><div class="mt-4"><div class="flex items-center justify-between text-xs font-bold text-gray-400 uppercase"><span>Volume</span><output data-music-volume-output>${volume}%</output></div><input data-music-volume type="range" min="0" max="100" step="1" value="${volume}" class="preview-range w-full mt-2" aria-label="Volume da música"><small class="block mt-1 text-gray-400" data-music-volume-saved>Alterações salvas nesta edição e aplicadas no render final.</small></div><div class="grid grid-cols-2 gap-3 mt-3"><label class="text-xs text-gray-600"><span class="block text-gray-400 font-bold uppercase text-[.62rem]">Perfil</span><select data-mix-profile class="preview-input w-full mt-1"><option value="emotional" ${config.profile==='emotional'?'selected':''}>Suave / Emocional</option><option value="balanced" ${!config.profile||config.profile==='balanced'?'selected':''}>Equilibrado</option><option value="clarity" ${config.profile==='clarity'?'selected':''}>Intenso / Clareza</option></select></label><label class="text-xs text-gray-600"><span class="block text-gray-400 font-bold uppercase text-[.62rem]">Redução em fala</span><input data-mix-duck type="range" min="0" max="24" step=".5" value="${Number(config.duck_db??11)}" class="preview-range w-full mt-2"><output data-mix-duck-output>${Number(config.duck_db??11)} dB</output></label></div><div class="grid grid-cols-3 gap-3 mt-3 text-xs text-gray-600"><label><span class="block text-gray-400 font-bold uppercase text-[.62rem]">Attack</span><input data-mix-attack type="number" min="10" max="5000" value="${Number(config.attack_ms||140)}" class="preview-input w-full mt-1"></label><label><span class="block text-gray-400 font-bold uppercase text-[.62rem]">Release</span><input data-mix-release type="number" min="10" max="10000" value="${Number(config.release_ms||850)}" class="preview-input w-full mt-1"></label><label><span class="block text-gray-400 font-bold uppercase text-[.62rem]">Voz (dB)</span><input data-mix-voice type="number" min="-12" max="12" step=".5" value="${Number(config.voice_gain_db||0)}" class="preview-input w-full mt-1"></label></div><label class="flex items-center gap-2 text-xs mt-3"><input data-mix-ducking type="checkbox" ${config.ducking_enabled?'checked':''}> Ducking automático</label><div class="mt-4 border-t border-gray-100 pt-3"><div class="flex items-center justify-between"><strong class="text-xs text-gray-600">Curva manual da música</strong><button type="button" class="media-btn media-muted !py-1 !px-2 text-xs" data-add-music-keyframe><i class="fas fa-plus"></i> No cursor</button></div><p class="text-xs text-gray-400 mt-1">Ajustes manuais permanecem ao recalcular o ducking.</p>${keyframeRows||'<p class="text-xs text-gray-400 mt-2">Sem keyframes manuais.</p>'}</div><button type="button" class="media-btn media-muted !py-2 w-full mt-4" data-restore-auto-mix>Restaurar automático</button><button type="button" class="media-btn media-primary !py-2 w-full mt-2" data-select-music><i class="fas fa-music"></i>Trocar música</button>`;
+            if(selectedMusicClip){
+                const layers=currentMusicTracks(),currentLayer=Number(selectedMusicClip.layer??0);
+                const maxLayer=Math.min(100,Math.max(currentLayer,...layers.map(track=>track.layer))+1);
+                const label=document.createElement('label');label.className='block mt-3 text-xs text-gray-400';
+                label.textContent='Camada de música';
+                const select=document.createElement('select');select.className='preview-input w-full mt-1';select.dataset.musicLayer='';
+                for(let layer=0;layer<=maxLayer;layer++){
+                    const option=document.createElement('option');option.value=String(layer);
+                    option.textContent=layer===maxLayer&&layer>currentLayer?'Nova camada':`Camada ${layer+1}`;
+                    option.selected=layer===currentLayer;select.append(option);
+                }
+                const feedback=document.createElement('small');feedback.className='block mt-1 text-gray-400';feedback.setAttribute('role','status');
+                select.onchange=()=>{
+                    const destination=Number(select.value),tracks=currentMusicTracks();
+                    const target=tracks.find(track=>String(track.clip_id)===String(selectedMusicClip.clip_id||`legacy-${selectedMusicClip.id}`));
+                    if(!target)return;
+                    const selected=selectedMusicIds.size>1?tracks.filter(track=>selectedMusicIds.has(String(`music-${track.clip_id}`))):[target];
+                    const layerDelta=destination-target.layer;
+                    if(selected.some(track=>track.layer+layerDelta<0||track.layer+layerDelta>100||tracks.some(other=>!selected.includes(other)&&other.layer===track.layer+layerDelta&&other.start_ms<track.end_ms&&other.end_ms>track.start_ms))){
+                        select.value=String(target.layer);feedback.textContent='Não é possível mover a seleção para essa camada.';return;
+                    }
+                    editorPersistence.flushScheduled();selected.forEach(track=>{track.layer+=layerDelta});
+                    const saving=api(musicPreviewUrl,{tracks},{projection:{music:true}});
+                    applyLocalMusicTracks(tracks);
+                    saving.then(data=>applyTimeline(data,true,false));
+                    const separated=tracks.some(track=>{
+                        const previous=tracks.find(item=>item.clip_id===track.audio_transition?.from_clip_id);
+                        return previous&&(track===target||previous===target)&&previous.layer!==track.layer;
+                    });
+                    feedback.textContent=separated?'A transição será retomada quando os trechos voltarem à mesma camada.':'Salvando…';
+                };
+                label.append(select,feedback);card.querySelector('[data-music-volume]').closest('div').after(label);
+            }
             const manageMusicButton=card.querySelector('[data-select-music]');
             manageMusicButton.innerHTML='<i class="fas fa-plus"></i> Adicionar / gerenciar músicas';
             manageMusicButton.title='Adicione faixas à sequência ou remova as selecionadas';
@@ -3813,6 +3911,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             sequence.innerHTML=`<div class="flex items-center justify-between gap-2"><strong class="text-xs text-gray-600">Sequência de músicas</strong><span class="text-[.65rem] font-bold uppercase tracking-wide text-gray-400">${playlist.length} faixa${playlist.length===1?'':'s'}</span></div><div class="mt-2 space-y-1">${playlist.map((track,index)=>`<div class="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-xs text-slate-600"><span class="grid h-5 w-5 place-items-center rounded-full bg-white font-bold text-red-600">${index+1}</span><span class="min-w-0 flex-1 truncate">${esc(track.name||'Trilha de fundo')}</span></div>`).join('')}</div><p class="mt-2 text-xs text-gray-400">Use o botão abaixo para adicionar ou remover faixas da sequência.</p>`;
             playlist.slice(1).forEach((track,offset)=>{
                 const index=offset+1,left=playlist[offset],spec=track.audio_transition;
+                if(Number(left.layer??0)!==Number(track.layer??0))return;
                 const touching=Number(left.end_ms)===Number(track.start_ms);
                 const legacy=track.transition==='CONSTANT_POWER'&&Number(track.start_ms)<Number(left.end_ms);
                 if(!touching&&!spec&&!legacy)return;
@@ -4394,7 +4493,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         resolveCaptionAliases();
         appliedEditorialVersion=version;
         const runtimeMusic=timeline.music,previousSelection=selectedSegment?{...selectedSegment}:null;
-        timeline=data.timeline;
+        timeline=data.timeline;normalizeMusicLayers(timeline);
         syncAVSelection();multicamEditor?.render();invalidatePreviewIndexes();
         if(!timeline.music&&runtimeMusic)timeline.music=runtimeMusic;
         activePreviewRevision=Number(data.revision||activePreviewRevision);
@@ -4874,7 +4973,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function resetMusicSample(){musicPreview.pause();musicPreview.removeAttribute('src');musicPreviewTrackId=null;musicTrackList.querySelectorAll('[data-music-sample]').forEach(button=>{button.classList.remove('is-playing');button.innerHTML='<i class="fas fa-play"></i>';button.setAttribute('aria-label','Ouvir prévia')})}
     function closeMusicSelector(){audioCatalog.stop();resetMusicSample();musicSelectModal.classList.remove('is-open');musicSelectError.classList.add('hidden');musicSelectError.textContent=''}
     function applyLocalMusicTracks(tracks){
-        if(tracks.every(track=>track.start_ms!=null&&track.end_ms!=null))tracks.sort((a,b)=>Number(a.start_ms)-Number(b.start_ms));
+        if(tracks.every(track=>track.start_ms!=null&&track.end_ms!=null))ConnectMusicTransitions.sortLayers(tracks);
         if(!timeline.music)timeline.music={volume:.15,tracks:[]};
         const existing=timeline.music.tracks||[];
         timeline.music.tracks=tracks.map(track=>{const id=track.track_id==='template'?null:Number(track.track_id),previous=existing.find(item=>String(item.clip_id)===String(track.clip_id))||existing.find(item=>item.id===id);return {...previous,...musicTracks.find(item=>id!==null&&Number(item.id)===id),...track,id,url:previous?.url||(id===null?`${musicPreviewUrl}?template=1`:`${musicPreviewUrl}?track_id=${id}`)}});
@@ -4894,7 +4993,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(feedback){const effective=window.ConnectMusicTransitions.windowFor(left,right,musicController.duration(index-1)*1000,musicController.duration(index)*1000)||(legacy?{duration_ms:Math.min(Number(left.end_ms)-Number(right.start_ms),Number(right.end_ms)-Number(right.start_ms),duration)}:null);feedback.textContent=`Duração disponível: ${(Number(effective?.duration_ms||0)/1000).toFixed(2)}s · Salvando…`}
         else renderList();
     }
-    function currentMusicTracks(){const items=timeline.music?.tracks||[],duration=Number(timeline.sequence?.duration_ms||0),slot=duration/Math.max(1,items.length);return items.map((track,index)=>{const fade=index&&track.transition==='CONSTANT_POWER'?Math.min(Number(track.transition_duration_ms??2000),slot*.45):0,nextFade=index<items.length-1&&items[index+1].transition==='CONSTANT_POWER'?Math.min(Number(items[index+1].transition_duration_ms||2000),slot*.45):0;return {clip_id:String(track.clip_id||`legacy-${track.id}`),...(track.audio_effects?{audio_effects:track.audio_effects}:{}),track_id:track.id==null?'template':Number(track.id),volume:Math.max(0,Math.min(1,Number(track.volume??1))),transition:track.transition||'NONE',transition_duration_ms:Number(track.transition_duration_ms??2000),...(track.audio_transition?{audio_transition:track.audio_transition}:track.transition==='CONSTANT_POWER'?{}:{audio_transition:null}),start_ms:track.start_ms!=null?Number(track.start_ms):Math.max(0,index*slot-fade),end_ms:track.end_ms!=null?Number(track.end_ms):Math.min(duration,(index+1)*slot+nextFade),...(track.source_in_ms!=null?{source_in_ms:Number(track.source_in_ms)}:{})}}).filter(track=>track.track_id==='template'||track.track_id>0)}
+    function currentMusicTracks(){const items=timeline.music?.tracks||[],duration=Number(timeline.sequence?.duration_ms||0),slot=duration/Math.max(1,items.length);return items.map((track,index)=>{const fade=index&&track.transition==='CONSTANT_POWER'?Math.min(Number(track.transition_duration_ms??2000),slot*.45):0,nextFade=index<items.length-1&&items[index+1].transition==='CONSTANT_POWER'?Math.min(Number(items[index+1].transition_duration_ms||2000),slot*.45):0;return {clip_id:String(track.clip_id||`legacy-${track.id}`),layer:Number(track.layer??0),...(track.audio_effects?{audio_effects:track.audio_effects}:{}),track_id:track.id==null?'template':Number(track.id),volume:Math.max(0,Math.min(1,Number(track.volume??1))),transition:track.transition||'NONE',transition_duration_ms:Number(track.transition_duration_ms??2000),...(track.audio_transition?{audio_transition:track.audio_transition}:track.transition==='CONSTANT_POWER'?{}:{audio_transition:null}),start_ms:track.start_ms!=null?Number(track.start_ms):Math.max(0,index*slot-fade),end_ms:track.end_ms!=null?Number(track.end_ms):Math.min(duration,(index+1)*slot+nextFade),...(track.source_in_ms!=null?{source_in_ms:Number(track.source_in_ms)}:{})}}).filter(track=>track.track_id==='template'||track.track_id>0)}
     function openMusicSelector(){
         const currentIds=new Set(currentMusicTracks().map(track=>track.track_id));musicSelectError.classList.add('hidden');musicTrackList.replaceChildren();
         if(!musicTracks.length){musicTrackList.innerHTML='<p class="text-sm text-gray-400 p-3">Nenhuma trilha está disponível.</p>'}else musicTracks.forEach(track=>{const selected=currentIds.has(Number(track.id)),row=document.createElement('div');row.className='music-track-row';const button=document.createElement('button'),sample=document.createElement('button');button.type=sample.type='button';button.dataset.musicSelect='true';sample.dataset.musicSample=String(track.id);button.className=`music-track-option ${selected?'is-selected':''}`;sample.className='music-track-sample';button.setAttribute('role','option');button.setAttribute('aria-selected',String(selected));sample.setAttribute('aria-label',`Ouvir prévia de ${track.name}`);sample.innerHTML='<i class="fas fa-play"></i>';button.innerHTML=`<span class="music-track-option__icon"><i class="fas fa-music"></i></span><span><strong class="block text-sm">${esc(track.name)}</strong><small class="block text-xs text-gray-400 mt-1">${esc(track.category||'Trilha')} ${track.tempo?`· ${esc(track.tempo)}`:''}</small></span><span class="music-track-option__meta">${selected?'Na sequência':'Adicionar'}</span>`;button.onclick=()=>selectMusicTrack(track,button);sample.onclick=()=>toggleMusicSample(track,sample);row.append(button,sample);musicTrackList.append(row)});
@@ -5001,12 +5100,16 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     musicPreview.addEventListener('ended',resetMusicSample);musicPreview.addEventListener('error',()=>{if(musicPreviewTrackId!==null){musicSelectError.textContent='Não foi possível carregar esta prévia.';musicSelectError.classList.remove('hidden');resetMusicSample()}});
     async function selectMusicTrack(track,button){
-        editorPersistence.flushScheduled();resetMusicSample();musicTrackList.querySelectorAll('[data-music-select],[data-music-sample]').forEach(item=>item.disabled=true);button.innerHTML='<span class="music-track-option__icon"><i class="fas fa-spinner fa-spin"></i></span><strong>Salvando sequência…</strong>';
         const current=currentMusicTracks(),exists=current.some(item=>item.track_id===Number(track.id));
+        let newClip;
+        if(!exists){
+            try{newClip=newMusicClip(track.id,current)}catch(error){musicSelectError.textContent=error.message;musicSelectError.classList.remove('hidden');return}
+        }
+        editorPersistence.flushScheduled();resetMusicSample();musicTrackList.querySelectorAll('[data-music-select],[data-music-sample]').forEach(item=>item.disabled=true);button.innerHTML='<span class="music-track-option__icon"><i class="fas fa-spinner fa-spin"></i></span><strong>Salvando sequência…</strong>';
         // Materialize legacy bounds from the clips already shown, rather than
         // redistributing them when an unscheduled source is appended.
         document.querySelectorAll('.editor-track--music [data-clip-key]').forEach(node=>{const item=node._timeline?.item,row=current[item?.trackIndex];if(row&&row.start_ms==null){row.start_ms=item.start;row.end_ms=item.end}});
-        const tracks=exists?current.filter(item=>item.track_id!==Number(track.id)):[...current,newMusicClip(track.id,current)];
+        const tracks=exists?current.filter(item=>item.track_id!==Number(track.id)):[...current,newClip];
         const saving=api('{% url "external_media_project_preview_music" project.public_id %}',{tracks});
         applyLocalMusicTracks(tracks);try{const data=await saving;applyTimeline(data,true);configureMusic();syncMusicPosition();updateMusicVolume();closeMusicSelector()}catch(error){musicSelectError.textContent=error.message;musicSelectError.classList.remove('hidden');musicTrackList.querySelectorAll('[data-music-select],[data-music-sample]').forEach(item=>item.disabled=false)}
     }
@@ -5017,7 +5120,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             cursor=Math.max(cursor,Number(item.end_ms)||0);
         }
         if(start===null)start=duration-cursor>=1000?cursor:Math.max(0,Math.min(duration-1000,Math.round(globalMs)));
-        return {clip_id:window.ConnectEditorPersistence.operationId(),track_id:Number(trackId),start_ms:start,end_ms:end,source_in_ms:0,volume:1,transition:'NONE',audio_transition:null,transition_duration_ms:2000};
+        const occupied=new Set(tracks.map(item=>Number(item.layer??0)));
+        const layer=Array.from({length:101},(_,index)=>index).find(index=>!occupied.has(index));
+        if(layer===undefined)throw new Error('O projeto atingiu o limite de camadas de música.');
+        return {clip_id:window.ConnectEditorPersistence.operationId(),track_id:Number(trackId),layer,start_ms:start,end_ms:end,source_in_ms:0,volume:1,transition:'NONE',audio_transition:null,transition_duration_ms:2000};
     }
     document.getElementById('cancel-music-select').onclick=closeMusicSelector;musicSelectModal.addEventListener('click',event=>{if(event.target===musicSelectModal)closeMusicSelector()});
     document.addEventListener('dblclick',event=>{if(event.target.closest('.editor-track--music'))openMusicSelector()});
@@ -5047,19 +5153,42 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.addEventListener('click',event=>{if(!textMenu.hidden&&!textMenu.contains(event.target)&&event.target!==textMenuTrigger)closeTextMenu()});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!textMenu.hidden){event.preventDefault();closeTextMenu(true)}});
 
+    const audioCaptionsModal=document.getElementById('audio-captions-modal'),audioCaptionsSource=document.getElementById('audio-captions-source'),audioCaptionsStatus=document.getElementById('audio-captions-status'),audioCaptionsGenerate=document.getElementById('audio-captions-generate');
+    document.querySelectorAll('[data-open-audio-captions]').forEach(button=>button.addEventListener('click',()=>{
+        if(isMobileEditor())closeMobileTools();
+        audioCaptionsSource.replaceChildren();
+        const add=(kind,id,label)=>{const option=document.createElement('option');option.value=JSON.stringify({kind,clip_id:String(id)});option.textContent=label;audioCaptionsSource.append(option)};
+        (timeline.source_audio_clips||[]).forEach((clip,index)=>add('audio',clip.id,`Áudio original ${index+1} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
+        (timeline.narration_clips||[]).forEach((clip,index)=>add('narration',clip.id,`${clip.name||`Narração ${index+1}`} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
+        (timeline.music?.tracks||[]).forEach((clip,index)=>add('music',clip.clip_id||`legacy-${clip.id}`,`${clip.name||`Música ${index+1}`} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
+        audioCaptionsGenerate.disabled=!audioCaptionsSource.options.length;
+        audioCaptionsStatus.textContent=audioCaptionsSource.options.length?'':'Adicione uma faixa de áudio à timeline para criar legendas.';
+        audioCaptionsModal.classList.add('is-open');audioCaptionsSource.focus();
+    }));
+    document.getElementById('audio-captions-close').onclick=()=>audioCaptionsModal.classList.remove('is-open');
+    audioCaptionsGenerate.onclick=async()=>{
+        audioCaptionsGenerate.disabled=true;audioCaptionsStatus.textContent='Transcrevendo o áudio. Isso pode levar alguns minutos…';
+        try{await withEditorBarrier(async()=>{
+            const body={...JSON.parse(audioCaptionsSource.value),style_id:document.getElementById('audio-captions-style').value,editorial_version:editorPersistence.version};
+            const response=await fetch('{% url "external_media_project_preview_transcribe_audio" project.public_id %}',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(body)});
+            const data=await response.json();if(!response.ok)throw new Error(data.error||'Não foi possível gerar as legendas.');
+            editorPersistence.version=Math.max(editorPersistence.version,Number(data.editorial_version));applyTimeline(data);audioCaptionsModal.classList.remove('is-open');
+        })}catch(error){audioCaptionsStatus.textContent=error.message}finally{audioCaptionsGenerate.disabled=false}
+    };
+
     const timelineActions=document.querySelector('.editor-timeline-actions'),wideTimelineActions=window.matchMedia('(min-width:761px)');
-    const relocatedTimelineActions=['[data-tool="select"]','[data-tool="blade"]','#add-timeline-media','#add-timeline-element','#add-timeline-camera','#add-timeline-text','#add-timeline-music','#add-timeline-narration','#timeline-snap','#timeline-precision','#source-av-link','#delete-segment','#timeline-shortcuts'].map(selector=>{const button=document.querySelector(selector),anchor=document.createComment(selector);button.before(anchor);return {button,anchor}});
+    const relocatedTimelineActions=['[data-tool="select"]','[data-tool="blade"]','#add-timeline-media','#add-timeline-element','#add-timeline-camera','#add-timeline-text','#add-timeline-music','#add-timeline-narration','#timeline-snap','#music-multi-select','#timeline-precision','#source-av-link','#delete-segment','#timeline-shortcuts'].map(selector=>{const button=document.querySelector(selector),anchor=document.createComment(selector);button.before(anchor);return {button,anchor}});
     const placeTimelineActions=()=>relocatedTimelineActions.forEach(({button,anchor})=>{if(wideTimelineActions.matches)timelineActions.append(button);else anchor.after(button)});
     wideTimelineActions.addEventListener('change',placeTimelineActions);placeTimelineActions();
     const mobileControls=[
-        ['source-av-link','Vínculo','bar'],['delete-segment','Excluir','bar'],
+        ['source-av-link','Vínculo','bar'],['music-multi-select','Selecionar músicas','more'],['delete-segment','Excluir','bar'],
         ['add-timeline-media','Adicionar mídia','add'],['add-timeline-text','Texto','add'],
         ['add-timeline-music','Música','add'],['add-timeline-narration','Narração com IA','add'],['add-timeline-camera','Câmera','add'],
         ['timeline-precision','Tempos','more'],['timeline-snap','Encaixe','more'],
     ].map(([id,label,section])=>{
         const button=document.getElementById(id),anchor=document.createComment(`mobile-${id}`);
         button.before(anchor);const caption=document.createElement('span');caption.className='editor-mobile-label';caption.textContent=label;button.append(caption);
-        if(section==='add'||id==='timeline-precision')button.addEventListener('click',()=>{if(isMobileEditor())closeMobileTools()},true);
+        if(section==='add'||id==='timeline-precision'||id==='music-multi-select')button.addEventListener('click',()=>{if(isMobileEditor())closeMobileTools()},true);
         return {button,anchor,section};
     });
     const placeMobileControls=()=>{

@@ -379,6 +379,44 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
         ])
         self.browser_check('editor_music_transitions.browser.cjs')
 
+    def test_music_layers_and_transitions(self):
+        import io
+        import wave
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from website.models.external_media import BackgroundMusicTrack
+
+        data = io.BytesIO()
+        with wave.open(data, 'wb') as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(8000)
+            output.writeframes(b'\0\0' * 96000)
+        original = BackgroundMusicTrack.objects.create(name='Música original', audio_file=SimpleUploadedFile('original.wav', data.getvalue()))
+        BackgroundMusicTrack.objects.create(name='Música adicional', audio_file=SimpleUploadedFile('adicional.wav', data.getvalue()))
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [
+            {'clip_id': 'left', 'track_id': original.pk, 'start_ms': 0, 'end_ms': 5000, 'source_in_ms': 0},
+            {'clip_id': 'right', 'track_id': original.pk, 'start_ms': 5000, 'end_ms': 10000, 'source_in_ms': 5000,
+             'audio_transition': {'type': 'CONSTANT_POWER', 'from_clip_id': 'left', 'duration_ms': 2000}},
+        ])
+        self.browser_check('editor_music_layers.browser.cjs')
+
+    def test_music_layers_mobile(self):
+        import io
+        import wave
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from website.models.external_media import BackgroundMusicTrack
+
+        data = io.BytesIO()
+        with wave.open(data, 'wb') as output:
+            output.setnchannels(1); output.setsampwidth(2); output.setframerate(8000)
+            output.writeframes(b'\0\0' * 96000)
+        track = BackgroundMusicTrack.objects.create(name='Música original', audio_file=SimpleUploadedFile('original.wav', data.getvalue()))
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [
+            {'clip_id': 'left', 'track_id': track.pk, 'start_ms': 0, 'end_ms': 5000, 'source_in_ms': 0},
+            {'clip_id': 'right', 'track_id': track.pk, 'start_ms': 5000, 'end_ms': 10000, 'source_in_ms': 5000},
+        ])
+        self.browser_check('editor_music_layers.browser.cjs', {'FILADELFIA_QA_MOBILE': '1'})
+
     def test_free_timeline_reorders_with_touch_and_mouse(self):
         import shutil
 

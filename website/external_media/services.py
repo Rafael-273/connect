@@ -1898,6 +1898,7 @@ class MusicService:
                         'end_ms': (item or {}).get('end_ms'),
                         'source_in_ms': (item or {}).get('source_in_ms'),
                         'audio_transition': (item or {}).get('audio_transition'),
+                        **({'layer': item['layer']} if item.get('layer') is not None else {}),
                         'volume': (item or {}).get('volume', 1),
                         **({'audio_effects': item['audio_effects']} if item.get('audio_effects') else {}),
                     })
@@ -1917,7 +1918,10 @@ class MusicService:
                         **clip,
                     })
             if resolved and all(item.get('start_ms') is not None for item in resolved):
-                resolved.sort(key=lambda item: int(item['start_ms']))
+                if all('layer' in item for item in resolved):
+                    resolved.sort(key=lambda item: (item['layer'], int(item['start_ms'])))
+                else:
+                    resolved.sort(key=lambda item: int(item['start_ms']))
             return resolved
         override_id = timeline.get('music_override_track_id') or (configuration or {}).get('music_override_track_id')
         override = BackgroundMusicTrack.objects.filter(pk=override_id).exclude(audio_file='').first() if override_id else None
@@ -3383,7 +3387,8 @@ class ExternalMediaProjectPipeline:
             music = AudioMixingService(self.assembly.runner).build_playlist(
                 local_music_tracks,
                 workdir / 'template_music_playlist.wav',
-                [item.get('transition') for item in music_tracks[1:]],
+                [item.get('transition') if item.get('layer') == music_tracks[index - 1].get('layer') else 'NONE'
+                 for index, item in enumerate(music_tracks) if index],
                 [item.get('transition_duration_ms') for item in music_tracks[1:]],
                 [
                     max(0, int(item.get('end_ms') or 0) - int(item.get('start_ms') or 0))
@@ -3396,7 +3401,8 @@ class ExternalMediaProjectPipeline:
                     for item in music_tracks
                 ],
                 [item.get('source_in_ms') for item in music_tracks],
-                [item.get('audio_transition') for item in music_tracks],
+                [item.get('audio_transition') if index and item.get('layer') == music_tracks[index - 1].get('layer') else None
+                 for index, item in enumerate(music_tracks)],
                 [item.get('clip_id') or item.get('id') for item in music_tracks],
                 sequence_duration_ms=(music_timeline.get('sequence') or {}).get('duration_ms'),
                 clip_volumes=[item.get('volume', 1) for item in music_tracks],

@@ -72,6 +72,8 @@ from ..models.external_media import (
     ProjectOverlay,
     OverlayPreset,
     SubtitleCue,
+    SubtitleStyle,
+    ProjectNarration,
     SubtitleReviewSession,
     SubtitleSuggestion,
     SubtitleTrack,
@@ -2455,6 +2457,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
             person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
+            subtitle_styles=SubtitleStyle.objects.filter(is_active=True).order_by('name'),
         ))
 
 
@@ -2803,6 +2806,7 @@ def preview_timeline_with_music(project, timeline):
                 'start_ms': item.get('start_ms'), 'end_ms': item.get('end_ms'),
                 'source_in_ms': item.get('source_in_ms'),
                 'audio_transition': item.get('audio_transition'),
+                **({'layer': item['layer']} if item.get('layer') is not None else {}),
                 'volume': item.get('volume', 1),
                 **({'audio_effects': item['audio_effects']} if item.get('audio_effects') else {}),
             })
@@ -3146,6 +3150,88 @@ class ExternalMediaProjectPreviewCaptionVisibilityView(ExternalMediaRequiredMixi
         except (TypeError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
         return preview_revision_response(project, self.member, revision)
+
+
+class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin, View):
+    """Transcribe one existing timeline clip, then commit against its original revision."""
+
+    def post(self, request, public_id):
+        from ..external_media.services import AudioExtractor, TranscriptionService
+        from ..external_media.ffmpeg_runner import FFmpegRunner
+        from ..external_media.exceptions import ExternalMediaError
+        from website.ai import AIServiceError
+
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        if project.status not in {project.Status.AWAITING_REVIEW, project.Status.FINISHED}:
+            return JsonResponse({'error': 'O projeto não está disponível para edição.'}, status=409)
+        try:
+            payload = json.loads(request.body or '{}')
+            expected = int(payload.get('editorial_version'))
+            style_id = payload.get('style_id')
+            style = SubtitleStyle.objects.get(pk=int(style_id), is_active=True) if style_id else None
+            revision = project.current_timeline_revision
+            if not revision or expected != project.editorial_version:
+                return JsonResponse({'error': 'A edição foi alterada. Atualize a página e tente novamente.'}, status=409)
+            timeline = deepcopy(revision.timeline or {})
+            TimelineRevisionService.hydrate_source_audio(project, revision, timeline)
+            kind, clip_id = payload.get('kind'), str(payload.get('clip_id') or '')
+            if kind == 'music':
+                clip = next((item for item in MusicService.selected_tracks(project.editor_settings, timeline, project.configuration or {}) if str(item['clip_id']) == clip_id), None)
+                field = clip['file'] if clip else None
+            elif kind == 'narration':
+                clip = next((item for item in timeline.get('narration_clips', []) if str(item.get('id')) == clip_id), None)
+                narration = ProjectNarration.objects.filter(project=project, public_id=clip.get('narration_id')).first() if clip else None
+                field = narration.audio_file if narration else None
+            elif kind == 'audio':
+                clip = next((item for item in timeline.get('source_audio_clips', []) if str(item.get('id')) == clip_id), None)
+                source_id = str(clip.get('asset_id') or '') if clip else ''
+                proxy = ProjectSourceProxy.objects.filter(project=project, source_id=source_id, status=ProjectSourceProxy.Status.READY).first()
+                if not proxy:
+                    proxy = ProjectSourceProxy.objects.filter(project=project, source_id=re.sub(r'-trecho-\d+$', '', source_id), status=ProjectSourceProxy.Status.READY).first()
+                field = proxy.proxy_file if proxy else None
+            else:
+                clip = field = None
+            if not clip or not field:
+                raise ValueError('A faixa de áudio selecionada não está disponível.')
+            start, end = int(clip['start_ms']), int(clip['end_ms'])
+            source_in = int(clip.get('source_in_ms') or 0)
+            rate = audio_effects.clip_speed(clip)
+            if start < 0 or end <= start:
+                raise ValueError('O trecho de áudio selecionado é inválido.')
+            with TemporaryDirectory(prefix='editor-audio-captions-') as directory:
+                workdir = Path(directory)
+                source = StorageService().ffmpeg_input(field)
+                audio = workdir / 'clip.wav'
+                FFmpegRunner().run([settings.FFMPEG_BINARY, '-y', '-ss', str(source_in / 1000), '-i', FFmpegRunner.input_arg(source), '-t', str((end-start)*rate/1000), '-vn', '-ac', '1', '-ar', '16000', str(audio)])
+                chunks = AudioExtractor().extract(audio, workdir)
+                segments = TranscriptionService().transcribe(chunks, project.editor_settings.original_language)
+            mapped = [(max(start, start + round(segment.start_ms / rate)), min(end, start + round(segment.end_ms / rate)), segment.text.strip()) for segment in segments if segment.text.strip()]
+            mapped = [(left, right, text) for left, right, text in mapped if right > left]
+            if not mapped:
+                raise ValueError('Nenhuma fala foi encontrada neste trecho de áudio.')
+            with transaction.atomic():
+                locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+                if locked.editorial_version != expected or locked.current_timeline_revision_id != revision.pk:
+                    return JsonResponse({'error': 'A timeline foi alterada durante a transcrição. Tente novamente.'}, status=409)
+                job = locked.render_job
+                if not job:
+                    raise ValueError('O projeto ainda não possui uma faixa de legendas disponível.')
+                track, _ = SubtitleTrack.objects.get_or_create(job=job, language=job.original_language, defaults={'is_source': True})
+                if any(SubtitleCue.objects.filter(track=track, start_ms__lt=right, end_ms__gt=left).exists() for left, right, _ in mapped):
+                    raise ValueError('Já existem legendas no intervalo transcrito. Remova ou mova as legendas existentes antes de gerar outras.')
+                if style:
+                    job.subtitle_style = style
+                    job.save(update_fields=['subtitle_style', 'update_at'])
+                index = (SubtitleCue.all_objects.filter(track=track).aggregate(value=Max('cue_index'))['value'] or 0)
+                SubtitleCue.objects.bulk_create([SubtitleCue(track=track, cue_index=index+i, start_ms=left, end_ms=right, text=text) for i, (left, right, text) in enumerate(mapped, 1)])
+                updated = TimelineRevisionService._create(locked, revision.source_manifest, revision.edit_decision_set, 'Legendas geradas do áudio', self.member, revision)
+                TimelineRevisionService._record(TimelineRevisionService.session(locked, self.member, updated), revision, updated, 'GENERATE_AUDIO_CAPTIONS', {}, {}, self.member)
+                locked.refresh_from_db(fields=['editorial_version'])
+                return preview_revision_response(locked, self.member, updated, editorial_version=locked.editorial_version)
+        except (ValueError, TypeError, KeyError, SubtitleStyle.DoesNotExist) as exc:
+            return JsonResponse({'error': str(exc) or 'Selecione um modelo de legenda válido.'}, status=400)
+        except (ExternalMediaError, AIServiceError, OSError):
+            return JsonResponse({'error': 'Não foi possível transcrever este áudio. Verifique o arquivo e tente novamente.'}, status=502)
 
 
 class ExternalMediaProjectPreviewSubtitleCreateView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):

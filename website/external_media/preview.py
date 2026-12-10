@@ -1824,6 +1824,14 @@ class TimelineRevisionService:
                 'transition': transition,
                 'transition_duration_ms': max(0, min(10_000, duration_ms)),
             }
+            if item.get('layer') is not None:
+                try:
+                    layer = int(item['layer'])
+                except (TypeError, ValueError):
+                    raise ValueError('Camada de música inválida.') from None
+                if layer < 0 or layer > 100:
+                    raise ValueError('Camada de música inválida.')
+                normalized_item['layer'] = layer
             try:
                 normalized_item['volume'] = max(0.0, min(1.0, float((item or {}).get('volume', 1))))
             except (TypeError, ValueError):
@@ -1879,7 +1887,10 @@ class TimelineRevisionService:
                     scheduled.append(item)
             else:
                 cls._distribute_music_tracks(normalized, sequence_duration)
-        normalized.sort(key=lambda item: item.get('start_ms', 0))
+        if normalized and all('layer' in item for item in normalized):
+            normalized.sort(key=lambda item: (item['layer'], item.get('start_ms', 0)))
+        else:
+            normalized.sort(key=lambda item: item.get('start_ms', 0))
         previous = (current.timeline or {}).get('music_tracks')
         explicit_previous = isinstance(previous, list)
         had_implicit_music = not explicit_previous and bool(MusicService.selected_tracks(
