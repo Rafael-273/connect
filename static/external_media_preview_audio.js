@@ -23,6 +23,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         this.sequenceDurationMs = 0;
         this.captions = [];
         this.sourceDurations = new Map();
+        this.activeChannels = new Set();
         this.auditionOriginal = null;
         this.config = null;
         this.needsEffects = false;
@@ -191,22 +192,27 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         if (!position) return;
         this.position = position;
         this.globalMs = Math.max(0, Number(globalMs) || 0);
-        // Apply the final gain before starting a newly active channel. Never
-        // pass through mute or the unattenuated volume on the video clock.
+        const targets = position.active ?? (position.index < 0 ? [] : [
+            {index: position.index, local: position.local},
+            ...(position.overlap > 0 ? [{index: position.index + 1, local: position.nextLocal ?? Math.max(0, position.local - this.duration(position.index) + position.overlap)}] : []),
+        ]);
+        const nextChannels = new Set(targets.map(({index}) => this.channels[index]));
+        for (const channel of this.activeChannels) {
+            if (!nextChannels.has(channel) && !channel.paused) channel.pause();
+        }
+        this.activeChannels = nextChannels;
+        // Apply the final gain before starting a newly active channel.
         this.applyVolumes(config, this.globalMs, this.volumeFactorAt(config, this.globalMs));
-        const active = position.active && new Map(position.active.map(item => [item.index, item]));
-        this.channels.forEach((channel, index) => {
-            const shouldBeActive = active ? active.has(index) : index === position.index || index === position.index + 1 && position.overlap > 0;
-            if (!shouldBeActive) {
-                if (!channel.paused) channel.pause();
-                return;
-            }
+        for (const {index, local} of targets) {
+            const channel = this.channels[index];
             this.applyPlaybackRate(channel, index);
-            if (channel.readyState === 0) return;
-            const target = active ? active.get(index).local : index === position.index ? position.local : (position.nextLocal ?? Math.max(0, position.local - this.duration(index) + position.overlap));
-            if ((!channel.seeking || force) && Math.abs(channel.currentTime - target) > (force ? .025 : .12)) channel.currentTime = target;
+            if (channel.readyState === 0) continue;
+            // A running channel short on data needs to finish buffering. A
+            // new seek every time the video moves can prolong that underrun.
+            const canCorrect = force || (!channel.seeking && (channel.paused || channel.readyState >= 3));
+            if (canCorrect && Math.abs(channel.currentTime - local) > (force ? .025 : .12)) channel.currentTime = local;
             if (this.isPlaying && channel.paused) channel.play().catch(() => {});
-        });
+        }
     }
 
     updateVolume(config, sequenceDurationMs, globalMs, captions) {
@@ -370,10 +376,11 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
             const volume = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 0;
             // Repeated HTMLMediaElement.volume writes reach the browser audio
             // mixer. Write only the final value, and only when it changes.
-            const nodes = this.audioContext && (!this.config || channel.dataset?.audioGraph === '1' && channel.dataset.loadedSource)
+            const active = volumes[index] !== 0 || this.activeChannels.has(channel);
+            const nodes = active && this.audioContext && (!this.config || channel.dataset?.audioGraph === '1' && channel.dataset.loadedSource)
                 ? this.connectChannel(channel) : this.audioNodes.get(channel);
             if (nodes) {
-                if (channel.dataset?.loadedSource) {
+                if (active && channel.dataset?.loadedSource) {
                     window.ConnectAudioEffects?.update(nodes, this.audioContext, this.effectsAt(index), this.workletReady);
                 }
                 const target = this.config && !this.isPlaying ? 0 : volume;
@@ -496,9 +503,8 @@ window.ConnectPreviewSoundtrackClock = class ConnectPreviewSoundtrackClock {
             if (video === this.video && !video.paused && !video.seeking && !video.error) this.playing = true;
             if (video === this.video) this.handoff = false;
         });
-        // A stalled download does not necessarily stop playback while buffered
-        // frames remain. Only block here when the decoder lacks future data.
-        video.addEventListener('stalled', () => { if (video.readyState < 3) block(); });
+        // A stalled download can still present frames. Stop on an actual
+        // waiting event or when the frame watchdog detects no progress.
     }
 
     setLoading(value) {
@@ -508,11 +514,11 @@ window.ConnectPreviewSoundtrackClock = class ConnectPreviewSoundtrackClock {
 
     canPlay() {
         return this.playing && this.advancing && !this.loading && this.video
-            && !this.video.paused && !this.video.seeking && !this.video.error && this.video.readyState >= 3;
+            && !this.video.paused && !this.video.seeking && !this.video.error && this.video.readyState >= 2;
     }
 
     frame(video, time) {
-        if (video !== this.video || !this.playing || this.loading || video.paused || video.seeking || video.error || video.readyState < 3) return;
+        if (video !== this.video || !this.playing || this.loading || video.paused || video.seeking || video.error || video.readyState < 2) return;
         if (!Number.isFinite(time) || time === this.lastTime) return;
         this.lastTime = time;
         this.advancing = true;

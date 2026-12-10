@@ -39,10 +39,11 @@ test('source swaps ignore old decoder events and buffered network stalls do not 
  h.video.emit('playing');h.clock.frame(h.video,2);assert.equal(h.controller.isPlaying,false);
  next.emit('playing');h.clock.frame(next,0);h.video.emit('waiting');assert.equal(h.controller.isPlaying,true);
  next.emit('stalled');assert.equal(h.controller.isPlaying,true);
- next.readyState=2;next.emit('stalled');assert.equal(h.controller.isPlaying,false);
+ next.readyState=2;next.emit('stalled');h.clock.frame(next,.033);assert.equal(h.controller.isPlaying,true);
+ h.expire();assert.equal(h.controller.isPlaying,false);
 });
-test('resume corrects even sub-550ms drift and seeks overlapping channels to the video clock',()=>{
- const channels=[{currentTime:3.3,duration:10,paused:true,volume:0,pause(){},play(){return Promise.resolve()}},{currentTime:1.3,duration:10,paused:true,volume:0,pause(){},play(){return Promise.resolve()}}];
+test('forced resync seeks both overlapping channels even while they are buffering',()=>{
+ const channels=[3.3,1.3].map(currentTime=>({currentTime,duration:10,readyState:2,paused:false,volume:0,pause(){},play(){return Promise.resolve()}}));
  const audio=new window.ConnectPreviewAudio(channels[0]);audio.channels=channels;audio.tracks=[{start_ms:0,end_ms:5000},{start_ms:2000,end_ms:8000}];
  audio.sync({},3000);assert.equal(channels[0].currentTime,3.3);assert.equal(channels[1].currentTime,1.3);
  audio.sync({},3000,{force:true});assert.equal(channels[0].currentTime,3);assert.equal(channels[1].currentTime,1);

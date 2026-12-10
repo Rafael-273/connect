@@ -28,12 +28,16 @@
 
     function create(options) {
         const nodes = new Map(), drafts = new Map(), signatures = new WeakMap(), rasterUrls = new Map();
-        let collection = null, children = new Map(), lookup = new Map();
+        const warmedImages = new Map();
+        let collection = null, children = new Map(), lookup = new Map(), upcoming = [], warming = false;
+        let lastWarmCheck = -Infinity;
         const scene = options.stage;
         function index() {
             const items = options.timeline().overlays || [];
             if (items === collection) return;
             collection = items;
+            upcoming = items.filter(item => isGraphic(item) && item.type !== GROUP)
+                .sort((a, b) => visibleStart(a) - visibleStart(b));
             children = new Map();
             lookup = new Map(items.map(item => [item.id, item]));
             for (const item of items) {
@@ -81,12 +85,48 @@
             return signatures.get(item);
         }
 
+        function rasterUrl(item, key) {
+            if (!rasterUrls.has(key)) {
+                if (rasterUrls.size >= 128) rasterUrls.delete(rasterUrls.keys().next().value);
+                rasterUrls.set(key, `${options.asset(item.preview_asset_id || item.id)}?r=${options.revision()}`);
+            }
+            return rasterUrls.get(key);
+        }
+
+        function warmNext(time) {
+            if (warming || Math.abs(time - lastWarmCheck) < 250) return;
+            lastWarmCheck = time;
+            for (const item of upcoming) {
+                const start = visibleStart(item);
+                if (start > time + 3000 || start <= time || item.hidden || item.pending_asset) continue;
+                let visible = true;
+                for (let parent = lookup.get(item.parent_id); parent; parent = lookup.get(parent.parent_id)) {
+                    if (!active(parent, start)) { visible = false; break; }
+                }
+                if (!visible) continue;
+                const key = rasterKey(item);
+                if (drafts.get(item.id)?.key === key) continue;
+                const url = rasterUrl(item, key);
+                if (warmedImages.has(url)) continue;
+                if (warmedImages.size >= 8) warmedImages.delete(warmedImages.keys().next().value);
+                const image = new Image();
+                image.fetchPriority = 'low';
+                image.decoding = 'async';
+                warmedImages.set(url, image);
+                warming = true;
+                image.src = url;
+                image.decode().catch(() => {}).finally(() => { warming = false; });
+                return;
+            }
+        }
+
         function sprite(item, node) {
             if(node.firstElementChild?.hasAttribute('data-graphic-draft'))node.firstElementChild.remove();
             let image = node.firstElementChild;
             if (!image) {
                 image = new Image();
                 image.draggable = false;
+                image.decoding = 'async';
                 node.append(image);
                 image.onload = options.repaint;
                 image.onerror = () => {
@@ -105,11 +145,7 @@
                 if (draft?.key === key) {
                     if (draft.url) image.src = draft.url;
                 } else {
-                    if (!rasterUrls.has(key)) {
-                        if (rasterUrls.size >= 128) rasterUrls.delete(rasterUrls.keys().next().value);
-                        rasterUrls.set(key, `${options.asset(item.preview_asset_id || item.id)}?r=${node._revision}`);
-                    }
-                    image.src = rasterUrls.get(key);
+                    image.src = rasterUrl(item, key);
                 }
             }
             return image;
@@ -174,7 +210,9 @@
 
         function render(activeRoots, time, depth) {
             index();
-            const frame = dimensions(), visible = new Set();
+            const visible = new Set();
+            if (!activeRoots.some(item => isGraphic(item) && !item.parent_id)) return visible;
+            const frame = dimensions();
             if (!frame.width || !frame.height) return visible;
             for (const [order, item] of activeRoots.entries()) {
                 if (!isGraphic(item) || item.parent_id) continue;
@@ -248,7 +286,7 @@
                     (-Math.sin(angle) * dx + Math.cos(angle) * dy) / scale];
         }
 
-        return {render, draft, model, bounds: id => {
+        return {render, warmNext, draft, model, bounds: id => {
             const node = nodes.get(id);
             return node?.isConnected && !node.closest('[hidden]') ? node.getBoundingClientRect() : null;
         }, isLocked, localDelta};

@@ -41,6 +41,26 @@ test('all music channels follow playback speed without seeking or pausing them',
  audio.setPlaybackRate(.5);assert.ok(audio.channels.every(channel=>channel.playbackRate===.5));
 });
 
+test('a buffering audio layer is not repeatedly sought while another layer keeps playing',()=>{
+    const makeChannel = readyState => ({readyState, paused: false, seeking: false, currentTime: 0, pause() { this.paused = true; }});
+    const blocked = makeChannel(2), playing = makeChannel(4);
+    const audio = new window.ConnectPreviewAudio(blocked);
+    audio.channels = [blocked, playing];
+    audio.prepareNear = () => {};
+    audio.positionAt = time => ({index:0, active:[{index:0, local:time/1000, gain:1}, {index:1, local:time/1000, gain:1}]});
+    audio.sync({volume:1}, 500);
+    audio.sync({volume:1}, 700);
+    assert.equal(blocked.currentTime, 0);
+    assert.equal(playing.currentTime, .7);
+    blocked.readyState = 3;
+    audio.sync({volume:1}, 900);
+    assert.equal(blocked.currentTime, .9);
+    audio.positionAt = () => ({index:1, active:[{index:1, local:1, gain:1}]});
+    audio.sync({volume:1}, 1000);
+    assert.equal(blocked.paused, true);
+    assert.equal(playing.paused, false);
+});
+
 test('iOS audio graph applies the same music gain without relying on media volume',()=>{
  const channel={volume:1};
  const created=[];

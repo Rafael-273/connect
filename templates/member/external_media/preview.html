@@ -514,7 +514,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_editor_mobile.js' %}?v=20261120-pinch-threshold"></script>
 <script src="{% static 'external_media_transitions.js' %}"></script>
 <link rel="stylesheet" href="{% static 'external_media_text_graphics.css' %}?v=7">
-<script src="{% static 'external_media_text_graphics.js' %}?v=5"></script>
+<script src="{% static 'external_media_text_graphics.js' %}?v=6"></script>
 <script src="{% static 'external_media_graphic_library.js' %}?v=5"></script>
 {{ timeline|json_script:"preview-timeline" }}
 {{ music_tracks|json_script:"music-tracks" }}
@@ -787,7 +787,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script>document.getElementById('editor-audio-effects-schema').dataset.worklet = "{% static 'external_media_audio_worklet.js' %}";</script>
 <script src="{% static 'external_media_audio_effects.js' %}"></script>
 <script src="{% static 'external_media_audio_effects_panel.js' %}"></script>
-<script src="{% static 'external_media_preview_audio.js' %}?v=audio-effects-1"></script>
+<script src="{% static 'external_media_preview_audio.js' %}?v=audio-buffer-2"></script>
 <script src="{% static 'external_media_cached_media.js' %}"></script>
 <script src="{% static 'external_media_preview_source.js' %}?v=20261210-proxy-entry"></script>
 <script src="{% static 'external_media_preview_metrics.js' %}"></script>
@@ -1652,6 +1652,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(reviewRenders('OVERLAYS')){overlayLayer.replaceChildren();return}
         const current=indexedPreview().overlays.at(globalMs);
         const active=graphicEditor.render(current,globalMs,(item,order)=>depthLayer('overlay',item.id,order));
+        if(!loading && !video.paused && video.readyState>=3)graphicEditor.warmNext(globalMs);
         current.forEach((item,order)=>{
             if(ConnectTextGraphics.isGraphic(item))return;
             const visibleStart=item.start_ms+Math.max(0,Number(item.animation?.delay||0)*1000);
