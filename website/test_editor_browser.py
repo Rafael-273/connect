@@ -16,6 +16,9 @@ from website.external_media.preview import TimelineRevisionService
 
 @skipUnless(os.environ.get('FILADELFIA_PLAYWRIGHT_MODULE'), 'Set FILADELFIA_PLAYWRIGHT_MODULE to run Chrome checks')
 class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
+    def test_multiple_font_uploads(self):
+        self.browser_check('editor_fonts_multiple.browser.cjs')
+
     def test_audio_catalog(self):
         self.browser_check('editor_audio_catalog.browser.cjs')
 

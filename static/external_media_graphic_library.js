@@ -8,7 +8,7 @@
         const faces = new Map([400, 600, 700].map(weight => [`montserrat-${weight}`, {family: 'Montserrat', weight}]));
         const loaded = new Map(), googleSamples = new Map(), descriptions = new Map();
         let requestVersion = 0, member = '', selected = null, applyFace = null;
-        let favorites = [], recent = [], previousFocus = null;
+        let favorites = [], recent = [], previousFocus = null, uploadInProgress = false;
         let fontSource = 'library', fontFilter = 'all', fontQuery = '', presetQuery = '', presetKind = '';
 
         function preferences() {
@@ -32,11 +32,12 @@
             dialog.classList.toggle('is-font-library', name === 'Biblioteca de fontes');
             dialog.classList.toggle('is-font-upload', name === 'Enviar fonte');
             dialog.classList.toggle('is-preset-form', ['Salvar como preset', 'Editar preset'].includes(name));
-            dialog.querySelector('[data-library-description]').textContent = name === 'Biblioteca de fontes' ? 'Encontre a fonte certa para o seu texto.' : name === 'Enviar fonte' ? 'Adicione uma fonte à sua biblioteca para usar nos seus vídeos.' : name === 'Presets de texto' ? 'Reutilize estilos e composições de texto.' : ['Salvar como preset', 'Editar preset'].includes(name) ? 'Organize suas criações para usar novamente quando quiser.' : '';
+            dialog.querySelector('[data-library-description]').textContent = name === 'Biblioteca de fontes' ? 'Encontre a fonte certa para o seu texto.' : name === 'Enviar fonte' ? 'Adicione fontes à sua biblioteca para usar nos seus vídeos.' : name === 'Presets de texto' ? 'Reutilize estilos e composições de texto.' : ['Salvar como preset', 'Editar preset'].includes(name) ? 'Organize suas criações para usar novamente quando quiser.' : '';
             content.replaceChildren();
             status.textContent = '';
         }
         dialog.querySelector('[data-library-close]').onclick = () => dialog.close();
+        dialog.addEventListener('cancel', event => { if (uploadInProgress) event.preventDefault(); });
         dialog.addEventListener('close', () => {
             requestVersion += 1;
             previousFocus?.focus();
@@ -250,23 +251,42 @@
             const file = element('input', 'graphic-font-upload__input');
             file.type = 'file';
             file.accept = '.ttf,.otf,.woff,.woff2';
-            file.setAttribute('aria-label', 'Arquivo de fonte');
+            file.multiple = true;
+            file.setAttribute('aria-label', 'Arquivos de fontes');
+            let pending = [], uploaded = [];
             const picker = element('label', 'graphic-font-upload__picker');
             const icon = element('span', 'graphic-font-upload__icon');
             icon.innerHTML = '<i class="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>';
-            const fileName = element('strong', '', 'Escolher arquivo de fonte');
+            const fileName = element('strong', '', 'Escolher arquivos de fonte');
             const fileHelp = element('span', 'graphic-font-upload__hint', 'Formatos aceitos: TTF, OTF, WOFF e WOFF2');
+            const results = element('ul', 'graphic-font-upload__files');
+            results.setAttribute('aria-label', 'Arquivos selecionados');
+            results.setAttribute('aria-live', 'polite');
             picker.append(file, icon, fileName, fileHelp);
+            function renderFiles() {
+                const items = [...uploaded, ...pending];
+                results.replaceChildren(...items.map(item => {
+                    const row = element('li', 'graphic-font-upload__file');
+                    row.append(element('span', '', item.file.name), element('span', '', item.error ? `Erro: ${item.error}` : item.done ? 'Enviada' : 'Aguardando'));
+                    return row;
+                }));
+                fileName.textContent = items.length ? `${items.length} arquivo${items.length === 1 ? '' : 's'} selecionado${items.length === 1 ? '' : 's'}` : 'Escolher arquivos de fonte';
+                fileHelp.textContent = items.length ? 'Clique para alterar a seleção' : 'Formatos aceitos: TTF, OTF, WOFF e WOFF2';
+                picker.classList.toggle('has-file', Boolean(items.length));
+            }
+            const uploadClick = () => submit.onclick = submitUpload;
             file.addEventListener('change', () => {
-                fileName.textContent = file.files[0]?.name || 'Escolher arquivo de fonte';
-                fileHelp.textContent = file.files[0] ? 'Clique para escolher outro arquivo' : 'Formatos aceitos: TTF, OTF, WOFF e WOFF2';
-                picker.classList.toggle('has-file', Boolean(file.files[0]));
+                uploadClick();
+                submit.textContent = 'Enviar fontes';
+                pending = Array.from(file.files, selectedFile => ({file: selectedFile}));
+                uploaded = [];
+                renderFiles();
                 status.textContent = '';
             });
             const license = element('input');
             license.type = 'checkbox';
             const label = element('label', 'graphic-font-upload__license');
-            label.append(license, element('span', '', 'Tenho licença para compartilhar e renderizar esta fonte.'));
+            label.append(license, element('span', '', 'Tenho licença para compartilhar e renderizar todas as fontes selecionadas.'));
             const detailsLabel = element('label', 'graphic-font-upload__details');
             detailsLabel.append(element('span', '', 'Licença ou referência (opcional)'));
             const details = element('input', 'preview-input');
@@ -275,19 +295,47 @@
             detailsLabel.append(details);
             const actions = element('div', 'graphic-font-upload__actions');
             const back = button('Voltar', () => fonts());
-            const submit = button('Enviar fonte', busy(async () => {
-                if (!file.files[0] || !license.checked) throw new Error('Escolha um arquivo e confirme a licença de uso.');
-                const data = new FormData();
-                data.append('font', file.files[0]);
-                data.append('license', 'confirmed');
-                data.append('license_details', details.value);
-                const {font} = await request(options.fonts, data);
-                if (applyFace) useFace(font);
-                else { fontSource = 'library'; fontQuery = font.family; fonts(); }
+            const submit = button('Enviar fontes', busy(async () => {
+                if (!pending.length || !license.checked) throw new Error('Escolha os arquivos e confirme a licença de uso.');
+                const originalCount = pending.length + uploaded.length;
+                const close = dialog.querySelector('[data-library-close]');
+                uploadInProgress = true;
+                file.disabled = license.disabled = details.disabled = back.disabled = close.disabled = true;
+                try {
+                    let attempted = uploaded.length;
+                    for (const item of [...pending]) {
+                        status.textContent = `Enviando ${++attempted} de ${originalCount}…`;
+                        const data = new FormData();
+                        data.append('font', item.file);
+                        data.append('license', 'confirmed');
+                        data.append('license_details', details.value);
+                        try {
+                            const {font} = await request(options.fonts, data);
+                            item.done = true; item.error = ''; item.font = font;
+                            uploaded.push(item);
+                            pending = pending.filter(value => value !== item);
+                        } catch (error) { item.error = error.message; }
+                        renderFiles();
+                    }
+                    if (pending.length) {
+                        status.textContent = `${uploaded.length} enviada${uploaded.length === 1 ? '' : 's'}; ${pending.length} não enviada${pending.length === 1 ? '' : 's'}. Corrija a seleção ou tente novamente.`;
+                        submit.textContent = 'Tentar novamente';
+                    } else if (originalCount === 1 && applyFace) {
+                        useFace(uploaded[0].font);
+                    } else {
+                        status.textContent = `${uploaded.length} fonte${uploaded.length === 1 ? '' : 's'} adicionada${uploaded.length === 1 ? '' : 's'} à biblioteca.`;
+                        submit.textContent = 'Ver biblioteca';
+                        submit.onclick = () => { fontSource = 'library'; fontQuery = ''; fonts(); };
+                    }
+                } finally {
+                    uploadInProgress = false;
+                    file.disabled = license.disabled = details.disabled = back.disabled = close.disabled = false;
+                }
             }));
+            const submitUpload = submit.onclick;
             submit.classList.add('graphic-font-upload__submit');
             actions.append(back, submit);
-            form.append(picker, label, detailsLabel, actions);
+            form.append(picker, results, label, detailsLabel, actions);
             content.append(form);
         }
 

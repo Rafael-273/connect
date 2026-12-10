@@ -123,3 +123,8 @@
 #graphic-library .graphic-preset-actions .graphic-preset-save:hover:not(:disabled){background:#e0110c}
 #graphic-library.is-preset-form [data-library-status]:not(:empty){padding:.65rem .75rem;border:1px solid #79322f;border-radius:.55rem;background:#301919;color:#ffc6c3}
 @media(max-width:520px){#graphic-library .graphic-preset-actions .graphic-action{flex:1}}
+
+#graphic-library .graphic-font-upload__files{display:grid;gap:.35rem;max-height:9rem;overflow:auto;margin:0;padding:0;list-style:none}
+#graphic-library .graphic-font-upload__file{display:flex;justify-content:space-between;gap:1rem;color:#e5e5e8;font-size:.72rem;overflow-wrap:anywhere}
+#graphic-library .graphic-font-upload__file span:last-child{color:#aaa;text-align:right}
+#graphic-library.is-font-upload [data-library-status]:not(:empty){border-color:#414145;background:#19191b;color:#eee}
