@@ -118,7 +118,7 @@ class FFmpegRunner:
             raise ExternalMediaError('O processamento de vídeo excedeu o tempo limite.') from None
         except subprocess.CalledProcessError as exc:
             stderr = self.redact_sensitive_urls(exc.stderr or '')
-            logger.error('FFmpeg falhou: %s', stderr[-4000:])
+            logger.error('FFmpeg falhou (código %s): %s', exc.returncode, stderr[-4000:])
             if re.search(r'no space left on device|disk quota exceeded', stderr, re.IGNORECASE):
                 raise ExternalMediaError(
                     'O armazenamento temporário do processamento ficou sem espaço. '

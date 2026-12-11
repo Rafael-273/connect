@@ -75,9 +75,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         endpoint = reverse('external_media_project_preview_transcribe_audio', args=[self.project.public_id])
         payload = {'kind': 'music', 'clip_ids': ['final', 'silencio', 'fala'],
                    'style_id': style.pk, 'editorial_version': self.project.editorial_version}
-        with patch('website.external_media.services.StorageService.ffmpeg_input', return_value='/tmp/audio.wav'), \
-             patch('website.external_media.ffmpeg_runner.FFmpegRunner.run'), \
-             patch('website.external_media.services.AudioExtractor.extract', return_value=[]), \
+        with patch('website.external_media.caption_audio.CaptionAudioExtractor.extract', return_value=[object()]), \
              patch('website.external_media.services.TranscriptionService.transcribe_detailed', side_effect=[
                  [TranscriptionSegment(500, 1500, 'Olá mundo', 'segment')], [],
                  [TranscriptionSegment(100, 600, 'Até logo', 'segment')],

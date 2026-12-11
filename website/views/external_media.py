@@ -2,9 +2,11 @@ import hashlib
 import hmac as _hmac
 import mimetypes
 import json
+import logging
 import math
 import re
 import uuid
+import wave
 from copy import deepcopy
 from pathlib import Path
 from threading import Thread
@@ -12,6 +14,7 @@ from types import SimpleNamespace
 
 from PIL import Image, UnidentifiedImageError
 from asgiref.sync import sync_to_async
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.core.handlers.asgi import ASGIRequest
 from django.contrib import messages
@@ -99,6 +102,8 @@ from ..external_media.render_workflow import enqueue_project as enqueue_render_p
 from ..external_media.services import StorageService
 from ..external_media.subtitle_reviews import SubtitleReviewService
 from .mixins import ExternalMediaRequiredMixin
+
+logger = logging.getLogger(__name__)
 
 
 _RANGE_RE = re.compile(r'bytes=(\d*)-(\d*)')
@@ -3197,9 +3202,9 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
         return {}
 
     def post(self, request, public_id):
-        from ..external_media.services import AudioExtractor, TranscriptionService
-        from ..external_media.ffmpeg_runner import FFmpegRunner
+        from ..external_media.caption_audio import CaptionAudioExtractor
         from ..external_media.exceptions import ExternalMediaError
+        from ..external_media.services import TranscriptionService
         from website.ai import AIServiceError
 
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
@@ -3226,34 +3231,43 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
             selected = sorted((sources[key] for key in dict.fromkeys(ids)), key=lambda pair: pair[0]['start_ms'])
             duration = timeline['sequence']['duration_ms']
             mapped = []
-            extractor = AudioExtractor()
-            transcriber = TranscriptionService()
-            runner = FFmpegRunner()
-            for clip, field in selected:
-                start, end = int(clip['start_ms']), min(duration, int(clip['end_ms']))
-                if start < 0 or end <= start:
-                    raise ValueError('A faixa contém um trecho de áudio fora da timeline.')
-                source_in = int(clip.get('source_in_ms') or 0)
-                rate = audio_effects.clip_speed(clip)
-                # Transcribe the edited ranges independently to keep speech on
-                # its own side of each cut and avoid sending timeline gaps.
-                with TemporaryDirectory(prefix='editor-audio-captions-') as directory:
-                    workdir = Path(directory)
-                    source = StorageService().ffmpeg_input(field)
-                    audio = workdir / 'clip.wav'
-                    runner.run([settings.FFMPEG_BINARY, '-y', '-ss', str(source_in / 1000),
-                                '-i', FFmpegRunner.input_arg(source), '-t', str((end - start) * rate / 1000),
-                                '-vn', '-ac', '1', '-ar', '16000', str(audio)])
-                    chunks = extractor.extract(audio, workdir)
-                    segments = transcriber.group_for_subtitles(transcriber.transcribe_detailed(
-                        chunks, project.editor_settings.original_language, allow_empty=True,
-                    ))
-                for segment in segments:
-                    left = max(start, start + round(segment.start_ms / rate))
-                    right = min(end, start + round(segment.end_ms / rate))
-                    text = segment.text.strip()
-                    if right > left and text:
-                        mapped.append((left, right, text))
+            transcriber = None
+            with TemporaryDirectory(prefix='editor-audio-captions-') as directory:
+                workspace = Path(directory)
+                extractor = CaptionAudioExtractor(workspace)
+                for index, (clip, field) in enumerate(selected):
+                    start, end = int(clip['start_ms']), min(duration, int(clip['end_ms']))
+                    if start < 0 or end <= start:
+                        raise ValueError('A faixa contém um trecho de áudio fora da timeline.')
+                    source_in = int(clip.get('source_in_ms') or 0)
+                    rate = audio_effects.clip_speed(clip)
+                    # Keep speech on its own side of each cut and skip gaps.
+                    with TemporaryDirectory(dir=workspace) as clip_dir:
+                        try:
+                            chunks = extractor.extract(field, Path(clip_dir), source_in, (end - start) * rate)
+                        except (ExternalMediaError, OSError, EOFError, wave.Error, BotoCoreError, ClientError) as exc:
+                            logger.warning(
+                                'caption_audio_extraction_failed project=%s clip_index=%s start_ms=%s end_ms=%s reason=%s',
+                                project.public_id, index, start, end, type(exc).__name__,
+                            )
+                            def clock(ms):
+                                seconds = ms // 1000
+                                return f'{seconds // 60:02d}:{seconds % 60:02d}'
+
+                            return JsonResponse({'error': f'Não foi possível ler o áudio entre {clock(start)} e {clock(end)}.'}, status=502)
+                        if not chunks:
+                            continue
+                        if transcriber is None:
+                            transcriber = TranscriptionService()
+                        segments = transcriber.group_for_subtitles(transcriber.transcribe_detailed(
+                            chunks, project.editor_settings.original_language, allow_empty=True,
+                        ))
+                    for segment in segments:
+                        left = max(start, start + round(segment.start_ms / rate))
+                        right = min(end, start + round(segment.end_ms / rate))
+                        text = segment.text.strip()
+                        if right > left and text:
+                            mapped.append((left, right, text))
             # Older music lanes can contain overlapping crossfades. Keep a
             # single readable cue on the destination caption track at a time.
             ordered = sorted(mapped)
@@ -3288,8 +3302,11 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                 return preview_revision_response(locked, self.member, updated, editorial_version=locked.editorial_version)
         except (ValueError, TypeError, KeyError, SubtitleStyle.DoesNotExist) as exc:
             return JsonResponse({'error': str(exc) or 'Selecione um modelo de legenda válido.'}, status=400)
-        except (ExternalMediaError, AIServiceError, OSError):
-            return JsonResponse({'error': 'Não foi possível transcrever este áudio. Verifique o arquivo e tente novamente.'}, status=502)
+        except AIServiceError:
+            logger.warning('caption_audio_provider_failed project=%s', project.public_id)
+            return JsonResponse({'error': 'O serviço de transcrição não concluiu a solicitação. Tente novamente.'}, status=502)
+        except (ExternalMediaError, OSError, BotoCoreError, ClientError):
+            return JsonResponse({'error': 'Não foi possível acessar os arquivos de áudio desta faixa.'}, status=502)
 
 
 class ExternalMediaProjectPreviewSubtitleCreateView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):

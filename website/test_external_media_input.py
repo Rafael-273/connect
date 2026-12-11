@@ -1,10 +1,17 @@
 from pathlib import Path
+import shutil
+import wave
 from tempfile import TemporaryDirectory
+from threading import Thread
 from types import SimpleNamespace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import skipUnless
 from unittest.mock import Mock
 
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 
+from website.external_media.caption_audio import CaptionAudioExtractor
 from website.external_media.exceptions import ExternalMediaError
 from website.external_media.ffmpeg_runner import FFmpegRunner
 from website.external_media.audio_noise import AudioNoiseAnalysisService
@@ -16,6 +23,41 @@ from website.external_media.media_input import (
     media_input_factory,
 )
 from website.external_media.services import AssemblySource, VideoAssemblyService
+
+
+class CaptionAudioExtractionTests(SimpleTestCase):
+    @skipUnless(shutil.which(settings.FFMPEG_BINARY) and shutil.which(settings.FFPROBE_BINARY), 'Requires FFmpeg and FFprobe')
+    def test_remote_seek_failure_falls_back_to_one_local_copy_and_skips_empty_cut(self):
+        class Denied(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(403)
+
+            def log_message(self, *_args):
+                pass
+
+        with TemporaryDirectory() as directory, ThreadingHTTPServer(('127.0.0.1', 0), Denied) as server:
+            server_thread = Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+            try:
+                workdir = Path(directory)
+                original = workdir / 'original.wav'
+                with wave.open(str(original), 'wb') as audio:
+                    audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                    audio.writeframes(b'\0\0' * 32000)
+                extractor = CaptionAudioExtractor(workdir)
+                extractor.storage.ffmpeg_input = Mock(return_value=RemoteMediaSource(
+                    f'http://127.0.0.1:{server.server_port}/original.wav',
+                ))
+                extractor.storage.copy_to_local = Mock(side_effect=lambda _field, destination, **_kw: shutil.copyfile(original, destination))
+                field = SimpleNamespace(storage=object(), name='original.wav')
+                chunks = extractor.extract(field, workdir, 500, 600)
+                self.assertEqual(len(chunks), 1)
+                self.assertGreater(chunks[0].path.stat().st_size, 0)
+                self.assertEqual(extractor.extract(field, workdir, 2500, 600), [])
+                self.assertEqual(extractor.storage.copy_to_local.call_count, 1)
+            finally:
+                server.shutdown()
+                server_thread.join()
 
 
 class MediaInputTests(SimpleTestCase):
