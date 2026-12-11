@@ -2022,7 +2022,12 @@ class TimelineRevisionService:
                 ),
                 {},
             )
-            requested = deepcopy(template_operation.get('metadata') or {})
+            retained = {key: requested[key] for key in ('buses', 'speech_source', 'speech_analysis') if key in requested}
+            requested = {**deepcopy(template_operation.get('metadata') or {}), **retained}
+            if 'speech_source' in retained:
+                requested['ducking'] = {'enabled': False}
+        from .editor_audio_mix import normalize_mixer
+        normalize_mixer(requested)
         requested['schema'] = 'connect.audio_mix.v1'
         for key in ('music_keyframes', 'voice_keyframes'):
             points = []

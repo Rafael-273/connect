@@ -6,6 +6,18 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../external_media_previe
 const controller=()=>new window.ConnectPreviewAudio({});
 const config={attack_ms:100,hold_ms:100,release_ms:200,speech_gap_hold_ms:100,duck_db:20};
 
+test('analyzed ducking uses the shared gain points and ignores caption timing',()=>{
+    const audio=controller();
+    audio.captions=[{start_ms:100,end_ms:5000}];
+    const mix={volume:.15,busVolume:.4,ducking_enabled:true,editorDucking:[[0,1],[1000,1],[1200,.5],[1500,.5],[2000,1]]};
+    assert.equal(audio.volumeFactorAt(mix,900),1);
+    assert.equal(audio.volumeFactorAt(mix,1100),.75);
+    assert.equal(audio.volumeFactorAt(mix,1800),.8);
+    assert.equal(audio.baseVolume(mix),.4);
+    assert.equal(audio.baseVolume({...mix,busVolume:0}),0);
+    assert.equal(audio.volumeFactorAt({...mix,editorDucking:[]},1100),1);
+});
+
 test('cached ducking preserves attack, hold, release and the gap between speech beds',()=>{
     const audio=controller(),cues=[{start_ms:1000,end_ms:2000},{start_ms:2100,end_ms:2500},{start_ms:4000,end_ms:4500}];
     const cases=[[900,1],[1000,1],[1050,.55],[1100,.1],[2400,.1],[2600,.1],[2700,.55],[2800,1],[3500,1],[4050,.55]];

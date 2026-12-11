@@ -3795,6 +3795,7 @@ class ExternalMediaProjectPipeline:
         if (
             music_path
             or (revision and revision.timeline.get('narration_clips'))
+            or (revision and (revision.timeline.get('audio_mix') or {}).get('buses', {}).get('original'))
             or version.audio_mastering_enabled
             or version.dialogue_processing_enabled
             or version.audio_noise_cleanup_enabled
@@ -4366,9 +4367,12 @@ class ExternalMediaProjectPipeline:
 
     def _mix_narrations(self, project, timeline, video_path, workdir):
         from ..models.external_media import ProjectNarration
+        from .editor_audio_mix import bus_gain
         from .narration import timeline_clips
 
-        clips = [clip for clip in timeline_clips(timeline) if not clip['muted'] and clip['volume'] > 0]
+        gain = bus_gain(timeline.get('audio_mix') or {}, 'narration')
+        clips = [{**clip, 'volume': clip['volume'] * gain} for clip in timeline_clips(timeline)
+                 if gain and not clip['muted'] and clip['volume'] > 0]
         if not clips:
             return video_path
         ids = {clip['narration_id'] for clip in clips}
@@ -4402,13 +4406,16 @@ class ExternalMediaProjectPipeline:
 
     def _finalize_audio(self, project, job, workdir, video_path, music_path, plan):
         """Process dialogue, mix music and narration, then master the result."""
+        from .editor_audio_mix import bus_gain, editor_ducking
+
         version = project_editor_settings(project)
         revision = project.approved_timeline_revision or project.current_timeline_revision
         revision_timeline = (revision.timeline if revision else {}) or {}
         revision_mix = dict(revision_timeline.get('audio_mix') or {})
-        music_volume = max(0.0, min(1.0, float(
+        music_volume = bus_gain(revision_mix, 'music', max(0.0, min(1.0, float(
             revision_timeline.get('music_volume', revision_mix.get('music_volume', version.music_volume))
-        )))
+        ))))
+        original_gain = bus_gain(revision_mix, 'original')
         final_path = video_path
         retained_temporary_names = []
         noise_metrics = None
@@ -4459,7 +4466,8 @@ class ExternalMediaProjectPipeline:
         mix_metrics = None
         if music_path:
             mixing_enabled = version.audio_mixing_enabled
-            speech_blocks = self._speech_blocks_for_job(job) if mixing_enabled else []
+            editor_duck = editor_ducking(revision_timeline, version)
+            speech_blocks = self._speech_blocks_for_job(job) if editor_duck is None and mixing_enabled else []
             protected_ranges = self._protected_ranges_ms(project, plan) if mixing_enabled else []
             duration_ms = SpeechEditService(self.assembly.runner).duration_ms(final_path)
             ducking_settings = DuckingSettings.from_config(
@@ -4484,6 +4492,8 @@ class ExternalMediaProjectPipeline:
                         revision_ducking.get('spectral_enabled', version.audio_spectral_ducking_enabled)
                     ),
                     music_keyframes=revision_mix.get('music_keyframes') or [],
+                    editor_envelope=(editor_duck['envelope'] or [(0, 1), (duration_ms, 1)]) if editor_duck is not None else None,
+                    original_gain=original_gain,
                     protect_peaks=self._has_clip_audio_effects(revision_timeline),
                     scheduled_music=any(
                         clip.get('start_ms') is not None and clip.get('end_ms') is not None
@@ -4493,6 +4503,14 @@ class ExternalMediaProjectPipeline:
             final_path = mix_result.path
             mix_metrics = mix_result.metrics
             self._step(project, 'audio_mixing', ProjectPipelineStep.Status.FINISHED)
+        elif original_gain != 1:
+            output = workdir / 'editor-original-gain.mp4'
+            self.assembly.runner.run([
+                settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(final_path),
+                '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy', '-af', f'volume={original_gain:.6f}',
+                '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(output),
+            ])
+            final_path = output
         if revision_timeline.get('narration_clips'):
             final_path = self._mix_narrations(project, revision_timeline, final_path, workdir)
         master_metrics = None

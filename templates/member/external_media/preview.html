@@ -24,6 +24,7 @@
 <div class="editor-header-menu">
     <button type="button" class="media-btn media-muted editor-header-menu__trigger" id="editor-more-actions" aria-expanded="false" aria-controls="editor-more-menu" title="Mais ações"><i class="fas fa-ellipsis"></i><span class="sr-only">Mais ações</span></button>
     <div class="editor-header-menu__popover" id="editor-more-menu" role="menu" hidden>
+        <button type="button" class="editor-header-menu__item" data-open-audio-mixer role="menuitem"><i class="fas fa-sliders" aria-hidden="true"></i>Mixagem</button>
         <button type="button" class="editor-header-menu__item" data-open-narration role="menuitem"><i class="fas fa-microphone-lines" aria-hidden="true"></i>Narração com IA</button>
         {% if not project.is_free %}<button type="button" class="editor-header-menu__item" id="btn-reprocess" role="menuitem"><i class="fas fa-rotate"></i>Reprocessar</button>{% endif %}
         <a class="editor-header-menu__item" href="{% url 'external_media_project_subtitle_reviews' project.public_id %}" role="menuitem"><i class="fas fa-paper-plane"></i>Revisar legendas</a>
@@ -506,6 +507,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     #audio-captions-modal select.preview-input{appearance:auto;background-image:none;min-height:2.75rem;padding:.55rem .75rem}
     #audio-captions-modal :is(select,button):focus-visible{outline:2px solid #a8ceff;outline-offset:3px}
     #audio-captions-status:empty{display:none}
+    #editor-audio-mixer{width:min(31rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);margin:auto;padding:1.25rem;border:1px solid #455164;border-radius:1rem;background:#171d27;color:#f5f7fa;color-scheme:dark;overflow:auto}
+    #editor-audio-mixer::backdrop{background:#060910a8}
+    #editor-audio-mixer :is(button,select){border:1px solid #64748b;border-radius:.45rem;background:#253042;color:#f5f7fa;padding:.3rem .55rem}
+    #editor-audio-mixer :is(button,input,select):focus-visible{outline:2px solid #9fceff;outline-offset:2px}
+    #editor-audio-mixer button[aria-pressed=true]{background:#693239;border-color:#e2747e}
+    #editor-audio-mixer .audio-mix-bus{display:grid;grid-template-columns:minmax(0,1fr) 4rem auto;align-items:center;gap:.4rem .7rem;padding:.65rem 0}
+    #editor-audio-mixer input[type=range]{width:100%;accent-color:#67e8ba}
+    #editor-audio-mixer meter{width:100%;height:.55rem;grid-column:1/-1}
+    #editor-audio-mixer .audio-mix-range{position:relative;display:block;height:.55rem;background:#333d50;border-radius:.3rem;overflow:hidden}
+    #editor-audio-mixer .audio-mix-range span,.editor-music-duck-range{position:absolute;background:#fbbf24;pointer-events:none}
+    #editor-audio-mixer .audio-mix-range span{top:0;bottom:0}
+    .editor-music-duck-range{height:2px;bottom:0;z-index:6;opacity:.85}
 </style>
 <link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20261119-timeline-gestures">
 <link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=1">
@@ -529,6 +542,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <div class="preview-shell">
     <div class="preview-layout">
         <nav class="editor-preview-tools" aria-label="Ferramentas da edição">
+            <button type="button" data-open-audio-mixer><i class="fas fa-sliders" aria-hidden="true"></i><span>Mixagem</span></button>
             <div class="editor-preview-tools__group editor-preview-tools__group--create" data-preview-tools-create>
             <button type="button" data-preview-tool="add-timeline-media"><i class="fas fa-folder-plus" aria-hidden="true"></i><span>Mídia</span></button>
             <button type="button" data-preview-tool="add-timeline-text" id="preview-text-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="preview-text-menu"><i class="fas fa-font" aria-hidden="true"></i><span>Texto</span></button>
@@ -598,7 +612,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     <div class="preview-modal__card">
         <div class="editor-mobile-sheet__head"><strong id="mobile-tools-title">Mais ferramentas</strong><button type="button" id="mobile-tools-close" aria-label="Fechar ferramentas"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
         <div class="editor-mobile-sheet__grid" data-mobile-section="add"></div>
-        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button><button type="button" data-copy-text><i class="fas fa-copy" aria-hidden="true"></i><span>Copiar textos</span></button><button type="button" data-paste-text><i class="fas fa-paste" aria-hidden="true"></i><span>Colar textos no cursor</span></button><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
+        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button><button type="button" data-copy-text><i class="fas fa-copy" aria-hidden="true"></i><span>Copiar textos</span></button><button type="button" data-paste-text><i class="fas fa-paste" aria-hidden="true"></i><span>Colar textos no cursor</span></button><button type="button" data-open-audio-mixer><i class="fas fa-sliders" aria-hidden="true"></i><span>Mixagem</span></button><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
     </div>
 </div>
 
@@ -638,6 +652,19 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     </div>
 </div>
 
+<dialog id="editor-audio-mixer" aria-labelledby="editor-audio-mixer-title">
+    <div class="flex items-center justify-between gap-3"><h2 id="editor-audio-mixer-title" class="text-lg font-bold">Mixagem geral</h2><button type="button" data-mixer-play>Reproduzir</button><form method="dialog"><button type="submit" aria-label="Fechar mixagem">×</button></form></div>
+    <div data-mixer-buses class="my-3"></div>
+    <p class="text-xs text-slate-300">Os medidores estimam os picos pela forma de onda. Ajuste o volume de um clipe no painel Áudio.</p>
+    <fieldset class="mt-4 border-t border-slate-600 pt-3 grid gap-2">
+        <label><input type="checkbox" data-mixer-duck> Baixar música quando houver fala</label>
+        <label class="flex items-center justify-between gap-2">Fonte da fala <select data-mixer-source><option value="original">Áudio original</option><option value="narration">Narração</option><option value="both">Áudio original e narração</option></select></label>
+        <label>Redução <output data-mixer-amount-label></output><input type="range" min="0" max="24" step=".5" data-mixer-amount></label>
+        <div class="audio-mix-range" data-mixer-ranges aria-hidden="true"></div>
+        <div class="flex items-center justify-between gap-2"><output data-mixer-current>Redução atual: 0 dB</output><button type="button" data-mixer-analyze>Analisar fala</button></div>
+        <p data-mixer-status role="status" class="text-sm text-slate-300"></p>
+    </fieldset>
+</dialog>
 <div class="preview-modal" id="audio-captions-modal" role="dialog" aria-modal="true" aria-labelledby="audio-captions-title">
  <div class="preview-modal__card"><div class="flex items-center justify-between gap-4"><h2 id="audio-captions-title" class="text-xl font-black">Criar legendas do áudio</h2><button type="button" id="audio-captions-close" aria-label="Fechar" class="media-btn media-muted">×</button></div>
  <p class="text-sm text-gray-400 mt-2">Escolha uma faixa da timeline. Todos os trechos da faixa serão transcritos.</p>
@@ -795,7 +822,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script>document.getElementById('editor-audio-effects-schema').dataset.worklet = "{% static 'external_media_audio_worklet.js' %}";</script>
 <script src="{% static 'external_media_audio_effects.js' %}"></script>
 <script src="{% static 'external_media_audio_effects_panel.js' %}"></script>
-<script src="{% static 'external_media_preview_audio.js' %}?v=audio-entry-3"></script>
+<script src="{% static 'external_media_preview_audio.js' %}?v=editor-mixer-1"></script>
 <script src="{% static 'external_media_cached_media.js' %}"></script>
 <script src="{% static 'external_media_preview_source.js' %}?v=20261210-proxy-recovery"></script>
 <script src="{% static 'external_media_preview_metrics.js' %}"></script>
@@ -1451,21 +1478,31 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         node.style.transform+=` scaleX(${scale})`;
     }
     document.fonts?.ready.then(()=>{previewStyleRevision++;requestPreviewRender()});
+    function mixerGain(name,fallback=1){
+        const bus=timeline.audio_mix?.buses?.[name];
+        return bus?.muted?0:Number(bus?.volume??fallback);
+    }
     function updateDialogueVolume(){
         // Browser media cannot amplify cleanly above unity without an AudioContext,
         // but it can faithfully preview attenuation. Final FFmpeg rendering applies
         // the full configured voice gain (including positive values).
         const gainDb=Number(timeline.music?.voice_gain_db||0);
-        video.volume=Math.max(0,Math.min(1,10**(Math.min(0,gainDb)/20)));
+        video.volume=Math.max(0,Math.min(1,10**(Math.min(0,gainDb)/20)*mixerGain('original')));
         video.muted=Boolean(timeline.source_audio_requires_mix&&activeClip?.source_audio_managed);
     }
     let initialMusicPending=isIOSPreview;
     function configureMusic({refreshMusicMetadata = true} = {}){
         initialMusicPending=false;
+        if(timeline.music){
+            const bus=timeline.audio_mix?.buses?.music;
+            timeline.music.busVolume=bus?.muted?0:bus?.volume;
+            timeline.music.editorDucking=timeline.audio_mix?.speech_source
+                ? (timeline.audio_mix?.ducking?.enabled ? timeline.editor_ducking?.envelope||[] : []) : undefined;
+        }
         musicController.configure(timeline.has_music===false?null:timeline.music);
         if(refreshMusicMetadata)musicController.channels.forEach(channel=>{channel.onloadedmetadata=()=>{requestTimelineRender();if(inspectorSelection?.kind==='music'&&activeAdjustmentTab!=='audio-effects')renderList()}});
         const clips=(timeline.narration_clips||[]).filter(clip=>clip.start_ms<timeline.sequence.duration_ms);
-        narrationAudio=clips.length?{volume:1,tracks:clips.map(clip=>{
+        narrationAudio=clips.length?{volume:mixerGain('narration'),tracks:clips.map(clip=>{
             const end=Math.min(clip.end_ms,timeline.sequence.duration_ms),length=end-clip.start_ms;
             return {...clip,clip_id:clip.id,end_ms:end,
                 fade_in_ms:Math.min(clip.fade_in_ms,length),fade_out_ms:Math.min(clip.fade_out_ms,length)};
@@ -1476,7 +1513,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             .filter(clip=>clip.enabled!==false&&!clip.muted&&clip.volume>0)
             .map(clip=>({...clip,clip_id:clip.id,url:asset(clip.asset_id)?.url})).filter(clip=>clip.url):[];
         for(const clip of originalTracks)originalAudioController.setSourceDuration(clip.url,asset(clip.asset_id)?.duration_ms);
-        originalAudio=originalTracks.length?{volume:Math.min(1,10**(Number(timeline.music?.voice_gain_db||0)/20)),tracks:originalTracks}:null;
+        originalAudio=originalTracks.length?{volume:Math.min(1,10**(Number(timeline.music?.voice_gain_db||0)/20))*mixerGain('original'),tracks:originalTracks}:null;
         originalAudioController.configure(originalAudio);
         updateDialogueVolume();
     }
@@ -1489,6 +1526,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         musicController.updateVolume(timeline.music,timeline.sequence.duration_ms,globalMs,timeline.captions);
         narrationController.sync(narrationAudio,globalMs);
         originalAudioController.sync(originalAudio,globalMs);
+        updateMixerReadouts();
     }
     function holdPreviewFrame(){if(!video.videoWidth||!video.videoHeight)return;try{const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);previewStage.style.backgroundImage=`url("${canvas.toDataURL('image/jpeg',.82)}")`;previewStage.style.backgroundSize='cover';previewStage.style.backgroundPosition='center';video.style.opacity='0'}catch(_){}}
     function releasePreviewFrame(){video.style.opacity='1';previewStage.style.backgroundImage=''}
@@ -2871,7 +2909,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             clip.addEventListener('pointermove',move);clip.addEventListener('pointerup',finish);clip.addEventListener('pointercancel',finish);
         });
     }
-    const musicWaveformCache=new Map();
+    const musicWaveformCache=new Map(), mixerWaveforms=new Map();
     let musicWaveformQueue=Promise.resolve(),waveformRetryAfter=0;
     async function loadMusicWaveform(source){
         if(!source)return null;
@@ -2882,6 +2920,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             let audio;
             try{audio=await window.ConnectCachedMedia.waitFor(waveformUrl.href)}catch(error){waveformRetryAfter=Date.now()+10000;throw error}
             if(audio.schema!=='connect.waveform.v1'||!Array.isArray(audio.peaks)||!Number.isFinite(audio.durationMs))throw new Error('Dados da forma de onda inválidos.');
+            if(mixerWaveforms.size>=64)mixerWaveforms.delete(mixerWaveforms.keys().next().value);
+            mixerWaveforms.set(source,audio);
             musicController.setSourceDuration(source,audio.durationMs);
             requestTimelineRender();
             return audio;
@@ -3381,6 +3421,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 makeTrack('Música',items,'editor-track__music',false,false,'music',true,`music:${layerIndex}`);
                 const lane=lastRenderedTrack.querySelector('.editor-track__lane');
                 lane.dataset.musicLayer=String(layerIndex);
+                if(items.length)for(const [start,end] of timeline.editor_ducking?.intervals||[]){
+                    const region=document.createElement('span');region.className='editor-music-duck-range';
+                    region.setAttribute('aria-hidden','true');region.style.left=`${start/duration*100}%`;
+                    region.style.width=`${(end-start)/duration*100}%`;lane.append(region);
+                }
                 items.forEach(item=>musicLanes.set(item.id,lane));
                 [...lane.querySelectorAll('.editor-track__clip')].forEach(clip=>{
                     const item=clip._timeline?.item;if(!item?.audioUrl)return;
@@ -4003,7 +4048,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 while(node){const next=node.nextElementSibling;general.append(node);if(node===last)break;node=next}
                 const globalVolume=document.createElement('div');
                 globalVolume.className='mt-4 border-t border-gray-100 pt-3';
-                globalVolume.innerHTML=`<div class="flex items-center justify-between text-xs font-bold text-gray-400 uppercase"><label for="music-global-volume">Volume geral da música</label><output>${Math.round(Number(config.volume??0)*100)}%</output></div><input id="music-global-volume" type="range" min="0" max="100" step="1" value="${Math.round(Number(config.volume??0)*100)}" class="preview-range w-full mt-2"><small class="block mt-1 text-gray-400">Controla o volume de todas as músicas da edição.</small>`;
+                const volume=Math.round(Number(timeline.audio_mix?.buses?.music?.volume??config.volume??0)*100);
+                globalVolume.innerHTML=`<div class="flex items-center justify-between text-xs font-bold text-gray-400 uppercase"><label for="music-global-volume">Volume geral da música</label><output>${volume}%</output></div><input id="music-global-volume" type="range" min="0" max="100" step="1" value="${volume}" class="preview-range w-full mt-2"><small class="block mt-1 text-gray-400">Controla o volume de todas as músicas da edição.</small>`;
                 globalVolume.querySelector('input').oninput=event=>{
                     const value=Number(event.target.value);
                     globalVolume.querySelector('output').textContent=`${value}%`;
@@ -5025,6 +5071,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             applyLocalMusicTracks(tracks);
             return;
         }
+        if(timeline.audio_mix?.buses?.music?.volume!==undefined){updateMixerBus('music',{volume});return}
         timeline.music.volume=volume;
         updateMusicVolume();
         timeline.music_volume=volume;
@@ -5034,7 +5081,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function closeMusicSelector(){audioCatalog.stop();resetMusicSample();musicSelectModal.classList.remove('is-open');musicSelectError.classList.add('hidden');musicSelectError.textContent=''}
     function applyLocalMusicTracks(tracks){
         if(tracks.every(track=>track.start_ms!=null&&track.end_ms!=null))ConnectMusicTransitions.sortLayers(tracks);
-        if(!timeline.music)timeline.music={volume:.15,tracks:[]};
+        if(!timeline.music)timeline.music={volume:timeline.music_volume,tracks:[]};
         const existing=timeline.music.tracks||[];
         timeline.music.tracks=tracks.map(track=>{const id=track.track_id==='template'?null:Number(track.track_id),previous=existing.find(item=>String(item.clip_id)===String(track.clip_id))||existing.find(item=>item.id===id);return {...previous,...musicTracks.find(item=>id!==null&&Number(item.id)===id),...track,id,url:previous?.url||(id===null?`${musicPreviewUrl}?template=1`:`${musicPreviewUrl}?track_id=${id}`)}});
         timeline.music_tracks=tracks;timeline.has_music=tracks.length>0;
@@ -5218,6 +5265,135 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     textMenu.querySelector('[data-open-graphic-presets]').addEventListener('click',()=>closeTextMenu());
     document.addEventListener('click',event=>{if(!textMenu.hidden&&!textMenu.contains(event.target)&&event.target!==textMenuTrigger)closeTextMenu()});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!textMenu.hidden){event.preventDefault();closeTextMenu(true)}});
+
+    const mixerDialog=document.getElementById('editor-audio-mixer');
+    const mixerStatus=mixerDialog.querySelector('[data-mixer-status]');
+    const mixerDuck=mixerDialog.querySelector('[data-mixer-duck]');
+    const mixerSource=mixerDialog.querySelector('[data-mixer-source]');
+    const mixerAmount=mixerDialog.querySelector('[data-mixer-amount]');
+    let mixerBusy=false,mixerLastMeter=0;
+    const mixerBuses=[['original','Áudio original'],['narration','Narração'],['music','Música']];
+    function updateMixerReadouts(){
+        const dialog=document.getElementById('editor-audio-mixer');
+        if(!dialog.open||performance.now()-mixerLastMeter<90)return;
+        mixerLastMeter=performance.now();
+        const peak=(source,time)=>{
+            const waveform=mixerWaveforms.get(source);
+            if(!waveform?.peaks.length)return null;
+            return waveform.peaks[Math.max(0,Math.min(waveform.peaks.length-1,Math.floor(time*1000/waveform.durationMs*waveform.peaks.length)))];
+        };
+        const estimate=(controller,config)=>{
+            if(!config||!controller.isPlaying)return 0;
+            const position=controller.position;
+            const active=position.active??[{index:position.index,local:position.local,gain:1}];
+            return active.reduce((total,item)=>{
+                const channel=controller.channels[item.index],track=controller.tracks[item.index];
+                if(!track||!channel||channel.paused||channel.seeking||channel.readyState<2)return total;
+                return total+(peak(track.url,item.local)||0)*item.gain;
+            },0)*controller.baseVolume(config)*controller.volumeFactorAt(config,globalMs);
+        };
+        const original=originalAudio?estimate(originalAudioController,originalAudio):
+            !video.paused&&!video.muted?(peak(asset(activeClip?.asset_id)?.url,video.currentTime)||0)*video.volume:0;
+        const values={original,narration:estimate(narrationController,narrationAudio),music:estimate(musicController,timeline.music)};
+        for(const meter of dialog.querySelectorAll('[data-mixer-meter]'))meter.value=Math.min(1,values[meter.dataset.mixerMeter]);
+        const factor=timeline.music?musicController.duckingAt(timeline.music,globalMs):1;
+        dialog.querySelector('[data-mixer-current]').textContent=`Redução atual: ${Math.max(0,-20*Math.log10(Math.max(.001,factor))).toFixed(1)} dB`;
+    }
+    function paintMixerSettings(){
+        if(!mixerDialog.open)return;
+        const mix=timeline.audio_mix||{}, music=timeline.music;
+        mixerDuck.checked=mix.ducking?.enabled??Boolean(music?.ducking_enabled);
+        mixerSource.value=mix.speech_source||'both';
+        mixerAmount.value=Number(mix.ducking?.base_duck_db??music?.duck_db??11);
+        mixerDialog.querySelector('[data-mixer-amount-label]').textContent=`${mixerAmount.value} dB`;
+        const ranges=mixerDialog.querySelector('[data-mixer-ranges]');
+        ranges.replaceChildren();
+        for(const [start,end] of timeline.editor_ducking?.intervals||[]){
+            const segment=document.createElement('span'),duration=Math.max(1,timeline.sequence.duration_ms);
+            segment.style.left=`${start/duration*100}%`;segment.style.width=`${(end-start)/duration*100}%`;ranges.append(segment);
+        }
+        if(!mixerBusy)mixerStatus.textContent=!mix.speech_source&&mixerDuck.checked
+            ?'A mixagem atual usa as legendas. Analise a fala para mudar a fonte.'
+            : mixerDuck.checked&&timeline.editor_ducking?.needs_analysis?'Há arquivos novos. Analise a fala para incluí-los.':'';
+    }
+    function saveMixer(mix){
+        timeline={...timeline,audio_mix:mix};
+        if(timeline.music)timeline.music.audio_mix=mix;
+        configureMusic({refreshMusicMetadata:false});updateMusicVolume();
+        editorPersistence.schedule('audio-mix',async()=>{
+            try{applyTimeline(await api(musicPreviewUrl,{audio_mix:mix}),true,false);paintMixerSettings()}
+            catch(error){if(mixerDialog.open)mixerStatus.textContent=error.message}
+        },200);
+    }
+    function updateMixerBus(name,change){
+        const mix=cloneAudioMix();
+        mix.buses={...mix.buses,[name]:{...mix.buses?.[name],...change}};
+        saveMixer(mix);
+    }
+    async function analyzeMixerSpeech(){
+        if(mixerBusy)return;
+        const source=mixerSource.value;
+        mixerBusy=true;mixerStatus.textContent='Analisando o áudio da timeline…';
+        const controls=mixerDialog.querySelector('fieldset');controls.disabled=true;
+        try{
+            await editorPersistence.flush();
+            const version=editorPersistence.version;
+            const response=await fetch('{% url "external_media_preview_speech_analysis" project.public_id %}',{
+                method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},
+                body:JSON.stringify({source,editorial_version:version}),
+            });
+            const data=await response.json();
+            if(!response.ok)throw new Error(data.error||'Não foi possível analisar a fala desta faixa.');
+            await editorPersistence.flush();
+            if(editorPersistence.version!==version)throw new Error('A edição mudou. Analise a fala novamente.');
+            const mix=cloneAudioMix();
+            const gap=mix.speech_source?mix.ducking?.speech_gap_hold_ms??350:350;
+            mix.speech_source=source;mix.speech_analysis={...mix.speech_analysis,...data.speech_analysis};
+            mix.ducking={...mix.ducking,enabled:true,base_duck_db:Number(mixerAmount.value),speech_gap_hold_ms:gap};
+            const saving=api(musicPreviewUrl,{audio_mix:mix});
+            const [saved]=await Promise.all([saving,editorPersistence.flush()]);
+            applyTimeline(saved,true,false);paintMixerSettings();
+            mixerStatus.textContent=timeline.editor_ducking?.intervals.length?'Análise aplicada.':'Nenhuma fala detectada nesta fonte.';
+        }catch(error){paintMixerSettings();mixerStatus.textContent=error.message}
+        finally{mixerBusy=false;controls.disabled=false}
+    }
+    function openMixer(){
+        setMoreActions(false);
+        if(isMobileEditor())closeMobileTools();
+        const buses=mixerDialog.querySelector('[data-mixer-buses]');buses.replaceChildren();
+        for(const [name,label] of mixerBuses){
+            const bus=timeline.audio_mix?.buses?.[name];
+            const volume=Number(bus?.volume??(name==='music'?timeline.music?.volume??timeline.music_volume:1));
+            const row=document.createElement('div');row.className='audio-mix-bus';
+            row.innerHTML=`<label for="mix-${name}">${label}<input id="mix-${name}" type="range" min="0" max="100" value="${Math.round(volume*100)}"></label><output>${Math.round(volume*100)}%</output><button type="button" aria-pressed="${Boolean(bus?.muted)}" aria-label="Silenciar ${label}">${bus?.muted?'Reativar':'Silenciar'}</button><meter min="0" max="1" high=".82" optimum=".5" value="0" data-mixer-meter="${name}" aria-label="Nível estimado de ${label}"></meter>`;
+            const input=row.querySelector('input'),button=row.querySelector('button');
+            input.oninput=()=>{row.querySelector('output').textContent=`${input.value}%`;updateMixerBus(name,{volume:Number(input.value)/100})};
+            button.onclick=()=>{
+                const muted=button.getAttribute('aria-pressed')!=='true';
+                button.setAttribute('aria-pressed',String(muted));button.textContent=muted?'Reativar':'Silenciar';
+                button.setAttribute('aria-label',`${muted?'Reativar':'Silenciar'} ${label}`);updateMixerBus(name,{muted});
+            };
+            buses.append(row);
+        }
+        mixerDialog.showModal();paintMixerSettings();updateMixerReadouts();
+    }
+    document.querySelectorAll('[data-open-audio-mixer]').forEach(button=>button.onclick=openMixer);
+    const mixerPlay=mixerDialog.querySelector('[data-mixer-play]');
+    mixerPlay.onclick=()=>togglePreviewPlayback();
+    new MutationObserver(()=>{mixerPlay.textContent=play.getAttribute('aria-label')==='Pausar'?'Pausar':'Reproduzir'})
+        .observe(play,{attributes:true,attributeFilter:['aria-label']});
+    mixerDialog.querySelector('[data-mixer-analyze]').onclick=analyzeMixerSpeech;
+    mixerSource.onchange=()=>{if(mixerDuck.checked)analyzeMixerSpeech()};
+    mixerDuck.onchange=()=>{
+        const mix=cloneAudioMix();
+        if(mixerDuck.checked&&(!mix.speech_analysis||mix.speech_source!==mixerSource.value||timeline.editor_ducking?.needs_analysis)){analyzeMixerSpeech();return}
+        mix.speech_source=mix.speech_source||mixerSource.value;
+        mix.ducking={...mix.ducking,enabled:mixerDuck.checked};saveMixer(mix);
+    };
+    mixerAmount.oninput=()=>mixerDialog.querySelector('[data-mixer-amount-label]').textContent=`${mixerAmount.value} dB`;
+    mixerAmount.onchange=()=>{
+        const mix=cloneAudioMix();mix.ducking={...mix.ducking,base_duck_db:Number(mixerAmount.value)};saveMixer(mix);
+    };
 
     const audioCaptionsModal=document.getElementById('audio-captions-modal'),audioCaptionsSource=document.getElementById('audio-captions-source'),audioCaptionsStatus=document.getElementById('audio-captions-status'),audioCaptionsGenerate=document.getElementById('audio-captions-generate');
     document.querySelectorAll('[data-open-audio-captions]').forEach(button=>button.addEventListener('click',()=>{

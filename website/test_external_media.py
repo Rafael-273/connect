@@ -6230,6 +6230,26 @@ class AudioMixingSmokeTests(SimpleTestCase):
             self.assertTrue(output.exists())
             self.assertEqual(result.metrics['mode'], 'flat')
 
+    def test_editor_envelope_attenuates_the_export_without_a_caption_track(self):
+        service = AudioMixingService()
+        with tempfile.TemporaryDirectory() as directory:
+            workdir = Path(directory)
+            video, music, output = (workdir / name for name in ('video.mp4', 'music.mp4', 'mixed.mp4'))
+            self._render_tone(video, 220, 4)
+            self._render_tone(music, 440, 4)
+            service.mix(video, music, output, music_volume=.5, duration_ms=4000,
+                        editor_envelope=[(0, 1), (900, 1), (1000, .25), (3000, .25), (3100, 1), (4000, 1)],
+                        original_gain=0)
+
+            def volume_at(start):
+                result = FFmpegRunner().run_capture([
+                    'ffmpeg', '-ss', str(start), '-i', str(output), '-t', '0.4', '-vn',
+                    '-af', 'volumedetect', '-f', 'null', '-',
+                ])
+                return float(re.search(r'mean_volume: ([\d.-]+) dB', result.stderr)[1])
+
+            self.assertAlmostEqual(volume_at(.2) - volume_at(1.5), 12, delta=1)
+
     def test_playlist_renders_tracks_at_their_timeline_positions(self):
         service = AudioMixingService()
         with tempfile.TemporaryDirectory() as directory:

@@ -2764,7 +2764,15 @@ def has_preview_cuts(timeline):
 
 def preview_timeline_with_music(project, timeline):
     """Add browser-only music metadata without mutating a stored revision."""
+    from ..external_media.editor_audio_mix import editor_ducking
+
     timeline = deepcopy(timeline or {})
+    raw_audio_mix = timeline.get('audio_mix')
+    audio_mix = raw_audio_mix if isinstance(raw_audio_mix, dict) else {}
+    timeline['music_volume'] = max(0.0, min(1.0, float(timeline.get(
+        'music_volume', audio_mix.get('music_volume', project.editor_settings.music_volume),
+    ))))
+    timeline['editor_ducking'] = editor_ducking(timeline, project.editor_settings)
     # Legacy snapshots may have advertised baked layers as exact.
     timeline['fidelity'] = {
         key: PreviewCompositionService.FIDELITY.get(key, value)
@@ -2794,8 +2802,6 @@ def preview_timeline_with_music(project, timeline):
     music = selected_tracks[0]['file'] if selected_tracks else None
     timeline['has_music'] = bool(selected_tracks)
     if timeline['has_music']:
-        raw_audio_mix = timeline.get('audio_mix')
-        audio_mix = dict(raw_audio_mix) if isinstance(raw_audio_mix, dict) else {}
         effective_mix = resolved_ducking_config(audio_mix or project.editor_settings.audio_mixing_config)
         ducking = ducking_options(audio_mix)
         music_url = reverse('external_media_project_preview_music', kwargs={'public_id': project.public_id})
@@ -2819,9 +2825,7 @@ def preview_timeline_with_music(project, timeline):
             'url': browser_tracks[0]['url'],
             'name': browser_tracks[0]['name'],
             'tracks': browser_tracks,
-            'volume': max(0.0, min(1.0, float(timeline.get(
-                'music_volume', audio_mix.get('music_volume', project.editor_settings.music_volume),
-            )))),
+            'volume': timeline['music_volume'],
             'fade_in_seconds': float(project.editor_settings.fade_in_seconds),
             'fade_out_seconds': float(project.editor_settings.fade_out_seconds),
             'audio_mix': audio_mix,
@@ -2838,6 +2842,60 @@ def preview_timeline_with_music(project, timeline):
             'voice_activation_db': float(effective_mix.get('voice_activation_db', -96.0)),
         }
     return timeline
+
+
+class ExternalMediaProjectPreviewSpeechAnalysisView(ExternalMediaRequiredMixin, View):
+    def post(self, request, public_id):
+        from ..external_media.canonical import SourceManifestBuilder
+        from ..external_media.editor_audio_mix import SPEECH_SOURCES, analyze_source, audible_clips, selected_kinds
+        from ..external_media.exceptions import ExternalMediaError
+
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        try:
+            payload = json.loads(request.body)
+            source = payload.get('source')
+            revision = project.current_timeline_revision
+            if not revision or payload.get('editorial_version') != project.editorial_version:
+                return JsonResponse({'error': 'A edição mudou. Tente analisar a fala novamente.'}, status=409)
+            if source not in SPEECH_SOURCES:
+                raise ValueError('Selecione a fonte de fala.')
+            timeline = TimelineRevisionService.hydrate_source_audio(project, revision, deepcopy(revision.timeline))
+            storage = StorageService()
+            result = {}
+            for kind in selected_kinds(source):
+                ids = {asset_id for asset_id, *_ in audible_clips(timeline, kind)}
+                if kind == 'narration':
+                    files = {str(item.public_id): item.audio_file for item in project.narrations.filter(
+                        public_id__in=ids, status=ProjectNarration.Status.READY,
+                    )}
+                else:
+                    manifest = {str(item['id']): item for item in revision.source_manifest.get('sources', [])}
+                    bases = {key: manifest.get(key, {}).get('proxy_source_id') or re.sub(r'-trecho-\d+$', '', key) for key in ids}
+                    proxies = {item.source_id: item.proxy_file for item in project.source_proxies.filter(
+                        source_id__in=ids | set(bases.values()), status=ProjectSourceProxy.Status.READY,
+                    )}
+                    files = {key: proxies.get(key) or proxies.get(base) for key, base in bases.items()}
+                    uploads = {str(item.pk): item.preview_file for item in project.block_media.filter(
+                        pk__in=[manifest[key]['source_reference'] for key in ids if not files[key]
+                                and key in manifest and manifest[key].get('proxy_source_id')],
+                        preview_status=ProjectBlockMedia.PreviewStatus.READY,
+                    )}
+                    for key in ids:
+                        files[key] = files[key] or uploads.get(str(manifest.get(key, {}).get('source_reference')))
+                        item = manifest.get(key) or manifest.get(bases[key])
+                        if not files[key] and item:
+                            files[key] = SourceManifestBuilder.resolve_field(project, item)
+                for key in sorted(ids):
+                    if not files.get(key):
+                        raise ValueError('Há um arquivo de áudio indisponível para análise.')
+                    result[f'{kind}:{key}'] = analyze_source(files[key], storage, prefer_local=kind == 'narration')
+            return JsonResponse({'speech_analysis': result})
+        except (ValueError, TypeError, AttributeError) as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        except ProjectBlockMedia.DoesNotExist:
+            return JsonResponse({'error': 'Há um arquivo de áudio indisponível para análise.'}, status=400)
+        except (ExternalMediaError, OSError, BotoCoreError, ClientError):
+            return JsonResponse({'error': 'Não foi possível analisar a fala desta faixa.'}, status=502)
 
 
 class ExternalMediaProjectPreviewDecisionView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):

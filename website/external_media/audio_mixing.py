@@ -767,6 +767,7 @@ class AudioMixingService:
         music_volume: float, duration_ms: int, speech_blocks=None, protected_ranges=None,
         settings_: DuckingSettings = None, ducking_enabled: bool = True, spectral_enabled: bool = False,
         music_keyframes=None, scheduled_music=False, protect_peaks=False,
+        editor_envelope=None, original_gain=1,
     ) -> AudioMixResult:
         self._validate_music_input(music_path)
         settings_ = settings_ or DuckingSettings()
@@ -782,31 +783,36 @@ class AudioMixingService:
             'protected_range_count': len(protected_ranges or []),
             'speech_gap_hold_ms': settings_.speech_gap_hold_ms,
         }
-        if not ducking_enabled or not speech_blocks or duration_ms <= 0:
+        if editor_envelope is None and (not ducking_enabled or not speech_blocks or duration_ms <= 0):
             loop_metrics = self._mix_flat(
                 video_path, music_path, output_path, music_volume, duration_ms=duration_ms,
                 settings_=settings_, music_keyframes=music_keyframes,
-                scheduled_music=scheduled_music, protect_peaks=protect_peaks,
+                scheduled_music=scheduled_music, protect_peaks=protect_peaks, original_gain=original_gain,
             )
             metrics['duck_db'] = 0.0
             metrics['mode'] = 'flat'
             metrics.update(loop_metrics)
             return AudioMixResult(output_path, metrics)
 
-        music_mean_db = self.measure_mean_volume_db(music_path)
-        voice_mean_db = self.measure_mean_volume_db(video_path)
-        duck_dbs, voice_block_levels = self._dynamic_duck_dbs(
-            video_path, music_mean_db, speech_blocks, music_volume, settings_,
-        )
-        duck_gains = [linear_gain_from_db(-duck_db) for duck_db in duck_dbs]
-        envelope = build_dynamic_ducking_envelope(speech_blocks, duration_ms, duck_gains, settings_)
         manual_envelope = normalize_volume_keyframes(music_keyframes, duration_ms)
-        envelope = combine_gain_envelopes(envelope, manual_envelope)
-        volume_expression = build_piecewise_expression(envelope)
+        if editor_envelope is None:
+            music_mean_db = self.measure_mean_volume_db(music_path)
+            voice_mean_db = self.measure_mean_volume_db(video_path)
+            duck_dbs, voice_block_levels = self._dynamic_duck_dbs(
+                video_path, music_mean_db, speech_blocks, music_volume, settings_,
+            )
+            duck_gains = [linear_gain_from_db(-duck_db) for duck_db in duck_dbs]
+            envelope = build_dynamic_ducking_envelope(speech_blocks, duration_ms, duck_gains, settings_)
+            volume_expression = build_piecewise_expression(combine_gain_envelopes(envelope, manual_envelope))
+        else:
+            music_mean_db = voice_mean_db = None
+            duck_dbs, voice_block_levels = [], []
+            envelope = [(time / 1000, gain) for time, gain in editor_envelope]
+            volume_expression = f'({build_piecewise_expression(envelope)})*({build_piecewise_expression(manual_envelope)})'
 
         spectral_density = 0.0
         spectral_windows = []
-        if spectral_enabled:
+        if spectral_enabled and editor_envelope is None:
             spectral_density = self.estimate_spectral_density(music_path, settings_)
             cut_db = spectral_density * settings_.spectral_max_cut_db
             spectral_windows = build_spectral_windows(speech_blocks, cut_db)
@@ -820,7 +826,7 @@ class AudioMixingService:
             # Regenerate audio timestamps before padding.  Normalized source clips
             # can carry fractional timestamps; preserving them here can accumulate
             # into an audible lip-sync drift near the end of a long render.
-            f'[0:a]volume={linear_gain_from_db(settings_.voice_gain_db):.4f},'
+            f'[0:a]volume={linear_gain_from_db(settings_.voice_gain_db) * original_gain:.6f},'
             f'aresample=async=1:first_pts=0,apad=whole_dur={duration_s:.3f},'
             f'atrim=duration={duration_s:.3f}[dialogue]',
             *loop_filters,
@@ -843,18 +849,21 @@ class AudioMixingService:
             filters.extend(eq_chain)
             music_label = f'[{current_label}]'
         filters.append(
-            f'[dialogue]{music_label}amix=inputs=2:duration=longest:dropout_transition=0,'
-            f'atrim=duration={duration_s:.3f}' + (',' + limiter_filter() if protect_peaks else '') + '[a]'
+            f'[dialogue]{music_label}amix=inputs=2:duration=longest:dropout_transition=0'
+            + (':normalize=0' if editor_envelope is not None else '')
+            + f',atrim=duration={duration_s:.3f}'
+            + (',' + limiter_filter() if protect_peaks or editor_envelope is not None else '') + '[a]'
         )
 
         self.runner.run([
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path),
-            *([] if scheduled_music else ['-stream_loop', '-1']), '-i', str(music_path), '-filter_complex', ';'.join(filters),
+            *([] if scheduled_music else ['-stream_loop', '-1']), '-i', str(music_path),
+            *FFmpegRunner.filter_graph_args(filters, output_path.with_suffix('.filters')),
             '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
             '-movflags', '+faststart', str(output_path),
         ])
         metrics.update({
-            'mode': 'adaptive',
+            'mode': 'editor' if editor_envelope is not None else 'adaptive',
             'music_mean_db': music_mean_db,
             'voice_mean_db': voice_mean_db,
             'duck_db': round(sum(duck_dbs) / max(1, len(duck_dbs)), 2),
@@ -950,7 +959,7 @@ class AudioMixingService:
 
     def _mix_flat(
         self, video_path, music_path, output_path, music_volume, *, duration_ms,
-        settings_=None, music_keyframes=None, scheduled_music=False, protect_peaks=False,
+        settings_=None, music_keyframes=None, scheduled_music=False, protect_peaks=False, original_gain=1,
     ):
         settings_ = settings_ or DuckingSettings()
         loop_filters, loop_label, loop_metrics = self._build_music_loop_filters(music_path, duration_ms, scheduled_music=scheduled_music)
@@ -962,7 +971,7 @@ class AudioMixingService:
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path),
             *([] if scheduled_music else ['-stream_loop', '-1']), '-i', str(music_path), '-filter_complex',
             ';'.join([
-                f'[0:a]volume={linear_gain_from_db(settings_.voice_gain_db):.4f},'
+                f'[0:a]volume={linear_gain_from_db(settings_.voice_gain_db) * original_gain:.6f},'
                 f'aresample=async=1:first_pts=0,apad=whole_dur={duration_s:.3f},'
                 f'atrim=duration={duration_s:.3f}[dialogue]',
                 *loop_filters,

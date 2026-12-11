@@ -257,9 +257,27 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         const fadeOutMs = Math.max(0, Number(config.fade_out_seconds) || 0) * 1000;
         if (fadeInMs) factor = Math.min(factor, nowMs / fadeInMs);
         if (fadeOutMs && this.sequenceDurationMs) factor = Math.min(factor, Math.max(0, (this.sequenceDurationMs - nowMs) / fadeOutMs));
-        if (config.ducking_enabled) factor *= this.duckingFactor(config, nowMs, this.captions);
+        factor *= this.duckingAt(config, nowMs);
         factor *= this.manualAutomationFactor(config.audio_mix?.music_keyframes, nowMs);
         return factor;
+    }
+
+    duckingAt(config, time) {
+        const points = config.editorDucking;
+        if (Array.isArray(points)) {
+            if (!points.length) return 1;
+            let low = 0, high = points.length - 1;
+            while (low < high) {
+                const middle = (low + high) >>> 1;
+                if (points[middle][0] < time) low = middle + 1;
+                else high = middle;
+            }
+            const [end, gain] = points[low];
+            if (!low || time >= end) return gain;
+            const [start, previous] = points[low - 1];
+            return previous + (gain - previous) * (time - start) / (end - start);
+        }
+        return config.ducking_enabled ? this.duckingFactor(config, time, this.captions) : 1;
     }
 
     effectsAt(index) {
@@ -424,7 +442,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
     }
 
     baseVolume(config) {
-        return Math.max(0, Math.min(1, Number(config?.volume ?? .15)));
+        return Math.max(0, Math.min(1, Number(config?.busVolume ?? config?.volume ?? .15)));
     }
 
     duckingFactor(config, nowMs, captions) {

@@ -60,6 +60,56 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_mixer_is_available_in_finished_and_free_projects_without_music(self):
+        self.project.status = ExternalMediaProject.Status.FINISHED
+        self.project.save(update_fields=['status'])
+        free_project = ExternalMediaProject.objects.create(
+            name='Edição livre', free_preset=self.preset, created_by=self.member,
+            status=ExternalMediaProject.Status.AWAITING_REVIEW,
+        )
+        detail = self.client.get(reverse('external_media_project_detail', args=[self.project.public_id]))
+        self.assertContains(detail, 'Reabrir editor')
+
+        for project in (self.project, free_project):
+            with self.subTest(project=project.name):
+                url = reverse('external_media_project_preview', args=[project.public_id])
+                page = self.client.get(url)
+                self.assertContains(page, 'id="editor-audio-mixer"')
+                self.assertFalse(page.context['timeline']['has_music'])
+                self.assertEqual(page.context['timeline']['music_volume'], float(project.editor_settings.music_volume))
+                project.refresh_from_db()
+                saved = self.client.post(
+                    reverse('external_media_project_preview_music', args=[project.public_id]),
+                    json.dumps({'audio_mix': {'buses': {'original': {'volume': .4}}}}),
+                    content_type='application/json', HTTP_X_EDITOR_VERSION=str(project.editorial_version),
+                    HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()),
+                )
+                self.assertEqual(saved.status_code, 200, saved.content)
+                timeline = self.client.get(url).context['timeline']
+                self.assertEqual(timeline['audio_mix']['buses']['original']['volume'], .4)
+
+    def test_mixer_uses_audible_source_ranges_instead_of_captions(self):
+        from website.external_media.editor_audio_mix import editor_ducking
+        from website.views.external_media import preview_timeline_with_music
+
+        narration_id = str(uuid.uuid4())
+        mix = {
+            'speech_source': 'narration', 'speech_analysis': {f'narration:{narration_id}': [[500, 1500]]},
+            'ducking': {'enabled': True, 'base_duck_db': 6, 'hold_ms': 0, 'attack_ms': 100, 'release_ms': 200},
+            'buses': {'original': {'muted': True}, 'music': {'volume': .4}, 'narration': {'volume': .8}},
+        }
+        revision = TimelineRevisionService.update_audio_mix(self.project, self.member, mix)
+        timeline = {**revision.timeline, 'narration_clips': [
+            {'id': 'clip', 'narration_id': narration_id, 'start_ms': 4000, 'end_ms': 5000,
+             'source_in_ms': 1000, 'volume': .5, 'fade_in_ms': 0, 'fade_out_ms': 0},
+        ]}
+        result = preview_timeline_with_music(self.project, timeline)['editor_ducking']
+        self.assertEqual(result['intervals'], [[4000, 4500]])
+        self.assertAlmostEqual(dict(result['envelope'])[4100], 10 ** (-6 / 20))
+        self.assertEqual(editor_ducking({**timeline, 'captions': []}, self.project.editor_settings), result)
+        timeline['narration_clips'][0]['muted'] = True
+        self.assertEqual(editor_ducking(timeline, self.project.editor_settings)['envelope'], [])
+
     def test_generate_captions_for_an_audio_layer_with_silence_and_timeline_offsets(self):
         from website.ai import TranscriptionSegment
         from website.models.external_media import BackgroundMusicTrack, SubtitleStyle
