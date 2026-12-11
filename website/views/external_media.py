@@ -3244,7 +3244,8 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                     # Keep speech on its own side of each cut and skip gaps.
                     with TemporaryDirectory(dir=workspace) as clip_dir:
                         try:
-                            chunks = extractor.extract(field, Path(clip_dir), source_in, (end - start) * rate)
+                            chunks = extractor.extract(field, Path(clip_dir), source_in, (end - start) * rate,
+                                                       prefer_local=payload.get('kind') == 'narration')
                         except (ExternalMediaError, OSError, EOFError, wave.Error, BotoCoreError, ClientError) as exc:
                             logger.warning(
                                 'caption_audio_extraction_failed project=%s clip_index=%s start_ms=%s end_ms=%s reason=%s',

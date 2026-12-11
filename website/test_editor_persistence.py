@@ -75,16 +75,16 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         endpoint = reverse('external_media_project_preview_transcribe_audio', args=[self.project.public_id])
         payload = {'kind': 'music', 'clip_ids': ['final', 'silencio', 'fala'],
                    'style_id': style.pk, 'editorial_version': self.project.editorial_version}
-        with patch('website.external_media.caption_audio.CaptionAudioExtractor.extract', return_value=[object()]), \
+        with patch('website.external_media.caption_audio.CaptionAudioExtractor.extract', side_effect=[[], [object()], [object()]]), \
              patch('website.external_media.services.TranscriptionService.transcribe_detailed', side_effect=[
-                 [TranscriptionSegment(500, 1500, 'Olá mundo', 'segment')], [],
+                 [TranscriptionSegment(100, 600, 'Olá mundo', 'segment')],
                  [TranscriptionSegment(100, 600, 'Até logo', 'segment')],
              ]) as transcription:
             response = self.client.post(endpoint, json.dumps(payload), content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(transcription.call_count, 3)
+        self.assertEqual(transcription.call_count, 2)
         cue = SubtitleCue.objects.get(track=self.cue.track, text='Olá mundo')
-        self.assertEqual((cue.start_ms, cue.end_ms), (5500, 6500))
+        self.assertEqual((cue.start_ms, cue.end_ms), (6600, 7100))
         final = SubtitleCue.objects.get(track=self.cue.track, text='Até logo')
         self.assertEqual((final.start_ms, final.end_ms), (8100, 8600))
         self.project.render_job.refresh_from_db()

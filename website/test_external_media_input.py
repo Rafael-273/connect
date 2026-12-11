@@ -26,7 +26,8 @@ from website.external_media.services import AssemblySource, VideoAssemblyService
 
 
 class CaptionAudioExtractionTests(SimpleTestCase):
-    @skipUnless(shutil.which(settings.FFMPEG_BINARY) and shutil.which(settings.FFPROBE_BINARY), 'Requires FFmpeg and FFprobe')
+    @skipUnless(shutil.which(settings.FFMPEG_BINARY), 'Requires FFmpeg')
+    @override_settings(FFPROBE_BINARY='/missing/ffprobe', USE_S3=True)
     def test_remote_seek_failure_falls_back_to_one_local_copy_and_skips_empty_cut(self):
         class Denied(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -43,7 +44,7 @@ class CaptionAudioExtractionTests(SimpleTestCase):
                 original = workdir / 'original.wav'
                 with wave.open(str(original), 'wb') as audio:
                     audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-                    audio.writeframes(b'\0\0' * 32000)
+                    audio.writeframes(b'\0\0' * 8000 + b'\x01\0' * 24000)
                 extractor = CaptionAudioExtractor(workdir)
                 extractor.storage.ffmpeg_input = Mock(return_value=RemoteMediaSource(
                     f'http://127.0.0.1:{server.server_port}/original.wav',
@@ -53,11 +54,29 @@ class CaptionAudioExtractionTests(SimpleTestCase):
                 chunks = extractor.extract(field, workdir, 500, 600)
                 self.assertEqual(len(chunks), 1)
                 self.assertGreater(chunks[0].path.stat().st_size, 0)
+                self.assertEqual(extractor.extract(field, workdir, 0, 400), [])
                 self.assertEqual(extractor.extract(field, workdir, 2500, 600), [])
                 self.assertEqual(extractor.storage.copy_to_local.call_count, 1)
+                extractor.cached_source = None
+                extractor.storage.ffmpeg_input.reset_mock()
+                self.assertEqual(len(extractor.extract(field, workdir, 500, 600, prefer_local=True)), 1)
+                extractor.storage.ffmpeg_input.assert_not_called()
             finally:
                 server.shutdown()
                 server_thread.join()
+
+    @override_settings(EXTERNAL_MEDIA_AUDIO_CHUNK_SECONDS=1)
+    def test_silent_wav_chunk_is_skipped_without_shifting_the_file_clock(self):
+        with TemporaryDirectory() as directory:
+            workdir = Path(directory)
+            source = workdir / 'clip.wav'
+            with wave.open(str(source), 'wb') as audio:
+                audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                audio.writeframes(b'\0\0' * 16000 + b'\x01\0' * 8000)
+            [chunk] = CaptionAudioExtractor._wav_chunks(source, workdir)
+            self.assertEqual(chunk.offset_ms, 1000)
+            with wave.open(str(chunk.path), 'rb') as audio:
+                self.assertEqual(audio.getnframes(), 8000)
 
 
 class MediaInputTests(SimpleTestCase):
