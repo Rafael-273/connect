@@ -6,6 +6,7 @@
 
 {% block head %}
 <link rel="stylesheet" href="{% static 'org_media.css' %}">
+<link rel="stylesheet" href="{% static 'media_demand_controls.css' %}">
 <link rel="stylesheet" href="{% static 'delivery_review.css' %}?v=5">
 {% include 'member/media_planning/partials/delivery_format_styles.html' %}
 <style id="demands-hub-styles">
@@ -24,26 +25,6 @@
     .action-btn-edit { background: rgba(201, 9, 5, .06); color: #C90905; border: 1px solid rgba(201, 9, 5, .15); }
     .action-btn:hover { opacity: .85; }
 
-    .media-btn-primary {
-        display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
-        padding: 0.625rem 1.25rem; border-radius: 0.875rem;
-        font-size: 0.875rem; font-weight: 700; color: #fff;
-        background: #C90905; border: none;
-        transition: opacity 0.2s ease;
-    }
-    .media-btn-primary:hover { opacity: 0.9; }
-    .media-btn-primary.sm { padding: 0.5rem 0.875rem; font-size: 0.8125rem; border-radius: 0.75rem; }
-
-    .media-btn-secondary {
-        display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
-        padding: 0.625rem 1rem; border-radius: 0.875rem;
-        font-size: 0.875rem; font-weight: 600; color: #374151;
-        background: #fff; border: 2px solid #E5E7EB;
-        transition: all 0.2s ease;
-    }
-    .media-btn-secondary:hover { border-color: rgba(var(--media-rgb), 0.35); background: rgba(var(--media-rgb), 0.03); }
-    .media-btn-secondary.sm { padding: 0.5rem 0.875rem; font-size: 0.8125rem; border-radius: 0.75rem; }
-
     .media-btn-icon {
         width: 2.5rem; height: 2.5rem; border-radius: 0.75rem;
         display: inline-flex; align-items: center; justify-content: center;
@@ -51,45 +32,6 @@
         background: #fff; transition: all 0.2s ease;
     }
     .media-btn-icon:hover { background: rgba(var(--media-rgb), 0.06); }
-
-    .media-chip {
-        white-space: nowrap; padding: 0.4375rem 0.875rem;
-        border-radius: 9999px; font-size: 0.75rem; font-weight: 700;
-        border: 1px solid #d1d5db; color: #6B7280; background: #fff;
-        transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
-    }
-    .media-chip:hover:not(.active) {
-        border-color: rgba(201, 9, 5, 0.35);
-        color: #C90905;
-    }
-    .media-chip.active {
-        border-color: #C90905;
-        background: #C90905; color: #fff;
-    }
-
-    .media-search-input {
-        width: 100%; padding: 0.625rem 1rem;
-        border: 2px solid #E5E7EB; border-radius: 0.75rem;
-        background: #fff; font-size: 0.875rem; color: #111827;
-        transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    .media-search-input:focus {
-        outline: none;
-        border-color: var(--media-color);
-        box-shadow: 0 0 0 3px rgba(var(--media-rgb), 0.12);
-    }
-    .media-search-input::placeholder { color: #9CA3AF; }
-
-    .media-select {
-        width: 100%; padding: 0.625rem 0.875rem;
-        border: 2px solid #E5E7EB; border-radius: 0.75rem;
-        background: #fff; font-size: 0.875rem; color: #374151;
-        transition: border-color 0.2s ease;
-    }
-    .media-select:focus {
-        outline: none; border-color: var(--media-color);
-        box-shadow: 0 0 0 3px rgba(var(--media-rgb), 0.12);
-    }
 
     .media-field-input, .media-field-select {
         width: 100%; padding: 0.6875rem 0.875rem;
@@ -178,12 +120,6 @@
         width: 1.75rem; height: 1.75rem;
         display: flex; align-items: center; justify-content: center;
     }
-    .type-icon-box {
-        width: 2.75rem; height: 2.75rem; border-radius: 0.75rem;
-        display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        background: rgba(var(--media-rgb), 0.12); color: #8C0910; font-size: 1rem;
-    }
-    .type-icon-box-sm { width: 2.25rem; height: 2.25rem; border-radius: 0.625rem; font-size: 0.875rem; }
 
     /* Menu de ações (três pontinhos) */
     .demands-kebab-btn {
@@ -712,15 +648,8 @@
     .sidebar-item:hover .sidebar-kind-tag-event { color: #6d28d9; background: #ede9fe; }
 
     .phase-label { font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9CA3AF; }
-    .content-card { border: 2px solid rgba(var(--media-rgb), 0.1); border-radius: 1rem; background: #fff; }
     .task-row { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #F3F4F6; }
     .task-row:last-child { border-bottom: none; }
-    .badge-pending { background: #F3F4F6; color: #374151; }
-    .badge-in_progress { background: #DBEAFE; color: #1D4ED8; }
-    .badge-review { background: #FEF3C7; color: #92400E; }
-    .badge-approved { background: #D1FAE5; color: #065F46; }
-    .badge-scheduled { background: #EDE9FE; color: #8C0910; }
-    .badge-published { background: #ECFDF5; color: #047857; }
     .progress-bar-bg { background: rgba(var(--media-rgb),0.12); border-radius: 9999px; height: 6px; overflow: hidden; }
     .progress-bar-fill { background: #C90905; height: 100%; border-radius: 9999px; }
     .progress-bar-fill.done { background: #10B981; }
@@ -1916,6 +1845,7 @@
                     contentType: editTrigger.getAttribute('data-content-type'),
                     description: editTrigger.getAttribute('data-description'),
                     dueDate: editTrigger.getAttribute('data-due-date'),
+                    publicationDate: editTrigger.getAttribute('data-publication-date'),
                     assignments: editTrigger.getAttribute('data-assignments'),
                     subTeam: editTrigger.getAttribute('data-sub-team'),
                 });
@@ -2261,6 +2191,8 @@
         if (desc) desc.value = data.description || '';
         var dueDate = form.querySelector('[name="edit-due_date"]');
         if (dueDate) dueDate.value = data.dueDate || '';
+        var suggestedDate = form.querySelector('[name="edit-publication_date"]');
+        if (suggestedDate) suggestedDate.value = data.publicationDate || '';
         var teamSelect = form.querySelector('[data-demand-team]');
         if (teamSelect) teamSelect.value = data.subTeam || '';
         var typeSelect = document.getElementById('id_edit-content_type');
@@ -2284,6 +2216,7 @@
             contentType: btn.getAttribute('data-content-type'),
             description: btn.getAttribute('data-description'),
             dueDate: btn.getAttribute('data-due-date'),
+            publicationDate: btn.getAttribute('data-publication-date'),
             assignments: btn.getAttribute('data-assignments'),
             subTeam: btn.getAttribute('data-sub-team'),
         });
@@ -2339,6 +2272,7 @@
         form.querySelector('[name="due_date_time"]').value = dueDate && dueDate.length >= 16 ? dueDate.slice(11, 16) : '';
         form.querySelector('[name="status"]').value = btn.getAttribute('data-status') || 'pending';
         configureTaskDeliveryFields(form, btn);
+        form.elements.publicity_delivery.value = btn.dataset.publicityDelivery || '1';
         form.querySelector('[name="next"]').value = window.location.pathname + window.location.search;
         document.getElementById('demands-modal-task-edit-title').textContent = 'Editar etapa';
         document.getElementById('demand-task-edit-submit').innerHTML = '<i class="fas fa-check"></i> Salvar etapa';
@@ -2359,6 +2293,7 @@
         form.querySelector('[name="due_date_time"]').value = '';
         form.querySelector('[name="status"]').value = 'pending';
         configureTaskDeliveryFields(form, null);
+        form.elements.publicity_delivery.value = '1';
         form.querySelector('[name="next"]').value = window.location.pathname + window.location.search;
         document.getElementById('demands-modal-task-edit-title').textContent = 'Adicionar nova etapa';
         document.getElementById('demand-task-edit-submit').innerHTML = '<i class="fas fa-plus"></i> Criar etapa';

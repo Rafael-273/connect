@@ -1,3 +1,4 @@
+from website.views.media_planning import publicity
 from website.views.schedule_assistant import (MediaSecretariatHome, MediaScheduleList, MediaScheduleDelete, ScheduleAssistantStart, ScheduleAssistantPage, ScheduleAssistantAPI)
 from website.views.media_team_configuration import MediaTeamDefaultEdit, MediaTeamServiceEdit, MediaTeamExperienceEdit
 from website.views.media_planning.delivery_review import MediaDeliveryReviewView
@@ -316,6 +317,15 @@ from .views.youtube_audio import YouTubeAudioView
 from .views.audio_catalog import AudioCatalogImportView, AudioCatalogSearchView
 
 urlpatterns = [
+    path('media/secretaria/divulgacao/', publicity.PublicityPlanningView.as_view(), name='media_publicity_planning'),
+    path('media/secretaria/divulgacao/demandas/<int:pk>/', publicity.PublicityDemandView.as_view(), name='media_publicity_demand'),
+    path('media/secretaria/divulgacao/calendario/', publicity.PublicityCalendarView.as_view(), name='media_publicity_calendar'),
+    path('media/secretaria/divulgacao/calendario/dados/', publicity.PublicityCalendarDataView.as_view(), name='media_publicity_calendar_data'),
+    path('media/secretaria/divulgacao/alertas/', publicity.PublicityWarningsView.as_view(), name='media_publicity_warnings'),
+    path('media/secretaria/divulgacao/publicacoes/nova/', publicity.PublicityPublicationCreateView.as_view(), name='media_publicity_publication_create'),
+    path('media/secretaria/divulgacao/publicacoes/<int:pk>/', publicity.PublicityPublicationView.as_view(), name='media_publicity_publication'),
+    path('media/secretaria/divulgacao/publicacoes/<int:pk>/arquivo/', publicity.PublicityFileView.as_view(), name='media_publicity_file'),
+    path('media/secretaria/divulgacao/formatos/<int:pk>/decisao/', publicity.PublicityFormatReviewView.as_view(), name='media_publicity_format_review'),
     path('media/secretaria/trafego-pago/', include('website.views.paid_traffic')),
     path('media/secretaria/', MediaSecretariatHome.as_view(), name='media_secretariat'),
     path('media/secretaria/escalas/', MediaScheduleList.as_view(), name='media_schedule_list'),
@@ -835,6 +845,7 @@ urlpatterns = [
     path('media/entregas/requisitos/<int:pk>/', MediaDeliveryActionView.as_view(), name='media_delivery_action'),
     path('media/entregas/requisitos/<int:pk>/projetos/', MediaDeliveryProjectsView.as_view(), name='media_delivery_projects'),
     path('media/entregas/<int:pk>/arquivo/', MediaDeliveryFileView.as_view(), name='media_delivery_file'),
+    path('media/planejamento/entregas/<int:pk>/arquivo/', publicity.PublicityDeliveryFileView.as_view(), name='media_publicity_delivery_file'),
     path('media/meu-trabalho/', MediaMyWorkView.as_view(), name='media_my_work'),
     path('media/meu-trabalho/<int:pk>/', MediaMyWorkDetailView.as_view(), name='media_my_work_detail'),
     path('media/meu-trabalho/<int:pk>/status/', MediaMyWorkStatusView.as_view(), name='media_my_work_status'),

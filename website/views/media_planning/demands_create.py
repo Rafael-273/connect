@@ -113,7 +113,6 @@ class MediaDemandQuickCreateView(MediaMemberRequiredMixin, View):
                 content.priority = 'medium'
                 content.event = event
                 content.responsible = None
-                content.publication_date = None
                 content.save()
                 sync_content_assignments(content, assignments)
         except ValidationError as exc:

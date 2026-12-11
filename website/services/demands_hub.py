@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import unicodedata
 from collections import OrderedDict
 
 from django.core.exceptions import ValidationError
@@ -47,25 +48,25 @@ DEMAND_QUICK_TYPES = [
         'value': 'artwork', 'label': 'Design', 'emoji': '🎨', 'group': 'technical',
         'hint': 'Posts, stories, carrosséis, banners e artes',
         'due_label': 'Prazo de produção', 'pub_label': 'Publicação',
-        'default_roles': ['Designer', 'Publicador'],
+        'default_roles': ['Designer'],
     },
     {
         'value': 'video', 'label': 'Vídeo', 'emoji': '🎥', 'group': 'technical',
         'hint': 'Vídeos, reels, cortes e devocionais',
         'due_label': 'Prazo de edição', 'pub_label': 'Publicação',
-        'default_roles': ['Filmmaker', 'Editor', 'Publicador'],
+        'default_roles': ['Filmmaker', 'Editor'],
     },
     {
         'value': 'photography', 'label': 'Fotografia', 'emoji': '📷', 'group': 'technical',
         'hint': 'Cobertura e registros',
         'due_label': 'Cobertura até', 'pub_label': 'Entrega das fotos',
-        'default_roles': ['Fotógrafo', 'Editor', 'Publicador'],
+        'default_roles': ['Fotógrafo', 'Editor'],
     },
     {
         'value': 'livestream', 'label': 'Transmissão', 'emoji': '📡', 'group': 'technical',
         'hint': 'Lives e transmissões',
         'due_label': 'Preparação técnica', 'pub_label': 'Data da transmissão',
-        'default_roles': ['Operador', 'Editor', 'Publicador'],
+        'default_roles': ['Operador', 'Editor'],
     },
     {
         'value': 'announcement', 'label': 'Comunicado', 'emoji': '📢', 'group': 'technical',
@@ -93,7 +94,6 @@ DEMAND_QUICK_TYPES = [
 ASSIGNMENT_ROLE_PRESETS = [
     'Filmmaker',
     'Editor',
-    'Publicador',
     'Designer',
     'Fotógrafo',
     'Operador',
@@ -105,10 +105,19 @@ DEMAND_QUICK_TYPE_CHOICES = [(t['value'], t['label']) for t in DEMAND_QUICK_TYPE
 DEMAND_TYPES_TECHNICAL = [t for t in DEMAND_QUICK_TYPES if t['group'] == 'technical']
 DEMAND_TYPES_ORGANIZATIONAL = [t for t in DEMAND_QUICK_TYPES if t['group'] == 'organizational']
 
+LEGACY_PUBLICITY_ROLES = {'revisao', 'revisor', 'revisora', 'publicacao', 'publicador', 'publicadora'}
+
+
+def is_legacy_publicity_role(value):
+    normalized = unicodedata.normalize('NFKD', (value or '').casefold()).encode('ascii', 'ignore').decode().strip()
+    return normalized in LEGACY_PUBLICITY_ROLES
+
+
 for _t in DEMAND_QUICK_TYPES:
     _meta = CONTENT_TYPE_META.get(_t['value'], {})
     _t.setdefault('icon', _meta.get('icon', 'file'))
     _t.setdefault('default_roles', ['Responsável'])
+    _t['default_roles'] = [role for role in _t['default_roles'] if not is_legacy_publicity_role(role)]
 
 # Tipos granulares ainda existentes no banco → categoria resumida do hub
 LEGACY_CONTENT_TYPE_ALIASES = {
@@ -136,7 +145,10 @@ def get_demand_type_meta(content_type):
 
 
 def get_demand_type_roles_map():
-    roles = {t['value']: t.get('default_roles', ['Responsável']) for t in DEMAND_QUICK_TYPES}
+    roles = {
+        t['value']: [role for role in t.get('default_roles', ['Responsável']) if not is_legacy_publicity_role(role)]
+        for t in DEMAND_QUICK_TYPES
+    }
     for legacy, quick in LEGACY_CONTENT_TYPE_ALIASES.items():
         roles.setdefault(legacy, roles.get(quick, ['Responsável']))
     return roles
@@ -404,7 +416,7 @@ def sync_content_assignments(content, assignments):
 
 def build_template_item_assignment_rows(item):
     """Linhas iniciais para etapas de uma demanda padrão."""
-    steps = list(item.steps.order_by('sort_order', 'pk'))
+    steps = [step for step in item.steps.order_by('sort_order', 'pk') if not is_legacy_publicity_role(step.title)]
     if steps:
         rows = []
         for step in steps:
@@ -754,6 +766,8 @@ def build_event_detail(event_pk):
         .order_by('due_date', 'publication_date', 'title')
     )
     attach_assignment_warnings(contents)
+    from website.services.media_publicity import attach_publication_summaries
+    attach_publication_summaries(contents)
     total = len(contents)
     done = sum(1 for c in contents if c.status in DONE_STATUSES)
     in_progress = sum(1 for c in contents if c.status == 'in_progress')
@@ -792,6 +806,8 @@ def build_free_detail(content_pk):
         'comments__author__member',
     ).get(pk=content_pk)
     attach_assignment_warnings([content])
+    from website.services.media_publicity import attach_publication_summaries
+    attach_publication_summaries([content])
     content.type_meta = content_type_meta(content.content_type)
     content.responsible_name = _person_name(content.responsible)
     content.assignment_rows = build_assignment_rows(content)

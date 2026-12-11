@@ -1,0 +1,70 @@
+{% extends "member/media_planning/publicity/base.html" %}
+{% block publicity_content %}
+{% include 'member/media_planning/publicity/filters.html' %}
+<section class="publicity-workspace">
+    {% if page_obj %}
+    <div class="publicity-list">
+        {% for content in page_obj %}
+        <a class="publicity-demand-card" data-open-demand href="{% url 'media_publicity_demand' content.pk %}" aria-label="Abrir planejamento de {{ content.title }}">
+            <div class="publicity-demand-heading">
+                <span class="type-icon-box type-icon-box-sm"><i class="fas fa-{{ content.type_meta.icon|default:'file' }}" aria-hidden="true"></i></span>
+                <div class="publicity-demand-title">
+                    <h2>{{ content.title }}</h2>
+                    <p>{{ content.get_content_type_display }}{% if content.event_id %} · {{ content.event.title }}{% endif %}</p>
+                </div>
+            </div>
+            <div class="publicity-demand-status">
+                <span class="publicity-status-pill publicity-status-production badge-{{ content.status }}">{{ content.get_status_display }}</span>
+                <span class="publicity-status-pill publicity-status-planning {% if content.planning_status == 'planned' %}badge-approved{% elif content.planning_status == 'skipped' %}badge-pending{% else %}badge-review{% endif %}">{{ content.planning_label }}</span>
+            </div>
+            <i class="fas fa-chevron-right publicity-demand-arrow" aria-hidden="true"></i>
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="publicity-empty">
+        <div><i class="fas fa-inbox" aria-hidden="true"></i></div>
+        <p>Nenhuma demanda encontrada para o planejamento</p>
+        <small>Tente ajustar os filtros.</small>
+    </div>
+    {% endif %}
+    {% if page_obj.has_other_pages %}
+    <nav class="publicity-pagination" aria-label="Paginação das demandas">
+        {% if page_obj.has_previous %}
+        <a href="?{{ pagination_query }}{% if pagination_query %}&{% endif %}page={{ page_obj.previous_page_number }}" aria-label="Página anterior"><i class="fas fa-chevron-left" aria-hidden="true"></i><span>Anterior</span></a>
+        {% else %}
+        <span class="publicity-pagination-disabled" aria-disabled="true"><i class="fas fa-chevron-left" aria-hidden="true"></i><span>Anterior</span></span>
+        {% endif %}
+        <span class="publicity-pagination-current" aria-current="page">{{ page_obj.number }} <span>de {{ page_obj.paginator.num_pages }}</span></span>
+        {% if page_obj.has_next %}
+        <a href="?{{ pagination_query }}{% if pagination_query %}&{% endif %}page={{ page_obj.next_page_number }}" aria-label="Próxima página"><span>Próxima</span><i class="fas fa-chevron-right" aria-hidden="true"></i></a>
+        {% else %}
+        <span class="publicity-pagination-disabled" aria-disabled="true"><span>Próxima</span><i class="fas fa-chevron-right" aria-hidden="true"></i></span>
+        {% endif %}
+    </nav>
+    {% endif %}
+</section>
+<dialog class="publicity-demand-dialog" aria-labelledby="publicity-demand-dialog-title" data-demand-dialog>
+    <div class="publicity-demand-dialog-header">
+        <div class="flex items-center gap-3">
+            <span class="type-icon-box type-icon-box-sm"><i class="fas fa-clipboard-list" data-demand-type-icon aria-hidden="true"></i></span>
+            <div class="publicity-demand-heading-content"><h2 id="publicity-demand-dialog-title" data-demand-title>Selecione uma demanda</h2><div data-demand-summary aria-live="polite"></div></div>
+        </div>
+        <div class="publicity-demand-header-actions">
+            <div data-demand-menu></div>
+            <button type="button" class="publicity-demand-close" data-close-demand aria-label="Fechar detalhes"><i class="fas fa-times" aria-hidden="true"></i></button>
+        </div>
+    </div>
+    <div class="publicity-demand-scroll" data-demand-body aria-live="polite"></div>
+</dialog>
+<dialog class="publicity-confirm-dialog" data-confirm-dialog aria-labelledby="publicity-confirm-title">
+    <div class="publicity-confirm-icon"><i class="fas fa-check" aria-hidden="true"></i></div>
+    <h2 id="publicity-confirm-title" data-confirm-title>Confirmar publicação</h2>
+    <p data-confirm-message>Esta publicação já foi realizada?</p>
+    <div class="publicity-confirm-actions">
+        <button type="button" class="media-btn-secondary sm" data-confirm-cancel>Voltar</button>
+        <button type="button" class="media-btn-primary sm" data-confirm-accept>Sim, foi publicada</button>
+    </div>
+</dialog>
+{% include 'member/media_planning/publicity/dialog.html' %}
+{% endblock %}

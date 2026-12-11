@@ -37,6 +37,7 @@ class MediaDeliveryRequirement(BaseModel):
     task = models.ForeignKey('MediaTask', on_delete=models.CASCADE, related_name='delivery_requirements')
     format = models.SlugField(max_length=40)
     label = models.CharField(max_length=100)
+    publicity_not_required = models.BooleanField(default=False)
     required = models.BooleanField(default=True)
     active = models.BooleanField(default=True)
     metadata = models.JSONField(default=dict, blank=True)

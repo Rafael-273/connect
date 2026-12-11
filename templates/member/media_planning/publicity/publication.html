@@ -1,0 +1,90 @@
+{% load tz %}
+{% timezone "America/Sao_Paulo" %}
+<div class="publicity-publication-detail">
+    <div class="publicity-publication-grid">
+    {% if delivery %}
+    <div class="publicity-publication-media">
+        {% url 'media_publicity_file' publication.pk as file_url %}
+        {% if delivery.asset.mime_type in 'image/png,image/jpeg,image/gif,image/webp' %}
+        <img class="publicity-preview" src="{{ file_url }}?preview=1" alt="Material aprovado para {{ publication.requirement.label }}">
+        {% elif delivery.asset.mime_type in 'video/mp4,video/webm,video/quicktime' %}
+        <video class="publicity-preview" controls preload="none" src="{{ file_url }}?preview=1"></video>
+        {% endif %}
+        <a href="{{ file_url }}" class="media-btn-secondary sm"><i class="fas fa-download" aria-hidden="true"></i> Baixar arquivo</a>
+    </div>
+    {% endif %}
+    <div class="publicity-publication-info">
+    <div class="publicity-publication-heading">
+        <span class="publicity-publication-status" style="color:{{ publication.status_color }}">{{ publication.status_label }}{% if publication.display_status == 'overdue' and not delivery %} · Aguardando material{% endif %}</span>
+        <h3 class="font-black text-lg">{{ publication.requirement.task.content.title }}</h3>
+        <p class="text-sm text-gray-600">{{ publication.get_channel_display }} · {{ publication.requirement.label }} · {{ publication.requirement.task.title }}</p>
+        <dl class="publicity-publication-meta"><div><dt>Data planejada</dt><dd>{{ publication.local_schedule|date:"d/m/Y · H:i" }}</dd></div><div><dt>Responsável</dt><dd>{{ publication.responsible.member.name|default:publication.responsible }}</dd></div></dl>
+        {% if publication.confirmed_at %}
+        <p class="text-sm text-gray-600">Confirmada em {{ publication.confirmed_at|date:"d/m/Y H:i" }} por {{ publication.confirmed_by.member.name|default:publication.confirmed_by }}</p>
+        {% endif %}
+        {% if publication.original_scheduled_at != publication.scheduled_at %}
+        <p class="text-xs text-gray-600">Planejamento inicial em {{ publication.original_scheduled_at|date:"d/m/Y H:i" }}</p>
+        {% endif %}
+    </div>
+    {% if publication.caption %}
+    <div class="publicity-publication-caption">
+        <h4 class="font-bold text-sm">Legenda</h4>
+        <p class="text-sm mt-1 break-words whitespace-pre-wrap" data-caption>{{ publication.caption }}</p>
+        <button type="button" data-copy-caption class="media-btn-secondary sm mt-2">Copiar legenda</button>
+    </div>
+    {% endif %}
+    {% if publication.notes %}<p class="text-sm break-words"><strong>Observações</strong> · {{ publication.notes|linebreaksbr }}</p>{% endif %}
+    </div>
+    </div>
+    {% url 'media_publicity_publication' publication.pk as action_url %}
+    {% if not publication.confirmed_at and not publication.cancelled_at %}
+    <div class="flex flex-wrap gap-2">
+        {% if delivery %}
+        <form data-publication-form method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="revision" value="{{ publication.revision }}">
+            <button name="action" value="confirmed" class="media-btn-primary sm">Marcar como publicada</button>
+        </form>
+        {% endif %}
+        <form data-publication-form method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="revision" value="{{ publication.revision }}">
+            <button name="action" value="cancelled" class="media-btn-secondary sm">Cancelar publicação</button>
+        </form>
+    </div>
+    <details data-edit-publication>
+        <summary class="text-sm font-bold text-red-700 cursor-pointer">Editar ou reagendar</summary>
+        <form class="mt-3 space-y-3" data-publication-form data-schedule-form data-requirement="{{ publication.requirement_id }}" data-publication="{{ publication.pk }}" data-deadline="{{ deadline }}" method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="revision" value="{{ publication.revision }}">
+            <input type="hidden" name="action" value="edited">
+            <div class="grid gap-3 sm:grid-cols-2">{% for field in form %}<div>{{ field.label_tag }}{{ field }}</div>{% endfor %}</div>
+            <div class="publicity-picker-guidance" hidden><span data-publication-deadline></span><span data-schedule-suggestion></span></div>
+            <ul class="text-sm text-amber-900 bg-amber-50 rounded-xl space-y-1" data-warnings aria-live="polite" hidden></ul>
+            <button type="button" data-pick-date class="media-btn-secondary sm">Selecionar horário no calendário</button>
+            <button class="media-btn-primary sm">Salvar alterações</button>
+        </form>
+    </details>
+    {% elif can_correct and publication.confirmed_at %}
+    <form data-publication-form method="post" action="{{ action_url }}">
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ publication.revision }}">
+        <button name="action" value="reopened" class="media-btn-secondary sm">Corrigir confirmação</button>
+    </form>
+    {% endif %}
+    <details class="border-t border-gray-100 pt-2">
+        <summary class="text-sm font-bold cursor-pointer">Histórico</summary>
+        <ul class="mt-2 space-y-2">
+            {% for change in changes %}
+            <li class="text-sm">
+                <strong>{{ change.get_action_display }}</strong> · {{ change.actor.member.name|default:change.actor }} · {{ change.changed_at|date:"d/m/Y H:i" }}
+                {% if change.previous_schedule %}<p class="text-xs text-gray-600">Horário anterior {{ change.previous_schedule|date:"d/m/Y H:i" }}{% endif %}
+                {% if change.next_schedule %} · Horário planejado {{ change.next_schedule|date:"d/m/Y H:i" }}{% endif %}
+                {% if change.previous_schedule %}</p>{% endif %}
+                {% if change.previous_responsible %}<p class="text-xs text-gray-600">Responsável anterior {{ change.previous_responsible }} · Novo responsável {{ change.next_responsible }}</p>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </details>
+</div>
+{% endtimezone %}

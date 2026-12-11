@@ -1,8 +1,17 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.db.models import Q
 from django.shortcuts import redirect
 
 from ..models.ministry_membership import MinistryMembership
+
+
+def is_worship_member(member):
+    return bool(member) and MinistryMembership.objects.filter(
+        Q(ministry__code='louvor') | Q(ministry__name__iexact='Louvor'),
+        member=member, ministry__is_active=True, ministry__deleted__isnull=True,
+        is_active=True, deleted__isnull=True,
+    ).exists()
 
 
 class StaffRequiredMixin(UserPassesTestMixin):
@@ -140,12 +149,7 @@ class MinistrationContextMixin:
         ).exists()
 
     def get_worship_status(self, member):
-        return MinistryMembership.objects.filter(
-            member=member,
-            ministry__code='louvor',
-            ministry__is_active=True,
-            is_active=True,
-        ).exists()
+        return is_worship_member(member)
 
 
 class WorshipMemberRequiredMixin(MemberRequiredMixin):
@@ -156,12 +160,7 @@ class WorshipMemberRequiredMixin(MemberRequiredMixin):
             return super().dispatch(request, *args, **kwargs)
 
         member = getattr(request.user, 'member', None)
-        allowed = member and MinistryMembership.objects.filter(
-            member=member,
-            ministry__code='louvor',
-            ministry__is_active=True,
-            is_active=True,
-        ).exists()
+        allowed = is_worship_member(member)
         if not allowed:
             messages.error(request, 'Acesso exclusivo ao Ministério de Louvor.')
             return redirect('member_dashboard')

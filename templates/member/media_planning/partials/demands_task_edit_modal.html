@@ -27,6 +27,13 @@
                 <p class="text-xs text-gray-500">Selecione os formatos necessários para esta etapa.</p>
                 <input type="text" name="delivery_other_format" class="media-field-input mt-2" maxlength="100" placeholder="Nome do formato Outro" aria-label="Nome do formato Outro" hidden>
             </fieldset>
+            <div class="modal-section">
+                <label class="modal-field-label" for="task-edit-publicity">Disponibilidade para divulgação</label>
+                <select id="task-edit-publicity" name="publicity_delivery" class="media-field-select">
+                    <option value="1">Entregas finais para divulgação</option>
+                    <option value="0">Entregas internas de produção</option>
+                </select>
+            </div>
             <div class="demands-modal-footer"><button type="button" class="media-btn-secondary sm flex-1 justify-center" data-close-modal>Cancelar</button><button id="demand-task-edit-submit" type="submit" class="media-btn-primary sm flex-1 justify-center"><i class="fas fa-check"></i> Salvar etapa</button></div>
         </form>
     </div>

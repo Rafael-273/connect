@@ -1,0 +1,33 @@
+{% extends "member/media_planning/publicity/base.html" %}
+{% block publicity_content %}
+<section class="publicity-calendar-card">
+    <div class="publicity-calendar-body">
+    <div class="cal-calendar-toolbar">
+        <div class="cal-view-switcher" role="group" aria-label="Visualização do calendário">
+            <button type="button" class="cal-view-btn" data-publicity-view="timeGridWeek" aria-pressed="false">Semana</button>
+            <button type="button" class="cal-view-btn" data-publicity-view="dayGridMonth" aria-pressed="false">Mês</button>
+            <button type="button" class="cal-view-btn" data-publicity-view="timeGridDay" aria-pressed="false">Dia</button>
+            <button type="button" class="cal-view-btn" data-publicity-today>Hoje</button>
+        </div>
+        <div class="cal-month-nav">
+            <button type="button" class="cal-month-nav-btn" data-publicity-prev aria-label="Período anterior"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+            <h2 class="cal-month-title" data-publicity-title></h2>
+            <button type="button" class="cal-month-nav-btn" data-publicity-next aria-label="Próximo período"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+        </div>
+    </div>
+    <p class="mb-2 text-xs text-gray-500">Horário de Brasília.</p>
+    <p class="text-sm text-red-700" role="alert" data-calendar-error hidden></p>
+    <div class="publicity-calendar" data-main-calendar></div>
+    <noscript>Ative o JavaScript para usar o calendário.</noscript>
+    </div>
+    <div class="publicity-calendar-legend" aria-label="Legenda de status">
+        <span><i style="background:#B45309"></i>Aguardando material</span>
+        <span><i style="background:#1D4ED8"></i>Programada</span>
+        <span><i style="background:#C90905"></i>Atrasada</span>
+        <span><i style="background:#047857"></i>Publicada</span>
+        <span><i style="background:#6B7280"></i>Cancelada</span>
+    </div>
+</section>
+{% include 'member/media_planning/publicity/dialog.html' %}
+{% if selected_publication %}<span data-initial-publication="{% url 'media_publicity_publication' selected_publication %}" hidden></span>{% endif %}
+{% endblock %}

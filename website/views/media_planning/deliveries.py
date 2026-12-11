@@ -160,22 +160,30 @@ class MediaDeliveryFileView(DeliveryAccessMixin, View):
     def get(self, request, pk):
         delivery = get_object_or_404(MediaDelivery.objects.select_related('asset', 'requirement'), pk=pk, asset__ready=True)
         self.requirement(delivery.requirement_id)
-        preview = request.GET.get('preview') == '1' and delivery.asset.mime_type in {
-            'image/png', 'image/jpeg', 'image/gif', 'image/webp',
-            'video/mp4', 'video/webm', 'video/quicktime',
-        }
-        storage = delivery.asset.storage
-        if hasattr(storage, 'bucket_name'):
-            direct = service.S3DirectUpload(storage)
-            from django.utils.http import content_disposition_header
-            response = redirect(direct.client.generate_presigned_url('get_object', Params={
-                **direct.target(delivery.asset.file.name),
-                'ResponseContentDisposition': content_disposition_header(not preview, delivery.original_name),
-                'ResponseContentType': delivery.asset.mime_type,
-            }, ExpiresIn=300))
-        else:
-            response = FileResponse(storage.open(delivery.asset.file.name, 'rb'), as_attachment=not preview,
-                filename=delivery.original_name, content_type=delivery.asset.mime_type)
-        response['Cache-Control'] = 'private, no-store'
-        response['X-Content-Type-Options'] = 'nosniff'
-        return response
+        return delivery_file_response(delivery, preview=request.GET.get('preview') == '1')
+
+
+def delivery_file_response(delivery, *, preview=False):
+    preview = preview and delivery.asset.mime_type in {
+        'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+        'video/mp4', 'video/webm', 'video/quicktime',
+    }
+    storage = delivery.asset.storage
+    if hasattr(storage, 'bucket_name'):
+        direct = service.S3DirectUpload(storage)
+        from django.utils.http import content_disposition_header
+        response = redirect(direct.client.generate_presigned_url('get_object', Params={
+            **direct.target(delivery.asset.file.name),
+            'ResponseContentDisposition': content_disposition_header(not preview, delivery.original_name),
+            'ResponseContentType': delivery.asset.mime_type,
+        }, ExpiresIn=300))
+    else:
+        try:
+            stream = storage.open(delivery.asset.file.name, 'rb')
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        response = FileResponse(stream, as_attachment=not preview,
+            filename=delivery.original_name, content_type=delivery.asset.mime_type)
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response

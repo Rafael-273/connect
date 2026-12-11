@@ -1,0 +1,27 @@
+<dialog data-publication-dialog aria-labelledby="publicity-dialog-title">
+    <header class="flex justify-between gap-3 border-b border-gray-100 pb-3 mb-3">
+        <h2 id="publicity-dialog-title" class="font-black text-lg" data-dialog-title>Publicação</h2>
+        <button type="button" data-close-dialog class="media-btn-secondary sm" aria-label="Fechar"><i class="fas fa-times" aria-hidden="true"></i></button>
+    </header>
+    <p class="text-sm text-red-700" role="alert" data-dialog-error hidden></p>
+    <div class="publicity-dialog-layout">
+    <div data-publication-body></div>
+    {% if publication_form %}
+    <template data-create-publication>
+        <form data-publication-form action="{% url 'media_publicity_publication_create' %}" method="post">
+            {% csrf_token %}
+            <input type="hidden" name="request_id">
+            <input type="hidden" name="requirement">
+            <div class="space-y-3">{% for field in publication_form %}<div>{{ field.label_tag }}{{ field }}</div>{% endfor %}</div>
+            <div class="publicity-picker-guidance"><span data-publication-deadline></span><span data-schedule-suggestion></span></div>
+            <ul class="mt-3 text-sm text-amber-900 bg-amber-50 rounded-xl space-y-1" data-warnings aria-live="polite" hidden></ul>
+            <button class="media-btn-primary mt-3">Salvar publicação</button>
+        </form>
+    </template>
+    {% endif %}
+    <section data-picker-section class="content-card publicity-picker-panel" aria-label="Selecionar data e horário" hidden>
+        <div class="publicity-picker-heading"><span class="publicity-picker-icon"><i class="far fa-calendar-check" aria-hidden="true"></i></span><div><h3>Selecionar no calendário</h3><p>Escolha o dia e depois o horário da publicação.</p></div></div>
+        <div class="publicity-calendar" data-picker-calendar></div>
+    </section>
+    </div>
+</dialog>

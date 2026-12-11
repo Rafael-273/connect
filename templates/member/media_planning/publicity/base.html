@@ -1,0 +1,36 @@
+{% extends "member_base.html" %}
+{% load static tz %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'org_media.css' %}">
+<link rel="stylesheet" href="{% static 'media_demand_controls.css' %}">
+<link rel="stylesheet" href="{% static 'media_publicity.css' %}?v=23">
+{% if has_calendar %}
+<script defer src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+<script defer src="{% static 'media_publicity.js' %}?v=19"></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% timezone "America/Sao_Paulo" %}
+<div class="publicity min-h-screen bg-gray-50 pb-6" {% if has_calendar %}data-publicity data-calendar-url="{% url 'media_publicity_calendar_data' %}" data-warnings-url="{% url 'media_publicity_warnings' %}" data-today="{{ today }}"{% endif %}>
+    {% include 'parciais/messages.html' %}
+    {% url 'media_secretariat' as home_url %}
+    <div class="publicity-header">
+        {% include 'parciais/org_media_header.html' with back_url=back_url|default:home_url title=page_title subtitle='Secretaria da Mídia' %}
+        <nav class="publicity-header-nav" aria-label="Secretaria da Mídia">
+            <details class="publicity-view-menu">
+                <summary aria-label="Abrir opções de navegação">
+                    <span class="publicity-active-view"><i class="fas fa-{% if section == 'calendar' %}calendar{% else %}clipboard-list{% endif %}" aria-hidden="true"></i><span>{% if section == 'calendar' %}Calendário{% else %}Planejamento{% endif %}</span></span>
+                    <span class="publicity-view-toggle"><i class="fas fa-sliders-h" aria-hidden="true"></i></span>
+                </summary>
+                <div class="publicity-view-options">
+                    <a class="{% if section == 'planning' %}active{% endif %}" href="{% url 'media_publicity_planning' %}" {% if section == 'planning' %}aria-current="page"{% endif %}><i class="fas fa-clipboard-list" aria-hidden="true"></i><span>Planejamento</span></a>
+                    <a class="{% if section == 'calendar' %}active{% endif %}" href="{% url 'media_publicity_calendar' %}" {% if section == 'calendar' %}aria-current="page"{% endif %}><i class="fas fa-calendar" aria-hidden="true"></i><span>Calendário</span></a>
+                </div>
+            </details>
+        </nav>
+    </div>
+    <main class="px-4 sm:px-6 space-y-3 w-full">{% block publicity_content %}{% endblock %}</main>
+</div>
+{% endtimezone %}
+{% endblock %}

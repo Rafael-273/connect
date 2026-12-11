@@ -142,7 +142,7 @@ class MediaCalendarEventsAPIView(MediaMemberRequiredMixin, View):
         for field, kind, label, color in (
             ('start_date', 'start', 'Iniciar', '#64748B'),
             ('due_date', 'deadline', 'Prazo', '#DC2626'),
-            ('publication_date', 'publication', 'Publicar', '#10B981'),
+            ('publication_date', 'publication', 'Divulgação sugerida', '#10B981'),
         ):
             for content in contents.filter(**{field + '__gte': range_start, field + '__lt': range_end}):
                 scheduled_for = _brazil_datetime(getattr(content, field))

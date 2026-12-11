@@ -1,0 +1,25 @@
+{% load tz %}
+{% if content.publicity_eligible %}
+<section class="demand-fact-card">
+    <h3 class="phase-label">Divulgação</h3>
+    <p class="mt-1 text-xs text-gray-600">
+        {{ content.publicity_summary|length }} planejada{{ content.publicity_summary|length|pluralize }}
+        · {{ content.publicity_published }} realizada{{ content.publicity_published|pluralize }}
+        · {{ content.publicity_pending }} pendente{{ content.publicity_pending|pluralize }}
+        · {{ content.publicity_overdue }} atrasada{{ content.publicity_overdue|pluralize }}
+    </p>
+    {% if content.publicity_summary %}
+    <details class="mt-2">
+        <summary class="text-xs font-bold cursor-pointer">Ver datas e canais</summary>
+        <ul class="mt-1 divide-y divide-gray-100">
+            {% timezone "America/Sao_Paulo" %}
+            {% for publication in content.publicity_summary %}
+            <li class="py-1 text-xs text-gray-600">{{ publication.local_schedule|date:"d/m/Y H:i" }} · {{ publication.get_channel_display }} · {{ publication.requirement.label }} · {{ publication.status_label }}</li>
+            {% endfor %}
+            {% endtimezone %}
+        </ul>
+    </details>
+    {% endif %}
+    <a class="mt-2 inline-block text-xs font-bold text-red-700" href="{% url 'media_publicity_demand' content.pk %}">Abrir planejamento{% if content.publicity_request_count %} · {{ content.publicity_request_count }} solicitaç{{ content.publicity_request_count|pluralize:"ão,ões" }} de formato{% endif %}</a>
+</section>
+{% endif %}

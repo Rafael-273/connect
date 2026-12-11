@@ -1,4 +1,7 @@
 from website.services.schedule_visibility import member_visible_schedules
+from website.services.media_publicity_access import can_use_publicity
+from website.services.media_resource_access import accessible_media_resources, member_media_teams
+from website.services.paid_traffic.access import any_paid_access
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
@@ -84,6 +87,9 @@ class MemberDashboardView(MemberRequiredMixin, MinistrationContextMixin, View):
         member_schedules = self._get_current_schedules(member)
         media = media_ministry() if flags['is_media_leader'] else None
 
+        publicity_access = can_use_publicity(member.user)
+        teams = member_media_teams(member)
+        secretariat_only = not flags['is_media_leader'] and teams.filter(name__iexact='Secretaria').exists() and not teams.exclude(name__iexact='Secretaria').exists()
         return {
             'member': member,
             'can_consolidate': flags['can_consolidate'],
@@ -92,6 +98,10 @@ class MemberDashboardView(MemberRequiredMixin, MinistrationContextMixin, View):
             'is_media_member': flags['is_media_leader'],
             'is_media_leader': flags['is_media_leader'],
             'media_ministry_id': media.pk if media else None,
+            'can_use_publicity': publicity_access,
+            'media_secretariat_only': secretariat_only,
+            'can_view_media_resources': accessible_media_resources(member, manager=flags['is_media_leader']).exists(),
+            'show_paid_secretariat_shortcut': not publicity_access and any_paid_access(member.user),
             'is_boas_vindas_member': flags['is_boas_vindas'],
             'is_pastor': member.church_role == 'pastor',
             'is_moderacao_member': flags['is_moderacao'],

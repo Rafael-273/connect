@@ -44,6 +44,7 @@ class MediaTask(BaseModel):
         default='pending',
         verbose_name='Status',
     )
+    publicity_delivery = models.BooleanField(default=True, verbose_name='Entregas publicáveis')
     sort_order = models.PositiveSmallIntegerField(
         default=0,
         verbose_name='Ordem',

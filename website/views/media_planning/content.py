@@ -424,6 +424,7 @@ class MediaTaskCreateView(MediaLeaderRequiredMixin, View):
         if form.is_valid():
             task = form.save(commit=False)
             task.content = content
+            task.publicity_delivery = request.POST.get('publicity_delivery', '1') != '0'
             task.save()
             messages.success(request, f'Tarefa "{task.title}" criada!')
         else:
@@ -455,7 +456,10 @@ class MediaTaskUpdateView(MediaMemberRequiredMixin, View):
         if form.is_valid():
             try:
                 with transaction.atomic():
-                    task = form.save()
+                    task = form.save(commit=False)
+                    if request.POST.get('publicity_delivery') in ('0', '1'):
+                        task.publicity_delivery = request.POST['publicity_delivery'] == '1'
+                    task.save()
                     if request.POST.get('delivery_formats_present') == '1':
                         from website.services.content_deliveries import configure_requirements
                         configure_requirements(task, request.POST.getlist('delivery_formats'),

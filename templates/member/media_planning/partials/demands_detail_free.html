@@ -42,6 +42,7 @@
                             data-content-type="{{ content.content_type }}"
                             data-description="{{ content.description|default:'' }}"
                             data-due-date="{{ content.due_date|date:'Y-m-d\\TH:i'|default:'' }}"
+                            data-publication-date="{{ content.publicity_suggestion_input }}"
                             data-assignments='{{ content.assignments_json|default:"[]" }}'>
                         <i class="fas fa-edit"></i> Editar
                     </button>
@@ -146,6 +147,7 @@
             </form>
             </div>
             </div>
+            {% include 'member/media_planning/publicity/summary.html' %}
             {% if content.event %}<dl class="demand-fact-card"><dt>Evento relacionado</dt><dd><a href="{% url 'media_event_detail_page' content.event.pk %}" style="color:var(--media-color);">{{ content.event.title }}</a></dd></dl>{% endif %}
             {% if content.attachments.all %}
             <section class="demand-fact-card"><p class="phase-label">Entregas e arquivos</p><div class="mt-2 space-y-2">{% for attachment in content.attachments.all %}<a href="{{ attachment.file.url }}" target="_blank" rel="noopener" class="block text-xs font-semibold text-gray-600 hover:text-red-700 truncate"><i class="fas fa-paperclip mr-1 text-gray-400"></i>{{ attachment.name }}</a>{% endfor %}</div></section>

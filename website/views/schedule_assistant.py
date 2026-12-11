@@ -18,13 +18,13 @@ from django.views import View
 
 from website.models import MonthlySchedule, ScheduleAssistantState
 from website.services.ministry_organization import media_ministry
+from website.services.media_publicity_access import SCHEDULES, can_use_publicity
 from website.services.schedule_agenda import MONTHS
 from website.services.schedule_assistant import (
     PlanningConflict, ensure_regular_occurrences, mutate, period_from_input,
     serialize, start_draft,
 )
 from website.services.paid_traffic.access import allowed, any_paid_access
-from website.services.schedule_visibility import can_manage_media_schedules
 
 
 class MediaSecretariatMixin(LoginRequiredMixin):
@@ -34,7 +34,7 @@ class MediaSecretariatMixin(LoginRequiredMixin):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
         self.ministry = media_ministry()
-        if not self.ministry or not can_manage_media_schedules(request.user, self.ministry):
+        if not self.ministry or not can_use_publicity(request.user, SCHEDULES):
             raise PermissionDenied
         return super().dispatch(request, *args, **kwargs)
 
@@ -61,13 +61,14 @@ class MediaSecretariatHome(LoginRequiredMixin, View):
 
     def get(self, request):
         ministry = media_ministry()
-        schedules = bool(ministry and can_manage_media_schedules(request.user, ministry))
+        schedules = bool(ministry and can_use_publicity(request.user, SCHEDULES))
         paid_traffic = any_paid_access(request.user)
-        if not (schedules or paid_traffic):
+        publicity = can_use_publicity(request.user)
+        if not (schedules or paid_traffic or publicity):
             raise PermissionDenied
         return render(request, 'member/schedule_assistant/secretariat.html', {
             'ministry': ministry, 'can_manage_schedules': schedules, 'can_access_paid_traffic': paid_traffic,
-            'can_view_paid_campaigns': allowed(request.user),
+            'can_view_paid_campaigns': allowed(request.user), 'can_use_publicity': publicity,
         })
 
 

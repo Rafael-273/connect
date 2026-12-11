@@ -23,6 +23,7 @@ from ...models.media_organization import (
 )
 from ...utils.media_vault import decrypt_secret, encrypt_secret
 from website.services.ministry_organization import media_teams, scoped_roles
+from website.services.media_resource_access import accessible_media_resources
 from website.views import ministry_organization as ministry_org
 from .mixins import MediaLeaderRequiredMixin, MediaMemberRequiredMixin, _get_media_membership, _is_media_org_admin
 from ..mixins import MemberRequiredMixin
@@ -216,19 +217,7 @@ class MediaResourceAccessMixin(MemberRequiredMixin):
         }
 
     def accessible_resources(self):
-        resources = MediaResource.objects.all()
-        if self.is_media_leader:
-            return resources
-        return resources.filter(
-            Q(access_teams__leader=self.member) | Q(
-                access_teams__memberships__member=self.member,
-                access_teams__memberships__is_active=True,
-                access_teams__memberships__deleted__isnull=True,
-            ),
-            access_teams__is_active=True,
-            access_teams__deleted__isnull=True,
-            access_teams__ministry_id=self.media_membership.ministry_id,
-        ).distinct()
+        return accessible_media_resources(self.member, manager=self.is_media_leader)
 
 
 class MediaResourceListView(MediaResourceAccessMixin, View):

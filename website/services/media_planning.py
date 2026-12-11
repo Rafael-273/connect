@@ -1,6 +1,7 @@
 """Serviços auxiliares do módulo de planejamento de mídia."""
 
 import datetime
+import unicodedata
 
 from django.utils import timezone
 from django.db import transaction
@@ -21,6 +22,16 @@ def offset_to_datetime(event_date, offset_days):
         raise ValidationError('O prazo relativo ultrapassa o intervalo de datas válido. Revise o template.')
     naive = datetime.datetime.combine(target_date, datetime.time(hour=12, minute=0))
     return timezone.make_aware(naive) if timezone.is_naive(naive) else naive
+
+
+LEGACY_PUBLICITY_STEPS = {'revisao', 'revisor', 'revisora', 'publicacao', 'publicador', 'publicadora'}
+
+
+def _production_steps(item):
+    for step in item.steps.all():
+        title = unicodedata.normalize('NFKD', step.title.casefold()).encode('ascii', 'ignore').decode().strip()
+        if title not in LEGACY_PUBLICITY_STEPS:
+            yield step
 
 
 @transaction.atomic
@@ -48,7 +59,7 @@ def apply_template_to_event(event, template_items, month_plan=None):
             continue
         if item.default_sub_team_id and not media_teams().filter(pk=item.default_sub_team_id, is_active=True).exists():
             raise ValidationError('A equipe sugerida deve ser uma equipe ativa do ministério de mídia.')
-        steps = list(item.steps.order_by('sort_order', 'pk'))
+        steps = list(_production_steps(item))
         has_steps = bool(steps)
         content = MediaContent(
             title=item.title,
@@ -61,15 +72,15 @@ def apply_template_to_event(event, template_items, month_plan=None):
             requires_recording=item.requires_recording,
             requires_editing=item.requires_editing,
             publication_channel=item.publication_channel if not has_steps else '',
-            publication_date=None if has_steps else offset_to_datetime(event.event_date, item.publication_offset_days),
+            publication_date=offset_to_datetime(event.event_date, item.publication_offset_days),
             due_date=None if has_steps else offset_to_datetime(event.event_date, item.due_offset_days),
             start_date=None if has_steps else offset_to_datetime(event.event_date, item.lead_offset_days),
             start_offset_days=None if has_steps else item.lead_offset_days,
             due_offset_days=None if has_steps else item.due_offset_days,
-            publication_offset_days=None if has_steps else item.publication_offset_days,
+            publication_offset_days=item.publication_offset_days,
             start_date_auto=not has_steps and item.lead_offset_days is not None,
             due_date_auto=not has_steps and item.due_offset_days is not None,
-            publication_date_auto=not has_steps and item.publication_offset_days is not None,
+            publication_date_auto=item.publication_offset_days is not None,
             observations=item.notes,
             template_item=item,
             status='pending',

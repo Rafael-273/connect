@@ -312,9 +312,9 @@
 
 {% block content %}
 {% if not is_media_leader %}
-    {% if perms.website.view_paidcampaign or perms.website.manage_paid_integration or perms.website.research_paid_market %}
+    {% if not is_external_media_member and can_use_publicity or show_paid_secretariat_shortcut %}
         <div class="px-4 pt-4">{% url 'media_secretariat' as paid_secretariat_url %}
-        {% include 'parciais/media_link_card.html' with url=paid_secretariat_url icon='folder-open' title='Secretaria' subtitle='Tráfego Pago' %}</div>
+        {% include 'parciais/media_link_card.html' with url=paid_secretariat_url icon='folder-open' title='Secretaria' %}</div>
     {% endif %}
 {% endif %}
 <!-- Loading Overlay -->
@@ -511,16 +511,18 @@
             </button>
             <div class="accordion-content">
                 <div class="px-4 pb-4 pt-1 sm:px-5 sm:pb-5 flex flex-col gap-3">
+                    {% if not media_secretariat_only %}
                     {% url 'media_my_work' as media_my_work_url %}
                     {% include 'parciais/media_link_card.html' with url=media_my_work_url icon='list-check' title='Meu trabalho' subtitle='Suas atividades, organizadas por prazo' %}
                     <p class="text-xs font-bold text-gray-400 uppercase tracking-wider pt-1">Ferramentas</p>
                     <a href="{% url 'external_media_dashboard' %}" class="group flex items-center justify-between bg-white rounded-xl p-4 border-2 transition-all duration-300 hover:-translate-y-1" style="border-color:rgba(201,9,5,.3)">
                         <div class="flex items-center gap-3 min-w-0">
-                            <div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style="background:rgba(201,9,5,.1);"><i class="fas fa-closed-captioning text-sm" style="color:#C90905;"></i></div>
-                            <div><h4 class="text-sm font-black text-gray-900">Editor de vídeo</h4><p class="text-xs text-gray-500">Transcrições, traduções e legendas</p></div>
+                            <div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style="background:rgba(201,9,5,.1);"><i class="fas fa-fire text-sm" style="color:#C90905;"></i></div>
+                            <div><h4 class="text-sm font-black text-gray-900">Labareda</h4><p class="text-xs text-gray-500">Criação e edição de vídeos</p></div>
                         </div>
                         <i class="fas fa-arrow-right text-sm transition-transform group-hover:translate-x-1" style="color:#C90905"></i>
                     </a>
+                    {% endif %}
                     {% if is_media_leader %}
                     <p class="text-xs font-bold text-gray-400 uppercase tracking-wider pt-2">Planejamento</p>
                     {% url 'media_content_list' as media_content_list_url %}
@@ -532,15 +534,19 @@
                     {% url 'ministry_manual_list' media_ministry_id as ministry_manual_list_url %}
                     {% include 'parciais/media_link_card.html' with url=ministry_manual_list_url icon='book' title='Manuais' subtitle='Guias e orientações da mídia' %}
                     {% endif %}
-                    {% url 'media_secretariat' as media_secretariat_url %}
-                    {% include 'parciais/media_link_card.html' with url=media_secretariat_url icon='folder-open' title='Secretaria' subtitle='Escalas e planejamento mensal' %}
                     <div class="flex items-center justify-between bg-gray-50 rounded-xl p-4 border-2 border-gray-200 opacity-70" aria-disabled="true">
                         <div class="flex items-center gap-3 min-w-0"><div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 bg-gray-200 text-gray-500"><i class="fas fa-heart-pulse text-sm"></i></div><div><h4 class="text-sm font-bold text-gray-700">Cuidados da equipe</h4><p class="text-xs text-gray-500">Em breve</p></div></div>
                         <span class="text-xs font-bold text-gray-400">Em breve</span>
                     </div>
                     {% endif %}
+                    {% if can_use_publicity %}
+                    {% url 'media_secretariat' as media_secretariat_url %}
+                    {% include 'parciais/media_link_card.html' with url=media_secretariat_url icon='folder-open' title='Secretaria' subtitle='Planejamento e calendário de divulgação' %}
+                    {% endif %}
+                    {% if can_view_media_resources %}
                     {% url 'media_resource_list' as media_resource_list_url %}
                     {% include 'parciais/media_link_card.html' with url=media_resource_list_url icon='key' title='Recursos' subtitle='Acessos, credenciais e ferramentas' %}
+                    {% endif %}
                 </div>
             </div>
         </div>

@@ -22,7 +22,7 @@ CONTENT_TYPE_CHOICES = [
 
 STATUS_CHOICES = [
     ('pending', 'Pendente'),
-    ('in_progress', 'Em Produção'),
+    ('in_progress', 'Em andamento'),
     ('review', 'Em Revisão'),
     ('approved', 'Finalizado'),
     ('scheduled', 'Agendado'),
@@ -151,6 +151,7 @@ class MediaContent(BaseModel):
         related_name='generated_contents',
         verbose_name='Item de template de origem',
     )
+    publicity_not_required = models.BooleanField(default=False)
     observations = models.TextField(blank=True, verbose_name='Observações')
 
     class Meta:

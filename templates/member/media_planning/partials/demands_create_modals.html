@@ -57,6 +57,7 @@
                     <label class="modal-field-label" for="id_demand-due_date">Prazo geral <span class="font-normal text-gray-400">(opcional)</span></label>
                     {{ demand_form.due_date }}{{ demand_form.due_date.errors }}
                 </div>
+                <div><label class="modal-field-label" for="id_demand-publication_date">{{ demand_form.publication_date.label }}</label>{{ demand_form.publication_date }}{{ demand_form.publication_date.errors }}</div>
                 <p class="team-assignment-help text-xs text-gray-500 my-2" role="status"></p>
             </div>
             <details class="demand-steps-config modal-section">

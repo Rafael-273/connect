@@ -166,7 +166,7 @@ class MediaOperationsTests(TestCase):
         data = response.json()
         self.assertEqual(data['status'], 'completed')
         self.assertEqual(data['content_status'], 'in_progress')
-        self.assertEqual(data['content_label'], 'Em Produção')
+        self.assertEqual(data['content_label'], 'Em andamento')
         content.refresh_from_db()
         self.assertEqual(content.status, 'in_progress')
 
@@ -379,11 +379,11 @@ class MediaOperationsTests(TestCase):
         )
         sync_template_item_assignments(item, [
             {'role': 'Designer', 'due_offset_days': -14, 'description': 'Briefing', 'task_id': None},
-            {'role': 'Publicador', 'due_offset_days': 0, 'description': '', 'task_id': None},
+            {'role': 'Editor', 'due_offset_days': 0, 'description': '', 'task_id': None},
         ])
         content = apply_template_to_event(self.event, [item])[0]
         tasks = list(content.tasks.order_by('sort_order', 'pk'))
-        self.assertEqual([t.title for t in tasks], ['Designer', 'Publicador'])
+        self.assertEqual([t.title for t in tasks], ['Designer', 'Editor'])
         self.assertEqual(tasks[0].due_offset_days, -14)
         self.assertEqual(tasks[0].description, 'Briefing')
         self.assertIsNone(content.due_date)

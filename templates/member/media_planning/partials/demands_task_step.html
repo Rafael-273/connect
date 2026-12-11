@@ -19,6 +19,7 @@
                         data-title="{{ task.title }}"
                         data-description="{{ task.description|default:'' }}"
                         data-assigned-to="{{ task.assigned_to_id|default:'' }}"
+                        data-publicity-delivery="{{ task.publicity_delivery|yesno:'1,0' }}"
                         data-content-type="{{ task.content.content_type }}"
                         data-delivery-formats="{% for requirement in task.delivery_requirements.all %}{% if requirement.active %}{{ requirement.format }},{% endif %}{% endfor %}"
                         data-delivery-other="{% for requirement in task.delivery_requirements.all %}{% if requirement.active and requirement.format == 'other' %}{{ requirement.label }}{% endif %}{% endfor %}"

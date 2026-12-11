@@ -1,0 +1,15 @@
+<div class="min-w-0" data-demand-facts>
+    <div class="flex flex-wrap items-center gap-2">
+        <span class="type-icon-box type-icon-box-sm"><i class="fas fa-{{ content.type_meta.icon|default:'file' }}" aria-hidden="true"></i></span>
+        <h2 class="font-bold text-gray-900" data-demand-title-fragment>{{ content.title }}</h2>
+        <span class="publicity-status-pill publicity-status-production badge-{{ content.status }}">{{ content.get_status_display }}</span>
+        <span class="publicity-status-pill publicity-status-planning {% if content.planning_status == 'planned' %}badge-approved{% elif content.planning_status == 'skipped' %}badge-pending{% else %}badge-review{% endif %}">{{ content.planning_label }}</span>
+    </div>
+    <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-gray-600 mt-2">
+        <div><dt class="inline font-semibold">Tipo</dt> <dd class="inline">{{ content.get_content_type_display }}</dd></div>
+        {% if content.event_id %}<div><dt class="inline font-semibold">Evento</dt> <dd class="inline">{{ content.event.title }} · {{ content.event.event_date|date:"d/m/Y" }}</dd></div>{% endif %}
+        <div><dt class="inline font-semibold">Prazo para publicação</dt> <dd class="inline">{{ content.publication_deadline|date:"d/m/Y H:i"|default:"—" }}</dd></div>
+        <div><dt class="inline font-semibold">Divulgação sugerida</dt> <dd class="inline">{{ content.suggested_at|date:"d/m/Y H:i"|default:"—" }}</dd></div>
+        <div><dt class="inline font-semibold">Publicações planejadas</dt> <dd class="inline">{{ content.publication_count }}</dd></div>
+    </dl>
+</div>

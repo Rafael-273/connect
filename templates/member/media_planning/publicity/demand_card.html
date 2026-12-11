@@ -1,0 +1,123 @@
+{% load tz %}
+{% timezone "America/Sao_Paulo" %}
+<div class="publicity-detail-content" data-demand-content>
+{% include 'parciais/messages.html' %}
+<section class="publicity-demand-summary" data-demand-summary-fragment>
+    {% include 'member/media_planning/publicity/demand_facts.html' %}
+    <div class="publicity-demand-options">
+        <details class="publicity-more-menu">
+            <summary aria-label="Mais opções" title="Mais opções"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></summary>
+            <div class="publicity-more-popover">
+                <button type="button" data-open-format-request><i class="fas fa-plus" aria-hidden="true"></i> Solicitar formato adicional</button>
+                <form method="post" action="{% url 'media_publicity_demand' content.pk %}">
+                    {% csrf_token %}
+                    {% if content.publicity_not_required %}
+                    <button name="action" value="restore"><i class="fas fa-rotate-left" aria-hidden="true"></i> Retomar planejamento</button>
+                    {% else %}
+                    <button name="action" value="skip"><i class="fas fa-ban" aria-hidden="true"></i> Sem divulgação</button>
+                    {% endif %}
+                </form>
+            </div>
+        </details>
+    </div>
+</section>
+
+<section class="space-y-2" aria-labelledby="publicity-deliveries">
+    <div class="publicity-section-heading">
+        <h2 id="publicity-deliveries" class="text-base font-black">Entregas</h2>
+        <span class="text-xs text-gray-500">Clique para planejar a divulgação</span>
+    </div>
+    <div class="publicity-delivery-list">
+    {% for requirement in requirements %}
+    <article class="content-card publicity-delivery-row">
+        {% if requirement.approved_delivery %}
+        <a class="publicity-delivery-preview" href="{% url 'media_publicity_delivery_file' requirement.approved_delivery.pk %}?preview=1" target="_blank" rel="noopener" aria-label="Abrir arte aprovada de {{ requirement.label }}">
+            <img src="{% url 'media_publicity_delivery_file' requirement.approved_delivery.pk %}?preview=1" alt="Arte aprovada: {{ requirement.label }}" loading="lazy">
+        </a>
+        {% endif %}
+        <div class="publicity-delivery-copy">
+            <h3>{{ requirement.label }}</h3>
+            <p>{{ requirement.task.title }}</p>
+        </div>
+        <div class="publicity-delivery-action">
+            {% if requirement.publicity_not_required %}
+            <form method="post" action="{% url 'media_publicity_demand' content.pk %}">
+                {% csrf_token %}<input type="hidden" name="requirement" value="{{ requirement.pk }}">
+                <button name="action" value="restore" class="media-btn-secondary sm">Retomar</button>
+            </form>
+            {% elif requirement.planned_publications %}
+                {% for publication in requirement.planned_publications %}
+                {% if publication.confirmed_at %}
+                <button type="button" class="publicity-schedule-chip" data-publication-url="{% url 'media_publicity_publication' publication.pk %}"><i class="fas fa-check-circle" aria-hidden="true"></i><span>Publicada · {{ publication.local_schedule|date:"d/m/Y · H:i" }}</span></button>
+                {% if can_correct %}
+                <form method="post" action="{% url 'media_publicity_publication' publication.pk %}" data-reopen-publication>
+                    {% csrf_token %}<input type="hidden" name="revision" value="{{ publication.revision }}">
+                    <button name="action" value="reopened" class="media-btn-secondary sm">Desmarcar publicação</button>
+                </form>
+                {% endif %}
+                {% else %}
+                <button type="button" class="publicity-schedule-chip" data-edit-scheduled-publication data-publication-url="{% url 'media_publicity_publication' publication.pk %}" aria-label="Editar publicação de {{ requirement.label }} em {{ publication.local_schedule|date:'d/m/Y H:i' }}">
+                    <i class="far fa-calendar" aria-hidden="true"></i>
+                    <span>{{ publication.local_schedule|date:"d/m/Y · H:i" }}</span>
+                    <i class="fas fa-pen" aria-hidden="true"></i>
+                </button>
+                {% if publication.available_delivery_id %}
+                <form method="post" action="{% url 'media_publicity_publication' publication.pk %}" data-confirm-publication>
+                    {% csrf_token %}<input type="hidden" name="revision" value="{{ publication.revision }}">
+                    <button name="action" value="confirmed" class="media-btn-secondary sm">Marcar como publicada</button>
+                </form>
+                {% endif %}
+                {% endif %}
+                {% endfor %}
+            {% else %}
+            <button type="button" class="media-btn-primary sm" data-add-publication data-requirement="{{ requirement.pk }}" data-title="{{ requirement.label }} · {{ requirement.task.title }}" data-suggestion="{{ content.suggested_at|date:'Y-m-d\TH:i' }}" data-deadline="{{ requirement.deadline }}">Planejar divulgação</button>
+            {% endif %}
+        </div>
+    </article>
+    {% empty %}
+    <p class="content-card p-4 text-sm text-gray-500">Nenhuma entrega configurada. Use o menu de três pontos para solicitar um formato adicional.</p>
+    {% endfor %}
+    </div>
+</section>
+
+<dialog class="publicity-format-dialog" data-format-dialog aria-labelledby="publicity-format-title">
+    <header>
+        <div><p>Planejamento de divulgação</p><h2 id="publicity-format-title">Solicitar formato adicional</h2></div>
+        <button type="button" class="publicity-demand-close" data-close-format aria-label="Fechar"><i class="fas fa-times" aria-hidden="true"></i></button>
+    </header>
+    <div class="publicity-format-body">
+        <p class="text-sm text-gray-600">Peça outro formato para esta demanda. A liderança da Mídia analisará a solicitação.</p>
+        <form method="post" action="{% url 'media_publicity_demand' content.pk %}" data-format-request-form>
+            {% csrf_token %}
+            <input type="hidden" name="action" value="request_format">
+            {% for field in format_form %}<div>{{ field.label_tag }}{{ field }}{% if field.errors %}<p class="text-sm text-red-700">{{ field.errors|join:', ' }}</p>{% endif %}</div>{% endfor %}
+            <p class="text-sm text-red-700" role="alert" data-format-error hidden></p>
+            <button class="media-btn-primary sm">Enviar solicitação</button>
+        </form>
+        {% if format_requests %}
+        <section class="publicity-format-requests">
+            <h3>Solicitações desta demanda</h3>
+            {% for entry in format_requests %}
+            <article>
+                <strong>{{ entry.label }}</strong><span>{{ entry.get_status_display }}</span>
+                {% if entry.notes %}<p>{{ entry.notes|linebreaksbr }}</p>{% endif %}
+                {% if is_publicity_leader and entry.status == 'pending' %}
+                <form method="post" action="{% url 'media_publicity_format_review' entry.pk %}" class="mt-2 flex flex-wrap items-end gap-2" data-format-review>
+                    {% csrf_token %}
+                    <div><label for="task-{{ entry.pk }}">Etapa de produção</label>
+                    <select id="task-{{ entry.pk }}" name="task" required>
+                        <option value="">Selecione</option>
+                        {% for task in production_tasks %}<option value="{{ task.pk }}">{{ task.title }}</option>{% endfor %}
+                    </select></div>
+                    <button name="decision" value="accepted" class="media-btn-primary sm">Aceitar</button>
+                    <button name="decision" value="declined" formnovalidate class="media-btn-secondary sm">Recusar</button>
+                </form>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </section>
+        {% endif %}
+    </div>
+</dialog>
+</div>
+{% endtimezone %}

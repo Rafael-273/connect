@@ -40,6 +40,7 @@
                         data-content-type="{{ content.content_type }}"
                         data-description="{{ content.description|default:'' }}"
                         data-due-date="{{ content.due_date|date:'Y-m-d\\TH:i'|default:'' }}"
+                        data-publication-date="{{ content.publicity_suggestion_input }}"
                         data-assignments='{{ content.assignments_json|default:"[]" }}'>
                     <i class="fas fa-pen"></i> Editar
                 </button>
@@ -58,6 +59,7 @@
         {% endif %}
     </div>
 
+    <div class="mx-4 mb-3">{% include 'member/media_planning/publicity/summary.html' %}</div>
     <div class="demands-content-body px-4 pb-4 pt-3 {% if not expanded %}hidden{% endif %} border-t border-gray-100 mx-4 mt-3">
         {% if content.tasks.all %}
         <div class="space-y-2">
@@ -74,7 +76,7 @@
             <p><span class="font-semibold text-gray-600">Prazo</span> · {{ content.due_date|date:"d M Y" }}</p>
             {% endif %}
             {% if content.publication_date %}
-            <p><span class="font-semibold text-gray-600">Publicação</span> · {{ content.publication_date|date:"d M Y" }}</p>
+            <p><span class="font-semibold text-gray-600">Divulgação sugerida</span> · {{ content.publication_date|date:"d M Y" }}</p>
             {% endif %}
             {% if not content.responsible_name and not content.due_date and not content.publication_date %}
             <p class="text-gray-400">Nenhuma etapa definida ainda. Edite a demanda para atribuir responsáveis e prazos.</p>

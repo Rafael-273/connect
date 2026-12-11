@@ -142,7 +142,7 @@ class MediaDemandQuickForm(forms.ModelForm):
 
     class Meta:
         model = MediaContent
-        fields = ['title', 'description', 'content_type', 'sub_team', 'due_date']
+        fields = ['title', 'description', 'content_type', 'sub_team', 'due_date', 'publication_date']
         widgets = {
             'sub_team': forms.Select(attrs={'class': _MEDIA_SELECT, 'data-demand-team': 'true'}),
             'title': forms.TextInput(attrs={
@@ -155,6 +155,9 @@ class MediaDemandQuickForm(forms.ModelForm):
                 'placeholder': 'Descreva o que precisa ser produzido, orientações, objetivos e informações importantes...',
             }),
             'due_date': forms.DateTimeInput(attrs={'class': _MEDIA_INPUT, 'type': 'datetime-local'}),
+            'publication_date': forms.DateTimeInput(
+                format='%Y-%m-%dT%H:%M', attrs={'class': _MEDIA_INPUT, 'type': 'datetime-local'},
+            ),
             'content_type': forms.Select(attrs={'class': _MEDIA_SELECT}),
         }
 
@@ -188,12 +191,24 @@ class MediaDemandQuickForm(forms.ModelForm):
             f'id_{self.prefix}-content_type' if self.prefix else 'id_demand-content_type'
         )
         self.fields['description'].required = False
+        from website.services.media_publicity import local_input
+        self.fields['publication_date'].label = 'Divulgação sugerida (horário de Brasília)'
+        if self.instance.pk:
+            self.initial['publication_date'] = local_input(self.instance.publication_date)
         self.fields['due_date'].required = False
         self.fields['due_date'].label = 'Prazo geral'
         self.fields['due_date'].input_formats = ['%Y-%m-%dT%H:%M']
         self.fields['due_date'].widget.format = '%Y-%m-%dT%H:%M'
         self.fields['sub_team'].queryset = media_teams().filter(is_active=True)
         self.fields['sub_team'].empty_label = '— Sem equipe —'
+
+    def clean_publication_date(self):
+        from website.services.media_publicity import parse_local
+        field = self.add_prefix('publication_date')
+        if field not in self.data:
+            return self.instance.publication_date
+        value = self.data.get(field)
+        return parse_local(value) if value else None
 
     def clean(self):
         data = super().clean()

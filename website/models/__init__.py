@@ -93,3 +93,4 @@ from .paid_traffic import (
     PaidAccountState, PaidAd, PaidAdSet, PaidAudit, PaidCampaign, PaidInsight,
     PaidLearning, PaidOperation, PaidRecommendation, PaidResearch,
 )
+from .media_publication import MediaFormatRequest, MediaPublication, MediaPublicationChange

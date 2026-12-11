@@ -1,0 +1,24 @@
+<form method="get" class="publicity-filters">
+    {% if request.GET.dia %}<input type="hidden" name="dia" value="{{ request.GET.dia }}">{% endif %}
+    {% if request.GET.vista %}<input type="hidden" name="vista" value="{{ request.GET.vista }}">{% endif %}
+    <div class="publicity-filter-bar">
+        {% if filters.q %}
+        <div class="publicity-search">{{ filters.q }}</div>
+        <button type="submit" class="publicity-search-button" aria-label="Buscar"><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg></button>
+        {% endif %}
+        <details class="publicity-filter-menu">
+            <summary><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L13 13.414V19a1 1 0 01-.553.894l-4 2A1 1 0 017 18v-4.586L3.293 6.707A1 1 0 013 6V4z"/></svg><span>Filtros</span>{% if request.GET.event or request.GET.content_type or request.GET.production or request.GET.planning or request.GET.published or request.GET.period_from or request.GET.period_to or request.GET.channel or request.GET.format or request.GET.responsible or request.GET.status %}<b class="publicity-filter-dot" aria-label="Filtros ativos"></b>{% endif %}</summary>
+            <div class="publicity-filter-panel">
+                <p class="publicity-filter-heading">Filtros</p>
+                {{ filters.non_field_errors }}
+                {% for field in filters %}{% if field.name != 'q' %}
+                <div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+                {% endif %}{% endfor %}
+                <div class="publicity-filter-actions">
+                    <button class="media-btn-primary sm">Aplicar filtros</button>
+                    <a class="media-btn-secondary sm" href="{{ request.path }}">Limpar</a>
+                </div>
+            </div>
+        </details>
+    </div>
+</form>

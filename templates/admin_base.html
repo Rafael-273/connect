@@ -3,6 +3,20 @@
 <!DOCTYPE html>
 <html lang="pt-br" class="connect-app connect-admin">
 <head>
+    <style>
+        :root {
+            --color-primary: #C90905;
+            --color-accent: #FDDEB9;
+            --color-dark: #260200;
+            --color-danger: #8C0910;
+            --color-light: #F66F03;
+            --text-color-primary: #0e0e0e;
+            --text-color-on-primary: #FFFFFF;
+        }
+    </style>
+    <link rel="preload" href="{% static 'fonts/GigaSansRegular.otf' %}" as="font" type="font/otf" crossorigin>
+    <link rel="preload" href="{% static 'fonts/GigaSansMedium.otf' %}" as="font" type="font/otf" crossorigin>
+    <link rel="preload" href="{% static 'base.css' %}" as="style">
     {% block head %}{% endblock %}
     {% include 'parciais/head.html' %}
     <link rel="stylesheet" href="{% static 'base.css' %}">
@@ -10,18 +24,21 @@
     <style>
         @font-face {
             font-family: "Giga Sans";
-            src: url("{% static 'fonts/GigaSansRegular.otf' %}") format("truetype");
+            src: url("{% static 'fonts/GigaSansRegular.otf' %}") format("opentype");
             font-style: normal;
+            font-weight: 400;
         }
         @font-face {
             font-family: "Giga Sans";
-            src: url("{% static 'fonts/GigaSansMedium.otf' %}") format("truetype");
-            font-style: medium;
+            src: url("{% static 'fonts/GigaSansMedium.otf' %}") format("opentype");
+            font-style: normal;
+            font-weight: 500 900;
         }
         @font-face {
             font-family: "Giga Sans";
-            src: url("{% static 'fonts/GigaSansLight.otf' %}") format("truetype");
-            font-style: light;
+            src: url("{% static 'fonts/GigaSansLight.otf' %}") format("opentype");
+            font-style: normal;
+            font-weight: 300;
         }
         @font-face {
             font-family: "Tusker";
@@ -29,8 +46,13 @@
         }
         @font-face {
             font-family: "Integral";
-            src: url("{% static 'fonts/Integral.otf' %}") format("truetype");
+            src: url("{% static 'fonts/Integral.otf' %}") format("opentype");
         }
+        .connect-admin body { font-family: "Giga Sans", sans-serif; }
+        .connect-admin h1 { font-family: "Integral", sans-serif; }
+        .connect-admin h2 { font-family: "Tusker", sans-serif; }
+        .connect-admin button, .connect-admin input, .connect-admin select,
+        .connect-admin textarea { font-family: inherit; }
     </style>
 </head>
 
@@ -315,6 +337,9 @@ document.addEventListener('DOMContentLoaded', () => {
     .sidebar-nav {
         padding-bottom: 1.25rem;
     }
+    .connect-admin .sidebar-nav .sidebar-item,
+    .connect-admin .sidebar-nav .sidebar-item-group,
+    .connect-admin .sidebar-nav .submenu-item { font-weight: 400; }
 
     .member-area-link {
         background: transparent;

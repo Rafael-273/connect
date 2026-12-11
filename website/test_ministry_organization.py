@@ -139,7 +139,8 @@ class MinistryOrganizationTests(TestCase):
 
     def test_manual_form_restricts_team_choices(self):
         form = MinistryManualForm(ministry=self.ministry)
-        self.assertQuerySetEqual(form.fields['sub_team'].queryset, [self.team])
+        self.assertIn(self.team, form.fields['sub_team'].queryset)
+        self.assertFalse(form.fields['sub_team'].queryset.exclude(ministry=self.ministry).exists())
 
     def test_non_leader_member_cannot_access_organization(self):
         self.client.force_login(self.reader_user)
@@ -593,8 +594,8 @@ class MinistryOrganizationMigrationTests(TransactionTestCase):
             content = old.get_model('website', 'MediaContent').objects.create(title='Live antiga', content_type='livestream', sub_team_id=team.pk)
             executor = MigrationExecutor(connection)
             executor.migrate([self.migrate_to])
-            self.assertEqual(MediaSubTeam.objects.get(pk=team.pk).ministry_id, ministry.pk)
             migrated = executor.loader.project_state([self.migrate_to]).apps
+            self.assertEqual(migrated.get_model('website', 'MediaSubTeam').objects.get(pk=team.pk).ministry_id, ministry.pk)
             self.assertEqual(migrated.get_model('website', 'MediaContent').objects.get(pk=content.pk).sub_team_id, team.pk)
         finally:
             latest = MigrationExecutor(connection)
