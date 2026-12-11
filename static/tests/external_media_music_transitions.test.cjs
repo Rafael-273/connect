@@ -5,7 +5,7 @@ const cases=require('../../website/external_media/fixtures/music_transitions.jso
 for(const row of cases)test(`geometry: ${row.name}`,()=>assert.deepEqual(transitions.windowFor(row.left,row.right,row.source_duration_ms,row.incoming_duration_ms??null),row.expected));
 function setup(){
     const window={ConnectMusicTransitions:transitions};
-    class Audio{constructor(){this.duration=10;this.currentTime=0;this.paused=true;this.dataset={};this.loads=0}pause(){this.paused=true}play(){this.paused=false;return Promise.resolve()}load(){this.loads++}removeAttribute(){}}
+    class Audio{constructor(){this.duration=10;this.currentTime=0;this.readyState=4;this.paused=true;this.dataset={};this.loads=0}pause(){this.paused=true}play(){this.paused=false;return Promise.resolve()}load(){this.loads++}removeAttribute(){}}
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../external_media_preview_audio.js'),'utf8'),{window,Audio});
     const controller=new window.ConnectPreviewAudio(new Audio());
     const tracks=[{id:1,url:'a',start_ms:0,end_ms:4000},{id:2,url:'b',start_ms:4000,end_ms:8000,source_in_ms:1000,audio_transition:{type:'CONSTANT_POWER',from_track_id:1,duration_ms:2000}}];
@@ -28,6 +28,26 @@ test('preview corrects soundtrack drift without seeking for small clock differen
     assert.equal(c.channels[0].currentTime,1.08);
     c.channels[0].currentTime=1.2;c.sync(config,1000);
     assert.equal(c.channels[0].currentTime,1);
+});
+test('incoming clip buffers at the start of its transition without playing or resetting on each tick',async()=>{
+    const {controller:c,config}=setup();
+    const [left,right]=config.tracks;
+    Object.assign(right,{url:left.url,source_in_ms:4500});
+    c.configure(config);
+    const incoming=c.channels[1];
+    assert.equal(incoming.currentTime,3.5);
+    assert.equal(incoming.paused,true);
+    await c.play();
+    c.sync(config,2900);
+    assert.equal(incoming.currentTime,3.5);
+    assert.equal(incoming.paused,true);
+    incoming.seeking=true;
+    c.sync(config,3000);
+    assert.equal(incoming.paused,true);
+    incoming.seeking=false;
+    c.sync(config,3000);
+    assert.equal(incoming.paused,false);
+    assert.equal(incoming.loads,1);
 });
 test('duration edits preserve loaded channels; removal restores the hard cut immediately',()=>{
     const {controller:c,config}=setup(),channels=[...c.channels];

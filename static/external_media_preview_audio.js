@@ -24,6 +24,7 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         this.captions = [];
         this.sourceDurations = new Map();
         this.activeChannels = new Set();
+        this.preparedEntries = new WeakMap();
         this.auditionOriginal = null;
         this.config = null;
         this.needsEffects = false;
@@ -150,23 +151,31 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         if(Number.isFinite(durationMs)&&durationMs>0)this.sourceDurations.set(source,durationMs/1000);
     }
 
+    isScheduled() {
+        return this.tracks.every(track => track.start_ms != null && track.end_ms != null
+            && Number.isFinite(Number(track.start_ms)) && Number.isFinite(Number(track.end_ms))
+            && Number(track.end_ms) > Number(track.start_ms));
+    }
+
     prepareNear(globalMs) {
-        const scheduled=this.tracks.every(track=>track.start_ms!=null&&track.end_ms!=null&&Number(track.end_ms)>Number(track.start_ms));
         const now=Number(globalMs)||0,needed=new Set();
-        if(scheduled){
-            this.tracks.forEach((track,index)=>{if(Number(track.start_ms)<=now+10000&&Number(track.end_ms)>now-10000)needed.add(index)});
-            const next=this.tracks.findIndex(track=>Number(track.start_ms)>now+10000);
-            if(next>=0&&Number(this.tracks[next].start_ms)<=now+20000)needed.add(next);
+        const ranges = this.isScheduled() ? this.scheduledRanges(now) : null;
+        if(ranges){
+            ranges.forEach((range,index)=>{if(range.start<=now+10000&&range.end>now-10000)needed.add(index)});
+            const next=ranges.findIndex(range=>range.start>now+10000);
+            if(next>=0&&ranges[next].start<=now+20000)needed.add(next);
         }else this.tracks.forEach((_,index)=>needed.add(index));
         this.channels.forEach((channel,index)=>{
             const source=this.tracks[index]?.url;
             if(!source)return;
             if(needed.has(index)){
                 const current=this.position.index>=0?this.position.index:0;
-                channel.preload=scheduled||index===current||index===current+1?'auto':'metadata';
+                channel.preload=ranges||index===current||index===current+1?'auto':'metadata';
                 const graph = this.useAudioGraph || this.audioNodes.has(channel)
                     || window.ConnectAudioEffects?.needsGraph(this.tracks[index].audio_effects) ? '1' : '';
-                if (channel.dataset.loadedSource !== source || (channel.dataset.audioGraph || '') !== graph) {
+                const needsLoad = channel.dataset.loadedSource !== source || (channel.dataset.audioGraph || '') !== graph;
+                if (needsLoad) {
+                    this.preparedEntries.delete(channel);
                     channel.dataset.loadedSource = source;
                     channel.dataset.audioGraph = graph;
                     if (graph) {
@@ -176,19 +185,37 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
                     } else channel.src = source;
                     channel.load();
                 }
+                const range = ranges?.[index];
+                const upcoming = range && now < range.start && range.start <= now+4000;
+                const loadingActive = range && needsLoad && range.start <= now && now < range.end;
+                if ((upcoming && channel.paused) || loadingActive) {
+                    const duration = this.duration(index);
+                    const offset = Math.max(0, (range.source + Math.max(0, now - range.start) * range.rate) / 1000);
+                    const target = this.loop && duration > 0 ? offset % duration : offset;
+                    const previous = this.preparedEntries.get(channel);
+                    if ((this.loop || !duration || target < duration) && previous !== target
+                        && (previous === undefined || !channel.seeking)) {
+                        this.preparedEntries.set(channel, target);
+                        // Before metadata this sets the initial playback position.
+                        // A paused decoder can then buffer at the incoming cut.
+                        if (Math.abs(channel.currentTime - target) > .025) channel.currentTime = target;
+                    }
+                }
             }else if(channel.dataset.loadedSource){
                 const duration=Number(channel.duration);
                 if(duration>0&&Number.isFinite(duration))this.sourceDurations.set(source,duration);
                 channel.pause();channel.removeAttribute('src');channel.load();delete channel.dataset.loadedSource;channel.preload='none';
                 this.releaseChannel(channel);
+                this.preparedEntries.delete(channel);
             }
         });
+        return ranges;
     }
 
     sync(config, globalMs, {force = false} = {}) {
         if (!config || !this.channels.length) return;
-        this.prepareNear(globalMs);
-        const position = this.positionAt(globalMs);
+        const ranges = this.prepareNear(globalMs);
+        const position = this.positionAt(globalMs, ranges);
         if (!position) return;
         this.position = position;
         this.globalMs = Math.max(0, Number(globalMs) || 0);
@@ -205,13 +232,14 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         this.applyVolumes(config, this.globalMs, this.volumeFactorAt(config, this.globalMs));
         for (const {index, local} of targets) {
             const channel = this.channels[index];
+            this.preparedEntries.delete(channel);
             this.applyPlaybackRate(channel, index);
             if (channel.readyState === 0) continue;
             // A running channel short on data needs to finish buffering. A
             // new seek every time the video moves can prolong that underrun.
-            const canCorrect = force || (!channel.seeking && (channel.paused || channel.readyState >= 3));
+            const canCorrect = force || (!channel.seeking && (channel.readyState >= 3 || channel.paused && channel.readyState >= 2));
             if (canCorrect && Math.abs(channel.currentTime - local) > (force ? .025 : .12)) channel.currentTime = local;
-            if (this.isPlaying && channel.paused) channel.play().catch(() => {});
+            if (this.isPlaying && channel.paused && (!position.active || channel.readyState >= 2 && !channel.seeking)) channel.play().catch(() => {});
         }
     }
 
@@ -267,7 +295,10 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         this.isPlaying = true;
         if (this.config) this.applyVolumes(this.config, this.globalMs, this.volumeFactorAt(this.config, this.globalMs));
         if (this.position.index < 0) return Promise.resolve();
-        if (this.position.active) return Promise.all(this.position.active.filter(item => this.channels[item.index].readyState !== 0)
+        if (this.position.active) return Promise.all(this.position.active.filter(item => {
+            const channel = this.channels[item.index];
+            return channel.readyState >= 2 && !channel.seeking;
+        })
             .map(item => this.channels[item.index].play())).then(() => undefined);
         const current = this.channels[this.position.index] || this.audio;
         const next = this.channels[this.position.index + 1];
@@ -281,46 +312,49 @@ window.ConnectPreviewAudio = class ConnectPreviewAudio {
         return Number.isFinite(duration) && duration > 0 ? duration : (this.sourceDurations.get(this.tracks[index]?.url)||0);
     }
 
-    positionAt(globalMs) {
+    scheduledRanges(nowMs) {
+        const ranges = this.tracks.map((track, index) => {
+            const rate = this.clipRate(index);
+            const start = Number(track.start_ms);
+            const editedRate = window.ConnectAudioEffects?.speed(track.audio_effects) || 1;
+            const end = rate === editedRate ? Number(track.end_ms)
+                : start + Math.round((Number(track.audio_edit_end_ms ?? track.end_ms) - start) * editedRate);
+            return {
+                start, end,
+                source: Number(track.source_in_ms) || 0, gain: Math.max(0, Math.min(1, Number(track.volume ?? 1))),
+                rate,
+            };
+        });
+        this.tracks.slice(1).forEach((track, offset) => {
+            const index=offset+1,left=this.tracks[offset];
+            if (track.layer !== left.layer) return;
+            let fadeWindow = track.audio_transition ? window.ConnectMusicTransitions?.windowFor(
+                {...left, end_ms: ranges[offset].end, rate: ranges[offset].rate},
+                {...track, end_ms: ranges[index].end, rate: ranges[index].rate},
+                this.duration(offset) * 1000, this.duration(index) * 1000,
+            ) : null;
+            if (!track.audio_transition && String(track.transition||'NONE').toUpperCase()==='CONSTANT_POWER') {
+                const start=Math.max(Number(left.start_ms),Number(track.start_ms));
+                const duration=Math.min(Math.max(0,Number(left.end_ms)-start),Number(track.end_ms)-start,Math.max(0,Number(track.transition_duration_ms??2000)));
+                if(duration>0)fadeWindow={start_ms:start,end_ms:start+duration,duration_ms:duration};
+            }
+            if(!fadeWindow)return;
+            if(track.audio_transition){
+                ranges[offset].end=fadeWindow.end_ms;
+                ranges[index].source-=Math.round((Number(track.start_ms)-fadeWindow.start_ms)*ranges[index].rate);
+                ranges[index].start=fadeWindow.start_ms;
+            }
+            const progress=Math.max(0,Math.min(1,(nowMs-fadeWindow.start_ms)/fadeWindow.duration_ms));
+            ranges[offset].gain*=Math.cos(progress*Math.PI/2);
+            ranges[index].gain*=Math.sin(progress*Math.PI/2);
+        });
+        return ranges;
+    }
+
+    positionAt(globalMs, ranges = this.isScheduled() ? this.scheduledRanges(Math.max(0, Number(globalMs) || 0)) : null) {
         if (!this.tracks.length) return null;
         const nowMs = Math.max(0, Number(globalMs) || 0);
-        const scheduled = this.tracks.every(track => Number.isFinite(Number(track.start_ms)) && Number.isFinite(Number(track.end_ms)) && Number(track.end_ms) > Number(track.start_ms));
-        if (scheduled) {
-            const ranges = this.tracks.map((track, index) => {
-                const rate = this.clipRate(index);
-                const start = Number(track.start_ms);
-                const editedRate = window.ConnectAudioEffects?.speed(track.audio_effects) || 1;
-                const end = rate === editedRate ? Number(track.end_ms)
-                    : start + Math.round((Number(track.audio_edit_end_ms ?? track.end_ms) - start) * editedRate);
-                return {
-                    start, end,
-                    source: Number(track.source_in_ms) || 0, gain: Math.max(0, Math.min(1, Number(track.volume ?? 1))),
-                    rate,
-                };
-            });
-            this.tracks.slice(1).forEach((track, offset) => {
-                const index=offset+1,left=this.tracks[offset];
-                if (track.layer !== left.layer) return;
-                let fadeWindow = track.audio_transition ? window.ConnectMusicTransitions?.windowFor(
-                    {...left, end_ms: ranges[offset].end, rate: ranges[offset].rate},
-                    {...track, end_ms: ranges[index].end, rate: ranges[index].rate},
-                    this.duration(offset) * 1000, this.duration(index) * 1000,
-                ) : null;
-                if (!track.audio_transition && String(track.transition||'NONE').toUpperCase()==='CONSTANT_POWER') {
-                    const start=Math.max(Number(left.start_ms),Number(track.start_ms));
-                    const duration=Math.min(Math.max(0,Number(left.end_ms)-start),Number(track.end_ms)-start,Math.max(0,Number(track.transition_duration_ms??2000)));
-                    if(duration>0)fadeWindow={start_ms:start,end_ms:start+duration,duration_ms:duration};
-                }
-                if(!fadeWindow)return;
-                if(track.audio_transition){
-                    ranges[offset].end=fadeWindow.end_ms;
-                    ranges[index].source-=Math.round((Number(track.start_ms)-fadeWindow.start_ms)*ranges[index].rate);
-                    ranges[index].start=fadeWindow.start_ms;
-                }
-                const progress=Math.max(0,Math.min(1,(nowMs-fadeWindow.start_ms)/fadeWindow.duration_ms));
-                ranges[offset].gain*=Math.cos(progress*Math.PI/2);
-                ranges[index].gain*=Math.sin(progress*Math.PI/2);
-            });
+        if (ranges) {
             const active = ranges.flatMap((range, index) => {
                 if (nowMs < range.start || nowMs >= range.end) return [];
                 const duration = this.duration(index);
