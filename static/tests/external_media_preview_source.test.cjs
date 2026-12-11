@@ -269,6 +269,42 @@ test('a stalled warm decoder falls back to the current decoder and preserves pla
     h.video.metadata();h.video.frame();h.flush();assert.equal(h.plays,1);assert.equal(h.loading.at(-1),false);
 });
 
+test('a stalled deep proxy retries in standby while the current take plays',()=>{
+    const h=harness({deepPreloadTimeoutMs:2500});
+    h.video.dataset.source='a.mp4';h.video.readyState=3;h.video.paused=false;
+    h.player.warm('b.mp4?v=1',45.358);
+    const incoming=h.player.preloader;
+    assert.equal(incoming.src,'b.mp4?v=1#t=45.358');
+    assert.equal(incoming.dataset.source,'b.mp4?v=1');
+    h.advance(2500);
+    assert.equal(incoming.src,'b.mp4?v=1');
+    assert.equal(h.video.paused,false);
+    assert.equal(h.loading.includes(true),false);
+    const requests=h.player.preloadRequestId;
+    h.advance(5000);
+    assert.equal(h.player.preloadRequestId,requests);
+});
+
+test('deep handoff keeps waiting for useful data, then recovers if only the start of the proxy is loading',()=>{
+    const h=harness({deepPreloadTimeoutMs:2500,fallbackPreloadOnTimeout:true});
+    h.video.dataset.source='a.mp4';h.video.readyState=3;h.video.paused=false;
+    let head=1, near=44;
+    h.player.preloader.duration=60;
+    h.player.preloader.buffered={length:2,start:i=>i?43:0,end:i=>i?near:head};
+    h.player.warm('b.mp4',45.358);
+    h.advance(2000);near=45;h.advance(250);
+    h.player.seek('b.mp4',45.358,{autoplay:true});
+    h.advance(2000);
+    assert.equal(h.player.waitingForPreload,'b.mp4:45.358');
+    head=4;h.advance(500);
+    assert.equal(h.player.waitingForPreload,null);
+    assert.equal(h.video.src,'b.mp4');
+    h.video.metadata();
+    assert.equal(h.video.currentTime,45.358);
+    h.video.frame();h.flush();
+    assert.equal(h.plays,1);
+});
+
 test('cold timeout retries once, keeps pause intent, then reports a real failure',()=>{
     const h=harness({maxTimeoutRetries:1});h.player.seek('a.mp4',3,{autoplay:true});h.player.pause();
     const initial=h.player.loadId;h.advance(5000);assert.equal(h.player.loadId,initial+1);assert.equal(h.player.failure,null);

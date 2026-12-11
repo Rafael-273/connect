@@ -789,7 +789,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_audio_effects_panel.js' %}"></script>
 <script src="{% static 'external_media_preview_audio.js' %}?v=audio-entry-3"></script>
 <script src="{% static 'external_media_cached_media.js' %}"></script>
-<script src="{% static 'external_media_preview_source.js' %}?v=20261210-proxy-entry"></script>
+<script src="{% static 'external_media_preview_source.js' %}?v=20261210-proxy-recovery"></script>
 <script src="{% static 'external_media_preview_metrics.js' %}"></script>
 {% if person_segmentation_enabled %}
 <link rel="stylesheet" href="{% static 'external_media_person_cutout.css' %}">
@@ -1503,7 +1503,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         }
         lastPreviewFrame={at,time:presentedTime};
     }
-    const sourcePlayer=new window.ConnectPreviewSource(video,{holdFrame:holdPreviewFrame,releaseFrame:releasePreviewFrame,onLoading:value=>{soundtrackClock.setLoading(value);if(loading===value)return;loading=value;if(isIOSPreview)timelinePresentation.setResourcesEnabled(!value);if(!value){requestPreviewRender();if(isIOSPreview){requestWaveformPaint();if(initialMusicPending)requestAnimationFrame(()=>{if(initialMusicPending){configureMusic();syncMusicPosition()}})}}},onVideoChange:(next,previous,options)=>{stopPlaybackClock();video=next;updateDialogueVolume();soundtrackClock.setVideo(next,options);multicamEditor?.setMainVideo(next);bindVideoEvents(next)},onTransition:reportPreviewTransition,onError:failure=>{document.getElementById('preview-load-error').classList.toggle('hidden',!failure);document.getElementById('preview-load-error-message').textContent=failure?(failure.reason==='timeout'?'O carregamento está demorando. Tente novamente.':'Não foi possível carregar este trecho do vídeo.'):''},frameTolerance:1/Number(timeline.sequence.fps||30),progressTimeoutMs:12000,maxLoadMs:60000,maxTimeoutRetries:1,fallbackPreloadOnTimeout:true,explicitLoad:isIOSPreview,play:requestVideoPlay});
+    const sourcePlayer=new window.ConnectPreviewSource(video,{holdFrame:holdPreviewFrame,releaseFrame:releasePreviewFrame,onLoading:value=>{soundtrackClock.setLoading(value);if(loading===value)return;loading=value;if(isIOSPreview)timelinePresentation.setResourcesEnabled(!value);if(!value){requestPreviewRender();if(isIOSPreview){requestWaveformPaint();if(initialMusicPending)requestAnimationFrame(()=>{if(initialMusicPending){configureMusic();syncMusicPosition()}})}}},onVideoChange:(next,previous,options)=>{stopPlaybackClock();video=next;updateDialogueVolume();soundtrackClock.setVideo(next,options);multicamEditor?.setMainVideo(next);bindVideoEvents(next)},onTransition:reportPreviewTransition,onError:failure=>{document.getElementById('preview-load-error').classList.toggle('hidden',!failure);document.getElementById('preview-load-error-message').textContent=failure?(failure.reason==='timeout'?'O carregamento está demorando. Tente novamente.':'Não foi possível carregar este trecho do vídeo.'):''},frameTolerance:1/Number(timeline.sequence.fps||30),progressTimeoutMs:12000,maxLoadMs:60000,maxTimeoutRetries:1,fallbackPreloadOnTimeout:true,deepPreloadTimeoutMs:2500,explicitLoad:isIOSPreview,play:requestVideoPlay});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sourcePlayer.resumeLoad()});
     window.addEventListener('pageshow',event=>{if(event.persisted)sourcePlayer.resumeLoad()});
     function playPendingPreview(){

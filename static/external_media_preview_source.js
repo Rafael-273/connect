@@ -5,7 +5,7 @@
  * a fast scrub from showing a stale frame or resuming the wrong take.
  */
 window.ConnectPreviewSource = class ConnectPreviewSource {
-    constructor(video, {holdFrame = () => {}, releaseFrame = () => {}, onLoading = () => {}, onVideoChange = () => {}, onTransition = () => {}, onError = () => {}, frameTolerance = 1 / 30, play = () => {}, progressTimeoutMs = 5000, maxLoadMs = 30000, maxTimeoutRetries = 0, fallbackPreloadOnTimeout = false, explicitLoad = false, setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = timer => clearTimeout(timer), now = () => Date.now()} = {}) {
+    constructor(video, {holdFrame = () => {}, releaseFrame = () => {}, onLoading = () => {}, onVideoChange = () => {}, onTransition = () => {}, onError = () => {}, frameTolerance = 1 / 30, play = () => {}, progressTimeoutMs = 5000, maxLoadMs = 30000, maxTimeoutRetries = 0, fallbackPreloadOnTimeout = false, deepPreloadTimeoutMs = 0, explicitLoad = false, setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = timer => clearTimeout(timer), now = () => Date.now()} = {}) {
         this.video = video;
         this.holdFrame = holdFrame;
         this.releaseFrame = releaseFrame;
@@ -19,6 +19,8 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         this.maxLoadMs = maxLoadMs;
         this.maxTimeoutRetries = maxTimeoutRetries;
         this.fallbackPreloadOnTimeout = fallbackPreloadOnTimeout;
+        this.deepPreloadTimeoutMs = deepPreloadTimeoutMs;
+        this.warmWatch = null;
         this.explicitLoad = explicitLoad;
         this.timeoutRetries = 0;
         this.setTimer = setTimer;
@@ -70,7 +72,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         this.resumePreload = null;
         this.waitingForPreload = null;
         if (!autoplay && !this.video.paused) this.video.pause();
-        if (!source) { this.loadController?.abort(); this.loadId++; this.pendingFrameCheck=null; this.failure=null; this.onError(null); this.onLoading(false); this.releaseFrame(); return; }
+        if (!source) { this.stopWarmWatch(); this.loadController?.abort(); this.loadId++; this.pendingFrameCheck=null; this.failure=null; this.onError(null); this.onLoading(false); this.releaseFrame(); return; }
         if ((this.failedSources.get(source)||0)>Date.now()) {
             if(this.pendingFrameCheck){this.loadController?.abort();this.loadId++;this.pendingFrameCheck=null;this.releaseFrame()}
             this.failure={source,time,reason:this.failure?.source===source?this.failure.reason:'media'};
@@ -88,6 +90,8 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         const matchesWarm = this.preloader.dataset.source === source
             && Math.abs(this.preloadedTime - time) < .001 && !this.preloader.error;
         if (autoplay && matchesWarm && !this.isPrepared(source, time, true)) {
+            const warmWatch = this.warmWatch;
+            this.stopWarmWatch();
             const waiting = `${source}:${time}`;
             this.waitingForPreload = waiting;
             this.waitController = new AbortController();
@@ -104,6 +108,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             for (const event of ['seeked', 'loadeddata', 'canplay', 'progress', 'error']) {
                 this.preloader.addEventListener(event, resume, waitOptions);
             }
+            const deep = this.isDeepPreload(time);
             this.watchLoad(this.preloader, () => {
                 if (!this.fallbackPreloadOnTimeout) return this.failLoad(source, 'timeout');
                 this.onTransition({phase:'recovering', source, time, reason:'preload-timeout'});
@@ -111,12 +116,13 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
                 this.preloader.removeAttribute('src');this.preloader.load();
                 this.preloader.dataset.source='';this.preloadedSource='';
                 this.seek(source, time, {autoplay:this.target?.autoplay, freeze, recovery:true});
-            });
+            }, deep ? {targetTime:time, timeout:this.deepPreloadTimeoutMs, previous:warmWatch} : undefined);
             // Readiness may have changed while the listeners were installed.
             resume();
             return;
         }
         if (this.isPrepared(source, time, autoplay)) {
+            this.stopWarmWatch();
             this.loadController?.abort();
             this.pendingFrameCheck=null;
             this.warmController?.abort();
@@ -244,6 +250,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         decoder.addEventListener('error', fail, {...options, once:true});
         decoder.src = source;
         if (this.explicitLoad) decoder.load();
+        if (this.isDeepPreload(time) && decoder.readyState < HTMLMediaElement.HAVE_METADATA) decoder.currentTime = time;
         this.watchLoad(decoder, () => this.handleLoadTimeout(source, freeze));
     }
 
@@ -265,10 +272,13 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         this.loadWatch = null;
     }
 
-    watchLoad(decoder, fail) {
+    watchLoad(decoder, fail, {targetTime = null, timeout = this.progressTimeoutMs, previous = null} = {}) {
         this.stopLoadWatch();
         const started = this.now();
-        const watch = {started, progressed:started, signature:null, timer:null};
+        // Give the standby decoder a brief chance to finish after the cut,
+        // even if its last useful progress happened before the handoff.
+        const progressed = previous ? Math.max(previous.progressed, started - Math.max(0, timeout - 400)) : started;
+        const watch = {started, progressed, signature:previous?.signature ?? null, timer:null};
         this.loadWatch = watch;
         const check = () => {
             if (this.loadWatch !== watch) return;
@@ -281,16 +291,14 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             if (decoder === this.video) this.pendingFrameCheck?.();
             if (this.loadWatch !== watch) return;
             // Events such as progress/canplay can repeat without useful data.
-            const ranges=decoder.buffered;let buffered=0;
-            for(let i=0;i<(ranges?.length||0);i++)buffered+=Math.max(0,ranges.end(i)-ranges.start(i));
-            const signature = [decoder.readyState, decoder.seeking, this.bufferedAhead(decoder, this.target?.time || 0).toFixed(3), buffered.toFixed(3)].join(':');
+            const signature = this.bufferProgress(decoder, targetTime);
             if (signature !== watch.signature) { watch.signature = signature; watch.progressed = at; }
-            if (at-watch.progressed >= this.progressTimeoutMs || at-watch.started >= this.maxLoadMs) {
+            if (at-watch.progressed >= timeout || at-watch.started >= this.maxLoadMs) {
                 this.stopLoadWatch();
                 fail();
                 return;
             }
-            watch.timer = this.setTimer(check, Math.min(250, this.progressTimeoutMs));
+            watch.timer = this.setTimer(check, Math.min(250, timeout));
         };
         check();
     }
@@ -304,6 +312,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
 
     failLoad(source, reason) {
         this.stopLoadWatch();
+        this.stopWarmWatch();
         this.requestId++; this.loadId++; this.preloadRequestId++;
         this.loadController?.abort(); this.waitController?.abort(); this.warmController?.abort();
         this.cancelFrameCallback();
@@ -358,6 +367,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         this.resumePreload = null;
         this.waitingForPreload = null;
         this.queuedWarm = null;
+        this.stopWarmWatch();
         if (!this.pendingFrameCheck) this.stopLoadWatch();
         this.video.pause();
         if (!this.pendingFrameCheck) this.onLoading(false);
@@ -369,6 +379,49 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             if (ranges.start(index) <= time && time < ranges.end(index)) return ranges.end(index) - time;
         }
         return 0;
+    }
+
+    isDeepPreload(time) {
+        return this.deepPreloadTimeoutMs > 0 && time >= 2;
+    }
+
+    bufferProgress(decoder, targetTime) {
+        const ranges = decoder.buffered;
+        const nearby = [];
+        for (let index = 0; index < (ranges?.length || 0); index++) {
+            const start = ranges.start(index), end = ranges.end(index);
+            // Include the preceding keyframe interval used by the proxy encoder.
+            const from = targetTime === null ? start : Math.max(start, targetTime - 2.1);
+            const to = targetTime === null ? end : Math.min(end, targetTime + .5);
+            if (to > from) nearby.push(`${from.toFixed(3)}-${to.toFixed(3)}`);
+        }
+        return [decoder.readyState, decoder.seeking, ...nearby].join(':');
+    }
+
+    stopWarmWatch() {
+        if (this.warmWatch) this.clearTimer(this.warmWatch.timer);
+        this.warmWatch = null;
+    }
+
+    watchWarm(source, time, decoder, valid, retried) {
+        const watch = {progressed:this.now(), signature:this.bufferProgress(decoder,time), timer:null};
+        this.warmWatch = watch;
+        const check = () => {
+            if (this.warmWatch !== watch) return;
+            if (!valid() || this.isPrepared(source, time, true)) return this.stopWarmWatch();
+            const at = this.now(), signature = this.bufferProgress(decoder, time);
+            if (signature !== watch.signature || document.hidden || this.video.paused || this.video.readyState < 3) {
+                watch.signature = signature;
+                watch.progressed = at;
+            }
+            if (!retried && at - watch.progressed >= this.deepPreloadTimeoutMs) {
+                this.onTransition({phase:'recovering', source, time, reason:'standby-no-progress'});
+                this.warm(source, time, {retry:true});
+                return;
+            }
+            watch.timer = this.setTimer(check, 250);
+        };
+        watch.timer = this.setTimer(check, 250);
     }
 
     isPrepared(source, time, autoplay) {
@@ -384,7 +437,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         return incoming.readyState >= 3 && this.bufferedAhead(incoming, time) + .001 >= needed;
     }
 
-    warm(source, timeSeconds = 0) {
+    warm(source, timeSeconds = 0, {retry = false} = {}) {
         const time = Math.max(0, Number(timeSeconds) || 0);
         if (this.switching || this.waitingForPreload) {
             this.queuedWarm = {source, time};
@@ -392,11 +445,12 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         }
         if (!source) return;
         if ((this.failedSources.get(source)||0)>Date.now()) return;
-        if (source === this.preloader.dataset.source && Math.abs(this.preloadedTime - time) < .001 && !this.preloader.error) return;
+        if (!retry && source === this.preloader.dataset.source && Math.abs(this.preloadedTime - time) < .001 && !this.preloader.error) return;
+        this.stopWarmWatch();
         const requestId = ++this.preloadRequestId;
         this.warmController?.abort();this.warmController=new AbortController();
         const warmOptions={signal:this.warmController.signal},preloader=this.preloader;
-        const reuseSource = preloader.dataset.source === source && !preloader.error;
+        const reuseSource = !retry && preloader.dataset.source === source && !preloader.error;
         preloader.pause();
         this.preloadedSource = '';
         this.preloadedTime = time;
@@ -410,6 +464,7 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             if (preloader.seeking || preloader.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
             if (Math.abs(preloader.currentTime - time) > this.frameTolerance) return;
             this.preloadedSource = source;
+            if (this.isPrepared(source, time, true)) this.stopWarmWatch();
             this.resumePreload?.();
         };
         const prepareAtMetadata = () => {
@@ -434,7 +489,9 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
         this.preloader.addEventListener('progress', markReady, warmOptions);
         this.onTransition({phase:'warm', source, time});
         if (!reuseSource) {
-            preloader.src = source;
+            // The media fragment tells the browser where to start fetching
+            // without changing the HTTP URL or the editor's source identity.
+            preloader.src = this.isDeepPreload(time) && !retry && !source.includes('#') ? `${source}#t=${time}` : source;
             if (this.explicitLoad) preloader.load();
         }
         if (preloader.readyState >= HTMLMediaElement.HAVE_METADATA) {
@@ -444,5 +501,6 @@ window.ConnectPreviewSource = class ConnectPreviewSource {
             // position. Give it the cut point before it requests video data.
             preloader.currentTime = time;
         }
+        if (this.isDeepPreload(time) && !this.isPrepared(source, time, true)) this.watchWarm(source, time, preloader, valid, retry);
     }
 };
