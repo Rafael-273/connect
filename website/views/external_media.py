@@ -86,7 +86,7 @@ from ..models.external_media import (
     external_media_project_upload_path,
     get_external_media_storage,
 )
-from ..external_media.services import MusicService, ProjectService
+from ..external_media.services import ExternalMediaProjectPipeline, MusicService, ProjectService
 from tempfile import TemporaryDirectory
 
 from ..external_media.editor_persistence import PreviewMutationMixin
@@ -3283,9 +3283,9 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                 locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
                 if locked.editorial_version != expected or locked.current_timeline_revision_id != revision.pk:
                     return JsonResponse({'error': 'A timeline foi alterada durante a transcrição. Tente novamente.'}, status=409)
-                job = locked.render_job
-                if not job:
-                    raise ValueError('O projeto ainda não possui uma faixa de legendas disponível.')
+                if locked.status not in {locked.Status.AWAITING_REVIEW, locked.Status.FINISHED}:
+                    return JsonResponse({'error': 'O projeto não está disponível para edição.'}, status=409)
+                job = ExternalMediaProjectPipeline.ensure_editor_render_job(locked, subtitle_style=style)
                 track, _ = SubtitleTrack.objects.get_or_create(job=job, language=job.original_language, defaults={'is_source': True})
                 existing = list(SubtitleCue.objects.filter(
                     track=track, start_ms__lt=mapped[-1][1], end_ms__gt=mapped[0][0],
@@ -3297,7 +3297,10 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                     job.save(update_fields=['subtitle_style', 'update_at'])
                 index = (SubtitleCue.all_objects.filter(track=track).aggregate(value=Max('cue_index'))['value'] or 0)
                 SubtitleCue.objects.bulk_create([SubtitleCue(track=track, cue_index=index+i, start_ms=left, end_ms=right, text=text) for i, (left, right, text) in enumerate(mapped, 1)])
-                updated = TimelineRevisionService._create(locked, revision.source_manifest, revision.edit_decision_set, 'Legendas geradas do áudio', self.member, revision)
+                updated = TimelineRevisionService._create(
+                    locked, revision.source_manifest, revision.edit_decision_set, 'Legendas geradas do áudio',
+                    self.member, revision, manual_captions=True,
+                )
                 TimelineRevisionService._record(TimelineRevisionService.session(locked, self.member, updated), revision, updated, 'GENERATE_AUDIO_CAPTIONS', {}, {}, self.member)
                 locked.refresh_from_db(fields=['editorial_version'])
                 return preview_revision_response(locked, self.member, updated, editorial_version=locked.editorial_version)

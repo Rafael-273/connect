@@ -248,6 +248,50 @@ class FreeProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertEqual(sorted((cue['start_ms'], cue['end_ms']) for cue in timeline['captions']), [(50, 400), (1050, 1400)])
         self.assertEqual(SourceTakeAnalysis.objects.filter(project=self.project).count(), 1)
 
+    def test_generate_first_manual_captions_without_automatic_captions_or_render_job(self):
+        from website.ai import TranscriptionSegment
+        from website.external_media.timeline import InternalTimelineBuilder
+
+        self.open_project(captions=False)
+        self.insert(self.upload('video.mp4'))
+        music = BackgroundMusicTrack.objects.create(
+            name='Fala', audio_file=SimpleUploadedFile('fala.wav', b'audio'),
+        )
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [
+            {'clip_id': 'fala', 'track_id': music.pk, 'start_ms': 0, 'end_ms': 1800},
+        ])
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.render_job_id)
+        with patch('website.external_media.caption_audio.CaptionAudioExtractor.extract', return_value=[object()]), \
+             patch('website.external_media.services.TranscriptionService.transcribe_detailed', return_value=[
+                 TranscriptionSegment(100, 600, 'Primeira legenda', 'segment'),
+             ]):
+            response = self.edit('transcribe_audio', {'kind': 'music', 'clip_ids': ['fala'],
+                                 'editorial_version': self.project.editorial_version, 'style_id': self.style.pk})
+        self.assertEqual(response.status_code, 200, response.content)
+        timeline = response.json()['timeline']
+        [cue] = timeline['captions']
+        self.assertEqual((cue['text'], cue['start_ms'], cue['end_ms']), ('Primeira legenda', 100, 600))
+        self.assertIn('SUBTITLES', timeline['capabilities']['editable'])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.render_job.subtitle_style_id, self.style.pk)
+        self.assertFalse(self.project.editor_settings.subtitles_enabled)
+        self.assertEqual(self.client.get(self.url('preview')).context['timeline']['captions'], [cue])
+
+        hidden = self.edit('caption_visibility', {'track_id': cue['track_id'], 'visible': False})
+        self.assertEqual(hidden.status_code, 200, hidden.content)
+        self.assertEqual(hidden.json()['timeline']['hidden_caption_track_ids'], [cue['track_id']])
+        self.assertEqual(self.edit('undo', {}).json()['timeline']['captions'], [cue])
+        self.assertEqual(self.edit('undo', {}).json()['timeline']['captions'], [])
+        self.assertEqual(self.edit('redo', {}).json()['timeline']['captions'], [cue])
+        self.project.refresh_from_db()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'Captions').mkdir()
+            [track], _ = InternalTimelineBuilder()._captions(self.project, root)
+            self.assertEqual(track['language'], 'pt')
+            self.assertIn('Primeira legenda', (root / 'Captions' / 'pt.srt').read_text(encoding='utf-8'))
+
     def test_translated_captions_follow_reused_and_reordered_takes(self):
         self.open_project(captions=True)
         self.project.configuration = {**self.project.configuration, 'caption_language': 'en'}

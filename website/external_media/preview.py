@@ -33,6 +33,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
+from .caption_visibility import editorial_captions_enabled
 from . import audio_effects, broll_keyframes, source_audio
 from .workspace import JobWorkspace
 from .video_order import clip_range, order_clips, timeline_mapping, relocate_item
@@ -411,7 +412,7 @@ class ProjectProxyService:
                     rendered_layers.append('OVERLAYS')
                 from .caption_visibility import visible_caption_tracks
                 tracks = visible_caption_tracks(job.subtitle_tracks.all().order_by('language', 'pk'), revision)
-                if tracks and project_editor_settings(project).subtitles_enabled:
+                if tracks and editorial_captions_enabled(project_editor_settings(project), revision.timeline):
                     from .services import RenderService
 
                     subtitle_output = workspace.file('output', 'timeline-review-subtitles.mp4')
@@ -499,15 +500,16 @@ class PreviewCapabilityRegistry:
     }
 
     @classmethod
-    def resolve(cls, project):
+    def resolve(cls, project, *, manual_captions=False):
         configured = project_editor_settings(project).preview_editable_capabilities or []
+        captions_enabled = project_editor_settings(project).subtitles_enabled or manual_captions
         declared = set(configured) & cls.ALL
-        if not project_editor_settings(project).subtitles_enabled:
+        if not captions_enabled:
             declared.discard(cls.SUBTITLES)
             configured = [item for item in configured if item != cls.SUBTITLES]
         plugin_codes = set(project_editor_settings(project).plugins.filter(is_enabled=True).values_list('code', flat=True))
         available = {cls.CUTS}
-        if project_editor_settings(project).subtitles_enabled:
+        if captions_enabled:
             available.add(cls.SUBTITLES)
         if MediaTemplatePlugin.Code.AUTO_TRACKING in plugin_codes:
             available.add(cls.TRANSFORMS)
@@ -527,6 +529,8 @@ class PreviewCapabilityRegistry:
             available.add(cls.GRAPHICS)
         implemented_editable = {cls.CUTS, cls.SUBTITLES, cls.TRANSFORMS, cls.GRAPHICS, cls.BROLL, cls.CAMERA_SWITCHES}
         editable = [item for item in configured if item in available and item in implemented_editable]
+        if manual_captions and cls.SUBTITLES not in editable:
+            editable.append(cls.SUBTITLES)
         if cls.GRAPHICS in available and cls.GRAPHICS not in editable:
             editable.append(cls.GRAPHICS)
         if cls.BROLL in available and cls.BROLL not in editable:
@@ -593,7 +597,7 @@ class PreviewCompositionService:
     @classmethod
     def hydrate_legacy_caption_clock(cls, project, timeline):
         """Expose legacy revision captions on their authoritative edited clock."""
-        if not project_editor_settings(project).subtitles_enabled:
+        if not editorial_captions_enabled(project_editor_settings(project), timeline):
             timeline['captions'] = []
             return timeline
         if not project.render_job_id:
@@ -632,7 +636,7 @@ class PreviewCompositionService:
     @classmethod
     def compose(
         cls, project, source_manifest, decisions, revision,
-        overlays_override=None, brolls_override=None,
+        overlays_override=None, brolls_override=None, manual_captions=False,
     ):
         proxies = {
             item.source_id: item
@@ -822,7 +826,7 @@ class PreviewCompositionService:
         review_cues = {
             item.get('index'): item for item in timing_review.get('cues', [])
         } if timing_review.get('job_id') == project.render_job_id else {}
-        if project.render_job_id and project_editor_settings(project).subtitles_enabled:
+        if project.render_job_id and (project_editor_settings(project).subtitles_enabled or manual_captions):
             for cue in SubtitleCue.objects.filter(track__job_id=project.render_job_id).select_related('track').order_by(
                 'track__language', 'start_ms', 'pk',
             ):
@@ -851,7 +855,7 @@ class PreviewCompositionService:
                         and end_ms == review_cues[cue.cue_index].get('end_ms')
                     ),
                 })
-        capabilities = PreviewCapabilityRegistry.resolve(project)
+        capabilities = PreviewCapabilityRegistry.resolve(project, manual_captions=manual_captions)
         overlays = (
             deepcopy(overlays_override)
             if overlays_override is not None
@@ -940,6 +944,7 @@ class PreviewCompositionService:
             'overlay_tracks': [{'id': 'OVERLAYS', 'role': 'overlay', 'clips': overlays}],
             'overlays': overlays,
             'captions': captions,
+            **({'manual_captions_enabled': True} if manual_captions else {}),
             'caption_clock': 'edited',
             'caption_styles': cls.caption_styles(project),
             'markers': markers,
@@ -1947,12 +1952,12 @@ class TimelineRevisionService:
     @transaction.atomic
     def update_caption_visibility(cls, project, member, track_id, visible):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
-        if not locked.editor_settings.subtitles_enabled or not isinstance(visible, bool):
+        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        if not editorial_captions_enabled(locked.editor_settings, current.timeline) or not isinstance(visible, bool):
             raise ValueError('Visibilidade de legenda inválida.')
         track = SubtitleTrack.objects.filter(pk=track_id, job_id=locked.render_job_id).first()
         if not track:
             raise ValueError('Faixa de legenda não encontrada.')
-        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         hidden = set((current.timeline or {}).get('hidden_caption_track_ids') or [])
         previous = track.pk not in hidden
         if visible == previous:
@@ -2396,7 +2401,7 @@ class TimelineRevisionService:
         if locked.is_free:
             if not revision.timeline.get('clips') and not revision.timeline.get('source_audio_clips'):
                 raise ValueError('Adicione um vídeo à faixa principal antes de renderizar.')
-            ExternalMediaProjectPipeline.ensure_free_render_job(locked)
+            ExternalMediaProjectPipeline.ensure_editor_render_job(locked)
         # The revision proxy improves visual review, but it is asynchronous
         # infrastructure. A slow preview worker must never prevent approval
         # or leave a project stuck in review; the final renderer consumes this
@@ -2426,8 +2431,10 @@ class TimelineRevisionService:
         overlays=None, brolls=None, music_override_track_id=None, music_tracks=None, music_volume=None, audio_mix=None,
         reuse_review_video=False, hidden_caption_track_ids=None, new_source_id=None, new_source_transcript=None,
         restored_cut=None, narration_clips=None, original_audio=None, original_audio_links=None, operation_id=None,
+        manual_captions=False,
     ):
         number = (project.timeline_revisions.aggregate(value=Max('revision'))['value'] or 0) + 1
+        manual_captions = manual_captions or bool(parent and parent.timeline.get('manual_captions_enabled'))
         # Overlay edits live in the revision itself. Preserve them when another
         # kind of edit creates a child revision, otherwise template overlays
         # would silently return and manual overlays would disappear.
@@ -2444,7 +2451,7 @@ class TimelineRevisionService:
                 source['duration_ms'] = durations.get(source['id'])
         timeline = PreviewCompositionService.compose(
             project, composition_manifest, decisions, number,
-            overlays_override=overlays, brolls_override=brolls,
+            overlays_override=overlays, brolls_override=brolls, manual_captions=manual_captions,
         )
         caption_aliases = {}
         if parent:
@@ -2487,7 +2494,7 @@ class TimelineRevisionService:
                 decisions = {**decisions, 'operations': [*(decisions.get('operations') or []), *proposals]}
                 timeline = PreviewCompositionService.compose(
                     project, composition_manifest, decisions, number,
-                    overlays_override=overlays, brolls_override=brolls,
+                    overlays_override=overlays, brolls_override=brolls, manual_captions=manual_captions,
                 )
         source_audio.detect_source_audio(project, composition_manifest, timeline, StorageService(), VideoAssemblyService())
         previous = parent.timeline if parent else None
@@ -2570,7 +2577,7 @@ class TimelineRevisionService:
         )
         if not words:
             return
-        job = ExternalMediaProjectPipeline.ensure_free_render_job(project)
+        job = ExternalMediaProjectPipeline.ensure_editor_render_job(project)
         track, _ = SubtitleTrack.objects.get_or_create(
             job=job, language=job.original_language, defaults={'is_source': True},
         )

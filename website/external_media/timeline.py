@@ -977,11 +977,11 @@ class InternalTimelineBuilder:
         }
 
     def _captions(self, project, package_root):
-        if not project.render_job_id or not project_editor_settings(project).subtitles_enabled:
+        from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
+        revision = project.approved_timeline_revision or project.current_timeline_revision
+        if not project.render_job_id or not editorial_captions_enabled(project_editor_settings(project), revision.timeline if revision else None):
             return [], []
         captions, assets = [], []
-        from .caption_visibility import visible_caption_tracks
-        revision = project.approved_timeline_revision or project.current_timeline_revision
         for track in visible_caption_tracks(project.render_job.subtitle_tracks.prefetch_related('cues').all(), revision):
             cues = []
             srt_lines = []
@@ -1014,16 +1014,16 @@ class InternalTimelineBuilder:
         it for an exact visual result or hide it after importing the packaged SRT
         as native captions in Premiere.
         """
+        from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
+        revision = project.approved_timeline_revision or project.current_timeline_revision
         job = getattr(project, 'render_job', None)
-        if not job or not project_editor_settings(project).subtitles_enabled or duration_ms <= 0:
+        if not job or duration_ms <= 0 or not editorial_captions_enabled(project_editor_settings(project), revision.timeline if revision else None):
             return None, None
         tracks = list(
             job.subtitle_tracks.filter(language__in=job.output_languages)
             .prefetch_related('cues')
             .order_by('pk')
         )
-        from .caption_visibility import visible_caption_tracks
-        revision = project.approved_timeline_revision or project.current_timeline_revision
         tracks = visible_caption_tracks(tracks, revision)
         if not tracks:
             return None, None

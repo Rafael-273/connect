@@ -3233,10 +3233,10 @@ class ExternalMediaProjectPipeline:
             self._step(project, 'render', ProjectPipelineStep.Status.RUNNING)
             # Cues already use edited time. Validate against the approved clip
             # sequence before spending time assembling/mastering the final file.
-            from .caption_visibility import visible_caption_tracks
+            from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
             revision = project.approved_timeline_revision or project.current_timeline_revision
             visible_tracks = visible_caption_tracks(ExternalMediaPipeline._ordered_output_tracks(project.render_job), revision)
-            if not version.subtitles_enabled:
+            if not editorial_captions_enabled(version, revision.timeline if revision else None):
                 visible_tracks = []
             elif getattr(project, 'is_free', False):
                 active_tracks = {cue['track_id'] for cue in revision.timeline.get('captions', [])}
@@ -4626,13 +4626,13 @@ class ExternalMediaProjectPipeline:
         ]
 
     @staticmethod
-    def ensure_free_render_job(project):
+    def ensure_editor_render_job(project, *, subtitle_style=None):
         if project.render_job_id:
             return project.render_job
-        style = SubtitleStyle.objects.filter(is_active=True).first()
+        version = project_editor_settings(project)
+        style = subtitle_style or version.subtitle_style or SubtitleStyle.objects.filter(is_active=True).first()
         if not style:
             raise ValueError('Cadastre um estilo de legenda ativo para finalizar o projeto.')
-        version = project_editor_settings(project)
         job = ExternalMediaJob.objects.create(
             created_by=project.created_by, processing_project=project, name=project.name,
             original_language=version.original_language, output_languages=list(version.output_languages),
