@@ -295,6 +295,31 @@ def clone_items(items):
     return copies
 
 
+def paste_text_items(source_overlays, ids, sequence, start_ms):
+    """Copy selected texts and complete groups from an immutable revision."""
+    if not isinstance(ids, list) or not ids or not all(isinstance(value, str) for value in ids):
+        raise ValueError('Seleção de textos inválida.')
+    selected = set(ids)
+    by_id = {item['id']: item for item in source_overlays}
+    if any(by_id.get(key, {}).get('type') not in ('TEXT', GROUP) for key in selected):
+        raise ValueError('Os textos copiados não estão disponíveis.')
+    included = selected | {child['id'] for key in selected for child in descendants(source_overlays, by_id[key])}
+    items = deepcopy([item for item in source_overlays if item['id'] in included])
+    start = int(start_ms)
+    first = min(item['start_ms'] for item in items)
+    span = max(item['end_ms'] for item in items) - first
+    if start < 0 or start + span > sequence['duration_ms']:
+        raise ValueError('Mova o cursor para uma posição onde todos os textos caibam na timeline.')
+    for item in items:
+        while item.get('parent_id') and item['parent_id'] not in included:
+            reparent(item, by_id[item['parent_id']], sequence)
+    copies = clone_items(items)
+    for item in copies:
+        remap_span(item, first, start, 1)
+        item.pop('preview_asset_id', None)
+    return copies
+
+
 def adapt_items(items, source, destination, playhead):
     result = clone_items(items)
     original_start = min(item['start_ms'] for item in result)

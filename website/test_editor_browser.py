@@ -16,6 +16,13 @@ from website.external_media.preview import TimelineRevisionService
 
 @skipUnless(os.environ.get('FILADELFIA_PLAYWRIGHT_MODULE'), 'Set FILADELFIA_PLAYWRIGHT_MODULE to run Chrome checks')
 class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
+    def test_copy_and_paste_texts_in_timeline(self):
+        for name, start in [('clipboard-a', 500), ('clipboard-b', 750)]:
+            TimelineRevisionService.mutate_overlay(self.project, self.member, name, {
+                'graphic_version': 1, 'content': {'text': name}, 'start_ms': start, 'end_ms': start + 1000,
+            }, create=True)
+        self.browser_check('editor_text_clipboard.browser.cjs')
+
     def test_multiple_font_uploads(self):
         self.browser_check('editor_fonts_multiple.browser.cjs')
 

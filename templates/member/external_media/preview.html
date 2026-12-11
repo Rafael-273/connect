@@ -500,6 +500,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     .editor-track__clip.has-transition-in{border-left:3px solid #fef3c7}
     .editor-track__clip.has-transition-out{border-right:3px solid #fef3c7}
     .preview-broll-item.is-fullscreen.is-buffering{background-color:#08090d;opacity:1!important;transform:none!important;filter:none!important;clip-path:none!important;mask-image:none!important}
+    #audio-captions-modal .preview-modal__card{background:#15181e;color:#f5f7fa;border:1px solid #414956}
+    #audio-captions-modal .text-gray-400{color:#b4becc}
+    #audio-captions-modal select.preview-input,#audio-captions-close{background:#252d39;border:1px solid #687588;color:#f5f7fa;color-scheme:dark}
+    #audio-captions-modal select.preview-input{appearance:auto;background-image:none;min-height:2.75rem;padding:.55rem .75rem}
+    #audio-captions-modal :is(select,button):focus-visible{outline:2px solid #a8ceff;outline-offset:3px}
+    #audio-captions-status:empty{display:none}
 </style>
 <link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20261119-timeline-gestures">
 <link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=1">
@@ -592,7 +598,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     <div class="preview-modal__card">
         <div class="editor-mobile-sheet__head"><strong id="mobile-tools-title">Mais ferramentas</strong><button type="button" id="mobile-tools-close" aria-label="Fechar ferramentas"><i class="fas fa-xmark" aria-hidden="true"></i></button></div>
         <div class="editor-mobile-sheet__grid" data-mobile-section="add"></div>
-        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
+        <div class="editor-mobile-sheet__grid" data-mobile-section="more"><button type="button" data-open-audio-captions><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas do áudio</span></button><button type="button" data-copy-text><i class="fas fa-copy" aria-hidden="true"></i><span>Copiar textos</span></button><button type="button" data-paste-text><i class="fas fa-paste" aria-hidden="true"></i><span>Colar textos no cursor</span></button><button type="button" id="mobile-timeline-display" aria-haspopup="dialog"><i class="fas fa-layer-group" aria-hidden="true"></i><span>Visualização da timeline</span></button><button type="button" id="mobile-edit-caption" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar texto</span></button><button type="button" id="mobile-expand" aria-pressed="false"><i class="fas fa-expand" aria-hidden="true"></i><span>Ampliar preview</span></button></div>
     </div>
 </div>
 
@@ -634,7 +640,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 
 <div class="preview-modal" id="audio-captions-modal" role="dialog" aria-modal="true" aria-labelledby="audio-captions-title">
  <div class="preview-modal__card"><div class="flex items-center justify-between gap-4"><h2 id="audio-captions-title" class="text-xl font-black">Criar legendas do áudio</h2><button type="button" id="audio-captions-close" aria-label="Fechar" class="media-btn media-muted">×</button></div>
- <p class="text-sm text-gray-400 mt-2">Escolha um trecho da timeline para transcrever a fala.</p>
+ <p class="text-sm text-gray-400 mt-2">Escolha uma faixa da timeline. Todos os trechos da faixa serão transcritos.</p>
  <label class="block mt-4 text-sm">Faixa de áudio<select id="audio-captions-source" class="preview-input w-full mt-1"></select></label>
  <label class="block mt-4 text-sm">Modelo de legenda<select id="audio-captions-style" class="preview-input w-full mt-1"><option value="">Manter modelo atual</option>{% for style in subtitle_styles %}<option value="{{ style.pk }}">{{ style.name }}</option>{% endfor %}</select></label>
  <p class="text-xs text-gray-400 mt-2">O modelo escolhido será aplicado às legendas originais do projeto.</p>
@@ -752,6 +758,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <div id="preview-text-menu" class="preview-text-menu" role="menu" aria-label="Opções de texto" hidden>
     <span class="preview-text-menu__heading">TEXTO</span>
     <button type="button" role="menuitem" data-text-menu-create><i class="fas fa-plus" aria-hidden="true"></i><span><strong>Nova camada de texto</strong><small>Adicione um texto à timeline</small></span></button>
+    <button type="button" role="menuitem" data-copy-text><i class="fas fa-copy" aria-hidden="true"></i>Copiar textos</button>
+    <button type="button" role="menuitem" data-paste-text><i class="fas fa-paste" aria-hidden="true"></i>Colar textos no cursor</button>
     <button type="button" role="menuitem" data-open-graphic-presets><i class="fas fa-layer-group" aria-hidden="true"></i><span><strong>Presets de texto</strong><small>Use estilos e composições salvos</small></span></button>
 </div>
 <dialog id="graphic-library" aria-labelledby="graphic-library-title">
@@ -763,7 +771,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     <div data-library-content></div>
 </dialog>
 <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title"><h2 id="shortcuts-title" class="text-xl font-bold">Atalhos da timeline</h2><dl class="text-sm my-4 space-y-2">
-<div><dt class="font-bold">Espaço</dt><dd>Reproduzir / pausar</dd></div><div><dt class="font-bold">← / → · Shift · Ctrl/Cmd</dt><dd>Um quadro · 1 segundo · 5 segundos</dd></div><div><dt class="font-bold">↑ / ↓ · Home / End</dt><dd>Take anterior / próximo · início / fim</dd></div><div><dt class="font-bold">V · B · C ou Ctrl/Cmd K</dt><dd>Seleção · lâmina · cortar</dd></div><div><dt class="font-bold">Arrastar em espaço vazio · Shift · Esc</dt><dd>Selecionar legendas por retângulo · adicionar à seleção · cancelar</dd></div><div><dt class="font-bold">Ctrl/Cmd C · Ctrl/Cmd V</dt><dd>Copiar legenda selecionada · colar nova legenda no cursor</dd></div><div><dt class="font-bold">S · Alt durante arraste · T</dt><dd>Magnetismo · suspender encaixe · ajustar tempos por quadro</dd></div><div><dt class="font-bold">+ / − · Del</dt><dd>Zoom · remover seleção</dd></div><div><dt class="font-bold">Ctrl/Cmd Z · Shift Ctrl/Cmd Z ou Ctrl/Cmd Y</dt><dd>Desfazer · refazer</dd></div></dl><form method="dialog"><button class="media-btn media-muted">Fechar</button></form></dialog>
+<div><dt class="font-bold">Espaço</dt><dd>Reproduzir / pausar</dd></div><div><dt class="font-bold">← / → · Shift · Ctrl/Cmd</dt><dd>Um quadro · 1 segundo · 5 segundos</dd></div><div><dt class="font-bold">↑ / ↓ · Home / End</dt><dd>Take anterior / próximo · início / fim</dd></div><div><dt class="font-bold">V · B · C ou Ctrl/Cmd K</dt><dd>Seleção · lâmina · cortar</dd></div><div><dt class="font-bold">Arrastar em espaço vazio · Shift · Esc</dt><dd>Selecionar legendas por retângulo · adicionar à seleção · cancelar</dd></div><div><dt class="font-bold">Ctrl/Cmd C · Ctrl/Cmd V</dt><dd>Copiar textos selecionados ou uma legenda · colar no cursor</dd></div><div><dt class="font-bold">S · Alt durante arraste · T</dt><dd>Magnetismo · suspender encaixe · ajustar tempos por quadro</dd></div><div><dt class="font-bold">+ / − · Del</dt><dd>Zoom · remover seleção</dd></div><div><dt class="font-bold">Ctrl/Cmd Z · Shift Ctrl/Cmd Z ou Ctrl/Cmd Y</dt><dd>Desfazer · refazer</dd></div></dl><form method="dialog"><button class="media-btn media-muted">Fechar</button></form></dialog>
 <dialog id="precision-dialog" aria-labelledby="precision-title"><form id="precision-form">
 <h2 id="precision-title" class="text-xl font-bold">Ajustar tempos por quadro</h2><p id="precision-rate" class="text-sm my-3"></p>
 <label class="block my-3">Quadro inicial (a partir de 0)<input id="precision-start" type="number" min="0" step="1" required></label>
@@ -1008,8 +1016,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     let selectedMusicIds = new Set(), musicMultiSelect = false;
     let selectedBrollIds = new Set(), selectedCaptionIds = new Set(), activeAdjustmentTab = '', activeTranscriptCueId = null;
     const captionClipboardKey='connect-caption-clipboard-{{ project.public_id }}';
+    const graphicClipboardKey='connect-graphic-clipboard-{{ project.public_id }}';
     let captionClipboard=null;
+    let graphicClipboard=null, graphicCopyPending=null;
     try{captionClipboard=JSON.parse(sessionStorage.getItem(captionClipboardKey)||'null')}catch(_){}
+    try{graphicClipboard=JSON.parse(sessionStorage.getItem(graphicClipboardKey)||'null')}catch(_){}
     const BROLL_CLIPBOARD_KEY = 'connect-broll-settings-{{ project.public_id }}';
     const COLOR_CLIPBOARD_KEY = 'connect-color-settings-{{ project.public_id }}';
     let brollSettingsClipboard = null;
@@ -2353,6 +2364,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     function copyCaption(){
         const cue=selectedCaption();if(!cue)return;
+        graphicClipboard=null;
+        try{sessionStorage.removeItem(graphicClipboardKey)}catch(_){}
         captionClipboard={track_id:cue.track_id,text:cue.text,duration_ms:Number(cue.end_ms)-Number(cue.start_ms)};
         try{sessionStorage.setItem(captionClipboardKey,JSON.stringify(captionClipboard))}catch(_){}
         updateEditControls();
@@ -2363,6 +2376,46 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const edit=commitCollectionEdit('captions',null,'{% url "external_media_project_preview_subtitle_create" project.public_id %}',payload,false);
         if(!edit){saveStatus.textContent='Escolha um espaço livre na faixa da legenda.';return}
         return selectCreatedCaption(edit,payload.track_id);
+    }
+    function copyableGraphics(){
+        if(inspectorSelection?.kind!=='overlay')return [];
+        const ids=selectedGraphicIds.size?[...selectedGraphicIds]:[inspectorSelection.id];
+        return ids.map(id=>graphicEditor.model(id)).filter(item=>['TEXT',ConnectTextGraphics.GROUP].includes(item?.type));
+    }
+    function updateGraphicClipboardButtons(menu){
+        menu.querySelector('[data-copy-text]').disabled=!copyableGraphics().length;
+        menu.querySelector('[data-paste-text]').disabled=!graphicClipboard;
+    }
+    function copyGraphics(items){
+        const entry={ids:items.map(item=>item.id),source_revision:null};
+        graphicClipboard=entry;
+        const saving=editorPersistence.flush().then(()=>{
+            if(graphicClipboard!==entry)return;
+            entry.source_revision=activePreviewRevision;
+            try{sessionStorage.setItem(graphicClipboardKey,JSON.stringify(entry))}catch(_){}
+            saveStatus.textContent=items.length===1?'Texto copiado':`${items.length} textos copiados`;
+        }).catch(error=>{
+            if(graphicClipboard===entry){graphicClipboard=null;saveStatus.textContent=error.message}
+        }).finally(()=>{if(graphicCopyPending===saving)graphicCopyPending=null});
+        graphicCopyPending=saving;
+    }
+    async function pasteGraphics(position){
+        try{
+            await graphicCopyPending;
+            const entry=graphicClipboard;
+            if(!entry?.source_revision)return;
+            await withEditorBarrier(async()=>{
+                const pending=api(graphicUrl(null),{...entry,graphic_action:'paste_text',start_ms:Math.round(snapToFrame(position))},{dropValidation:true});
+                const [data]=await Promise.all([pending,editorPersistence.flush()]);
+                applyTimeline(data,true,false);
+                const first=graphicEditor.model(data.overlay_id);
+                if(!first)return;
+                selectedGraphicIds.clear();
+                for(const id of data.overlay_ids||[first.id])selectedGraphicIds.add(id);
+                selectInspector('overlay',first.id,first.purpose||first.content?.text||'Texto');
+                renderTimelineSelection();
+            });
+        }catch(error){saveStatus.textContent=error.message}
     }
     async function splitMusicClip(clipId,point){
         editorPersistence.flushScheduled();
@@ -4699,6 +4752,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function openMobileTools(section,trigger){
         mobileToolsTrigger=trigger;
         if(section==='more'){
+            updateGraphicClipboardButtons(mobileToolsModal);
             const grid=mobileToolsModal.querySelector('[data-mobile-section="more"]');
             grid.querySelectorAll('[data-mobile-caption-visibility]').forEach(button=>button.remove());
             document.querySelectorAll('#editor-tracks .caption-visibility').forEach(original=>{
@@ -4872,7 +4926,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(event.key==='Escape'&&reviewPanel.classList.contains('is-open')&&!editorTyping()){setReviewPanel(false);return}
         if(editorTyping())return;
         const key=event.key.toLowerCase(),modified=event.ctrlKey||event.metaKey;
-        if(modified&&key==='c'&&selectedCaption()&&!window.getSelection()?.toString()){event.preventDefault();copyCaption();return}
+        if(modified&&key==='c'&&!window.getSelection()?.toString()){
+            const items=copyableGraphics();
+            if(items.length){event.preventDefault();if(!event.repeat)copyGraphics(items);return}
+            if(selectedCaption()){event.preventDefault();copyCaption();return}
+        }
+        if(modified&&key==='v'&&graphicClipboard){event.preventDefault();if(!event.repeat)pasteGraphics(globalMs);return}
         if(modified&&key==='v'&&captionClipboard){event.preventDefault();pasteCaption();return}
         if(modified&&key!=='k'&&!['ArrowLeft','ArrowRight'].includes(event.key))return;
         if(key==='s'){event.preventDefault();toggleMagneticSnapping();return}
@@ -5143,12 +5202,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     textMenuTrigger.onclick=event=>{
         event.stopPropagation();
         if(!textMenu.hidden){closeTextMenu();return}
+        updateGraphicClipboardButtons(textMenu);
         const bounds=textMenuTrigger.getBoundingClientRect();
         textMenu.style.top=`${Math.max(8,Math.min(bounds.top,window.innerHeight-180))}px`;
         textMenu.style.right=`${Math.max(8,window.innerWidth-bounds.left+8)}px`;
         textMenu.hidden=false;textMenuTrigger.setAttribute('aria-expanded','true');
         textMenu.querySelector('[role="menuitem"]').focus();
     };
+    for(const menu of [textMenu,mobileToolsModal]){
+        const close=()=>menu===textMenu?closeTextMenu(true):closeMobileTools();
+        menu.querySelector('[data-copy-text]').onclick=()=>{const items=copyableGraphics();close();if(items.length)copyGraphics(items)};
+        menu.querySelector('[data-paste-text]').onclick=()=>{close();pasteGraphics(globalMs)};
+    }
     textMenu.querySelector('[data-text-menu-create]').onclick=()=>{closeTextMenu();document.getElementById('add-timeline-text').click()};
     textMenu.querySelector('[data-open-graphic-presets]').addEventListener('click',()=>closeTextMenu());
     document.addEventListener('click',event=>{if(!textMenu.hidden&&!textMenu.contains(event.target)&&event.target!==textMenuTrigger)closeTextMenu()});
@@ -5158,17 +5223,22 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.querySelectorAll('[data-open-audio-captions]').forEach(button=>button.addEventListener('click',()=>{
         if(isMobileEditor())closeMobileTools();
         audioCaptionsSource.replaceChildren();
-        const add=(kind,id,label)=>{const option=document.createElement('option');option.value=JSON.stringify({kind,clip_id:String(id)});option.textContent=label;audioCaptionsSource.append(option)};
-        (timeline.source_audio_clips||[]).forEach((clip,index)=>add('audio',clip.id,`Áudio original ${index+1} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
-        (timeline.narration_clips||[]).forEach((clip,index)=>add('narration',clip.id,`${clip.name||`Narração ${index+1}`} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
-        (timeline.music?.tracks||[]).forEach((clip,index)=>add('music',clip.clip_id||`legacy-${clip.id}`,`${clip.name||`Música ${index+1}`} · ${fmt(clip.start_ms)} – ${fmt(clip.end_ms)}`));
+        const audioRows=document.querySelectorAll('#editor-tracks :is(.editor-track--audio,.editor-track--narration,.editor-track--music)');
+        for(const row of audioRows){
+            const clips=[...row.querySelectorAll('[data-clip-key]')].map(node=>node._timeline);
+            if(!clips.length)continue;
+            const kind=clips[0].kind;
+            const clipIds=clips.map(({item})=>String(kind==='music'?item.clipId:item.id));
+            const option=new Option(row.dataset.trackLabel,JSON.stringify({kind,clip_ids:clipIds}));
+            audioCaptionsSource.add(option);
+        }
         audioCaptionsGenerate.disabled=!audioCaptionsSource.options.length;
         audioCaptionsStatus.textContent=audioCaptionsSource.options.length?'':'Adicione uma faixa de áudio à timeline para criar legendas.';
         audioCaptionsModal.classList.add('is-open');audioCaptionsSource.focus();
     }));
     document.getElementById('audio-captions-close').onclick=()=>audioCaptionsModal.classList.remove('is-open');
     audioCaptionsGenerate.onclick=async()=>{
-        audioCaptionsGenerate.disabled=true;audioCaptionsStatus.textContent='Transcrevendo o áudio. Isso pode levar alguns minutos…';
+        audioCaptionsGenerate.disabled=true;audioCaptionsStatus.textContent='Transcrevendo a faixa. Isso pode levar alguns minutos…';
         try{await withEditorBarrier(async()=>{
             const body={...JSON.parse(audioCaptionsSource.value),style_id:document.getElementById('audio-captions-style').value,editorial_version:editorPersistence.version};
             const response=await fetch('{% url "external_media_project_preview_transcribe_audio" project.public_id %}',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(body)});

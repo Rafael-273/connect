@@ -60,25 +60,35 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
-    def test_generate_captions_from_music_with_style_and_timeline_offset(self):
+    def test_generate_captions_for_an_audio_layer_with_silence_and_timeline_offsets(self):
         from website.ai import TranscriptionSegment
         from website.models.external_media import BackgroundMusicTrack, SubtitleStyle
         music = BackgroundMusicTrack.objects.create(name='Fala', audio_file=SimpleUploadedFile('fala.wav', b'audio'))
         TimelineRevisionService.update_music_tracks(self.project, self.member, [
-            {'clip_id': 'fala', 'track_id': music.pk, 'start_ms': 5000, 'end_ms': 9000, 'source_in_ms': 1000},
+            {'clip_id': 'fala', 'track_id': music.pk, 'start_ms': 5000, 'end_ms': 6500, 'source_in_ms': 1000, 'layer': 0},
+            {'clip_id': 'silencio', 'track_id': music.pk, 'start_ms': 6500, 'end_ms': 7500, 'layer': 0},
+            {'clip_id': 'final', 'track_id': music.pk, 'start_ms': 8000, 'end_ms': 10000, 'source_in_ms': 4000, 'layer': 0},
+            {'clip_id': 'outra-faixa', 'track_id': music.pk, 'start_ms': 5000, 'end_ms': 6500, 'layer': 1},
         ])
         self.project.refresh_from_db()
         style = SubtitleStyle.objects.create(name='Fonte nova', font_name='Arial')
         endpoint = reverse('external_media_project_preview_transcribe_audio', args=[self.project.public_id])
-        payload = {'kind': 'music', 'clip_id': 'fala', 'style_id': style.pk, 'editorial_version': self.project.editorial_version}
+        payload = {'kind': 'music', 'clip_ids': ['final', 'silencio', 'fala'],
+                   'style_id': style.pk, 'editorial_version': self.project.editorial_version}
         with patch('website.external_media.services.StorageService.ffmpeg_input', return_value='/tmp/audio.wav'), \
              patch('website.external_media.ffmpeg_runner.FFmpegRunner.run'), \
              patch('website.external_media.services.AudioExtractor.extract', return_value=[]), \
-             patch('website.external_media.services.TranscriptionService.transcribe', return_value=[TranscriptionSegment(500, 1500, 'Olá mundo', 'segment')]):
+             patch('website.external_media.services.TranscriptionService.transcribe_detailed', side_effect=[
+                 [TranscriptionSegment(500, 1500, 'Olá mundo', 'segment')], [],
+                 [TranscriptionSegment(100, 600, 'Até logo', 'segment')],
+             ]) as transcription:
             response = self.client.post(endpoint, json.dumps(payload), content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(transcription.call_count, 3)
         cue = SubtitleCue.objects.get(track=self.cue.track, text='Olá mundo')
         self.assertEqual((cue.start_ms, cue.end_ms), (5500, 6500))
+        final = SubtitleCue.objects.get(track=self.cue.track, text='Até logo')
+        self.assertEqual((final.start_ms, final.end_ms), (8100, 8600))
         self.project.render_job.refresh_from_db()
         self.assertEqual(self.project.render_job.subtitle_style_id, style.pk)
         self.assertTrue(any(item['text'] == 'Olá mundo' for item in response.json()['timeline']['captions']))

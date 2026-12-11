@@ -53,6 +53,27 @@ class GraphicTimelineTests(EditorFixture, TestCase):
         self.assertEqual(layers, [second, first, third])
         self.mutation({'graphic_action': 'reorder', 'target_id': 'inexistente', 'placement': 'after'}, first, want=400)
 
+    def test_paste_preserves_copied_group_and_spacing_in_one_revision(self):
+        first = self.layer('Primeiro', end_ms=1500, style={'font_size': 93})
+        second = self.layer('Segundo', start_ms=700, end_ms=1700)
+        third = self.layer('Terceiro', start_ms=2300, end_ms=3100)
+        grouped = self.mutation({'graphic_action': 'group', 'ids': [first, second]})
+        group = grouped['overlay_id']
+        self.mutation({'delete': True}, third)
+        payload = {'graphic_action': 'paste_text', 'ids': [group, first, third],
+                   'source_revision': grouped['revision'], 'start_ms': 5000}
+        pasted = self.mutation(payload)
+        overlays = {item['id']: item for item in pasted['timeline']['overlays']}
+        new_group, new_third = pasted['overlay_ids']
+        self.assertEqual(overlays[new_group]['start_ms'], 5000)
+        self.assertEqual(overlays[new_third]['start_ms'], 6800)
+        children = sorted((item for item in overlays.values() if item.get('parent_id') == new_group),
+                          key=lambda item: item['start_ms'])
+        self.assertEqual([(item['start_ms'], item['end_ms']) for item in children], [(5000, 6000), (5200, 6200)])
+        self.assertEqual(children[0]['style']['font_size'], 93)
+        self.assertEqual(overlays[first]['parent_id'], group)
+        self.mutation({**payload, 'start_ms': 9000}, want=400)
+
     def test_timeline_groups_styles_composition_and_independent_instances(self):
         first = self.layer('Culto de', style={'color': '#FA3415', 'font_face': 'montserrat-400', 'underline': True})
         second = self.layer('Celebração', start_ms=750, position={'x': .42, 'y': .62}, style={'font_size': 93})

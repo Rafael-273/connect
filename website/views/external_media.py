@@ -3153,7 +3153,48 @@ class ExternalMediaProjectPreviewCaptionVisibilityView(ExternalMediaRequiredMixi
 
 
 class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin, View):
-    """Transcribe one existing timeline clip, then commit against its original revision."""
+    """Transcribe a timeline audio layer and save in one editorial revision."""
+
+    @staticmethod
+    def clip_sources(project, timeline, kind):
+        duration = timeline['sequence']['duration_ms']
+        if kind == 'music':
+            tracks = MusicService.selected_tracks(project.editor_settings, timeline, project.configuration or {})
+            tracks = [track for track in tracks if track.get('file') and ProjectService.file_exists(track['file'])]
+            slot = duration / max(1, len(tracks))
+
+            def fade(track, default):
+                if track.get('transition') != 'CONSTANT_POWER':
+                    return 0
+                return min(float(track.get('transition_duration_ms') or default), slot * .45)
+
+            sources = {}
+            for index, track in enumerate(tracks):
+                start, end = track.get('start_ms'), track.get('end_ms')
+                if start is None:
+                    start = max(0, index * slot - (fade(track, 2000) if index else 0))
+                if end is None:
+                    end = min(duration, (index + 1) * slot + (fade(tracks[index + 1], 2000) if index + 1 < len(tracks) else 0))
+                key = str(track.get('clip_id') or track.get('id') or '0')
+                sources[key] = ({**track, 'start_ms': round(start), 'end_ms': round(end)}, track['file'])
+            return sources
+        if kind == 'narration':
+            from ..external_media.narration import timeline_clips
+
+            clips = timeline_clips(timeline)
+            narrations = {str(item.public_id): item.audio_file for item in ProjectNarration.objects.filter(
+                project=project, public_id__in={clip['narration_id'] for clip in clips}, status=ProjectNarration.Status.READY,
+            )}
+            return {str(clip['id']): (clip, narrations.get(str(clip['narration_id']))) for clip in clips}
+        if kind == 'audio':
+            clips = timeline.get('source_audio_clips') or []
+            source_ids = {str(clip['asset_id']) for clip in clips}
+            base_id = lambda source: re.sub(r'-trecho-\d+$', '', source)
+            proxies = {proxy.source_id: proxy.proxy_file for proxy in project.source_proxies.filter(
+                source_id__in=source_ids | {base_id(source) for source in source_ids}, status=ProjectSourceProxy.Status.READY,
+            )}
+            return {str(clip['id']): (clip, proxies.get(str(clip['asset_id'])) or proxies.get(base_id(str(clip['asset_id'])))) for clip in clips}
+        return {}
 
     def post(self, request, public_id):
         from ..external_media.services import AudioExtractor, TranscriptionService
@@ -3174,41 +3215,55 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                 return JsonResponse({'error': 'A edição foi alterada. Atualize a página e tente novamente.'}, status=409)
             timeline = deepcopy(revision.timeline or {})
             TimelineRevisionService.hydrate_source_audio(project, revision, timeline)
-            kind, clip_id = payload.get('kind'), str(payload.get('clip_id') or '')
-            if kind == 'music':
-                clip = next((item for item in MusicService.selected_tracks(project.editor_settings, timeline, project.configuration or {}) if str(item['clip_id']) == clip_id), None)
-                field = clip['file'] if clip else None
-            elif kind == 'narration':
-                clip = next((item for item in timeline.get('narration_clips', []) if str(item.get('id')) == clip_id), None)
-                narration = ProjectNarration.objects.filter(project=project, public_id=clip.get('narration_id')).first() if clip else None
-                field = narration.audio_file if narration else None
-            elif kind == 'audio':
-                clip = next((item for item in timeline.get('source_audio_clips', []) if str(item.get('id')) == clip_id), None)
-                source_id = str(clip.get('asset_id') or '') if clip else ''
-                proxy = ProjectSourceProxy.objects.filter(project=project, source_id=source_id, status=ProjectSourceProxy.Status.READY).first()
-                if not proxy:
-                    proxy = ProjectSourceProxy.objects.filter(project=project, source_id=re.sub(r'-trecho-\d+$', '', source_id), status=ProjectSourceProxy.Status.READY).first()
-                field = proxy.proxy_file if proxy else None
-            else:
-                clip = field = None
-            if not clip or not field:
-                raise ValueError('A faixa de áudio selecionada não está disponível.')
-            start, end = int(clip['start_ms']), int(clip['end_ms'])
-            source_in = int(clip.get('source_in_ms') or 0)
-            rate = audio_effects.clip_speed(clip)
-            if start < 0 or end <= start:
-                raise ValueError('O trecho de áudio selecionado é inválido.')
-            with TemporaryDirectory(prefix='editor-audio-captions-') as directory:
-                workdir = Path(directory)
-                source = StorageService().ffmpeg_input(field)
-                audio = workdir / 'clip.wav'
-                FFmpegRunner().run([settings.FFMPEG_BINARY, '-y', '-ss', str(source_in / 1000), '-i', FFmpegRunner.input_arg(source), '-t', str((end-start)*rate/1000), '-vn', '-ac', '1', '-ar', '16000', str(audio)])
-                chunks = AudioExtractor().extract(audio, workdir)
-                segments = TranscriptionService().transcribe(chunks, project.editor_settings.original_language)
-            mapped = [(max(start, start + round(segment.start_ms / rate)), min(end, start + round(segment.end_ms / rate)), segment.text.strip()) for segment in segments if segment.text.strip()]
-            mapped = [(left, right, text) for left, right, text in mapped if right > left]
+            ids = payload.get('clip_ids')
+            if ids is None and payload.get('clip_id'):
+                ids = [payload['clip_id']]
+            if not isinstance(ids, list) or not ids or not all(isinstance(key, str) for key in ids):
+                raise ValueError('Selecione uma faixa de áudio da timeline.')
+            sources = self.clip_sources(project, timeline, payload.get('kind'))
+            if any(key not in sources or not sources[key][1] for key in ids):
+                raise ValueError('Há áudio indisponível na faixa selecionada. Verifique os arquivos da timeline.')
+            selected = sorted((sources[key] for key in dict.fromkeys(ids)), key=lambda pair: pair[0]['start_ms'])
+            duration = timeline['sequence']['duration_ms']
+            mapped = []
+            extractor = AudioExtractor()
+            transcriber = TranscriptionService()
+            runner = FFmpegRunner()
+            for clip, field in selected:
+                start, end = int(clip['start_ms']), min(duration, int(clip['end_ms']))
+                if start < 0 or end <= start:
+                    raise ValueError('A faixa contém um trecho de áudio fora da timeline.')
+                source_in = int(clip.get('source_in_ms') or 0)
+                rate = audio_effects.clip_speed(clip)
+                # Transcribe the edited ranges independently to keep speech on
+                # its own side of each cut and avoid sending timeline gaps.
+                with TemporaryDirectory(prefix='editor-audio-captions-') as directory:
+                    workdir = Path(directory)
+                    source = StorageService().ffmpeg_input(field)
+                    audio = workdir / 'clip.wav'
+                    runner.run([settings.FFMPEG_BINARY, '-y', '-ss', str(source_in / 1000),
+                                '-i', FFmpegRunner.input_arg(source), '-t', str((end - start) * rate / 1000),
+                                '-vn', '-ac', '1', '-ar', '16000', str(audio)])
+                    chunks = extractor.extract(audio, workdir)
+                    segments = transcriber.group_for_subtitles(transcriber.transcribe_detailed(
+                        chunks, project.editor_settings.original_language, allow_empty=True,
+                    ))
+                for segment in segments:
+                    left = max(start, start + round(segment.start_ms / rate))
+                    right = min(end, start + round(segment.end_ms / rate))
+                    text = segment.text.strip()
+                    if right > left and text:
+                        mapped.append((left, right, text))
+            # Older music lanes can contain overlapping crossfades. Keep a
+            # single readable cue on the destination caption track at a time.
+            ordered = sorted(mapped)
+            mapped = []
+            for left, right, text in ordered:
+                start = max(left, mapped[-1][1]) if mapped else left
+                if right > start:
+                    mapped.append((start, right, text))
             if not mapped:
-                raise ValueError('Nenhuma fala foi encontrada neste trecho de áudio.')
+                raise ValueError('Nenhuma fala foi encontrada nesta faixa de áudio.')
             with transaction.atomic():
                 locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
                 if locked.editorial_version != expected or locked.current_timeline_revision_id != revision.pk:
@@ -3217,7 +3272,10 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                 if not job:
                     raise ValueError('O projeto ainda não possui uma faixa de legendas disponível.')
                 track, _ = SubtitleTrack.objects.get_or_create(job=job, language=job.original_language, defaults={'is_source': True})
-                if any(SubtitleCue.objects.filter(track=track, start_ms__lt=right, end_ms__gt=left).exists() for left, right, _ in mapped):
+                existing = list(SubtitleCue.objects.filter(
+                    track=track, start_ms__lt=mapped[-1][1], end_ms__gt=mapped[0][0],
+                ).values_list('start_ms', 'end_ms'))
+                if any(old_start < right and old_end > left for left, right, _ in mapped for old_start, old_end in existing):
                     raise ValueError('Já existem legendas no intervalo transcrito. Remova ou mova as legendas existentes antes de gerar outras.')
                 if style:
                     job.subtitle_style = style
@@ -3363,7 +3421,8 @@ class ExternalMediaProjectPreviewOverlayView(ExternalMediaRequiredMixin, Preview
             )
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        return preview_revision_response(project, self.member, revision, request=request, overlay_id=selection_id)
+        extra = {'overlay_ids': revision.editor_pasted_overlay_ids} if getattr(revision, 'editor_pasted_overlay_ids', None) else {}
+        return preview_revision_response(project, self.member, revision, request=request, overlay_id=selection_id, **extra)
 
 
 class ExternalMediaProjectPreviewOverlayAssetView(ExternalMediaRequiredMixin, View):

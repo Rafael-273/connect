@@ -19,7 +19,11 @@ const {chromium}=require(process.env.FILADELFIA_PLAYWRIGHT_MODULE),assert=requir
   if(mobile){await page.locator('#mobile-tools').tap();await page.locator('#mobile-tools-modal [data-open-audio-captions]').tap()}
   else await page.locator('.editor-preview-tools [data-open-audio-captions]').click();
   await page.locator('#audio-captions-modal.is-open').waitFor();
-  assert.ok(await page.locator('#audio-captions-source option').count()>=2);
+  const musicOptions=await page.locator('#audio-captions-source option').evaluateAll(options=>options.map(option=>JSON.parse(option.value)).filter(value=>value.kind==='music'));
+  assert.equal(musicOptions.length,1);
+  assert.deepEqual(musicOptions[0].clip_ids,['left','right']);
+  const contrast=await page.locator('#audio-captions-source').evaluate(node=>{const style=getComputedStyle(node);return [style.color,style.backgroundColor]});
+  assert.deepEqual(contrast,['rgb(245, 247, 250)','rgb(37, 45, 57)']);
   assert.ok(await page.locator('#audio-captions-style option').count()>=1);
   await page.locator('#audio-captions-close').click();
   if(!mobile){

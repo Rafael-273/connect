@@ -2051,11 +2051,24 @@ class TimelineRevisionService:
         target = next((item for item in overlays if item.get('id') == overlay_id), None)
         previous = deepcopy(target)
         split_at = payload.get('split_at_ms')
-        from .text_composition import edit_graphics, is_graphic
+        from .text_composition import edit_graphics, is_graphic, paste_text_items, roots
 
         graphic = bool(payload.get('graphic_action') or create and payload.get('graphic_version') == 1
                        or target and is_graphic(target))
-        if graphic:
+        pasted_ids = []
+        if create and payload.get('graphic_action') == 'paste_text':
+            source = locked.timeline_revisions.filter(revision=int(payload['source_revision'])).first()
+            if source is None:
+                raise ValueError('A revisão dos textos copiados não está disponível.')
+            copies = paste_text_items(source.timeline.get('overlays') or [], payload.get('ids'),
+                                      current.timeline['sequence'], payload.get('start_ms'))
+            overlays.extend(copies)
+            pasted_roots = roots(copies)
+            pasted_ids = [item['id'] for item in pasted_roots]
+            target = pasted_roots[0]
+            overlay_id = target['id']
+            reason, operation = 'Textos colados', 'PASTE_TEXT'
+        elif graphic:
             target, operation = edit_graphics(
                 overlays, target, overlay_id, payload, current.timeline['sequence'], member,
                 create=create and not payload.get('graphic_action'), delete=delete,
@@ -2153,6 +2166,7 @@ class TimelineRevisionService:
         cls._record(session, current, revision, operation, {
             'overlay_id': overlay_id, 'overlay': deepcopy(target),
         }, {'overlay_id': overlay_id, 'overlay': previous}, member)
+        revision.editor_pasted_overlay_ids = pasted_ids
         return (revision, overlay_id) if return_overlay else revision
 
     @classmethod
