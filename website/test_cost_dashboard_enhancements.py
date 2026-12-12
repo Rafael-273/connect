@@ -65,6 +65,18 @@ class CostDashboardTests(EditorFixture, TestCase):
         self.assertContains(detail, 'R$ 11.25')
         self.assertContains(detail, 'US$ 2.2500000000')
 
+    def test_stage_summary_is_collapsed_and_indicates_partial_cost(self):
+        from website.models.processing_costs import ProcessingCurrencyQuote
+        ProcessingCurrencyQuote.objects.create(currency='USD', brl_per_usd=Decimal('5'),
+                                                quoted_at=self.now, checked_at=self.now)
+        ProcessingRun.objects.create(provider='render', operation='project-run', stage='preprocessing',
+                                     project=self.project, status='pending')
+        response = self.client.get(reverse('admin_external_media_costs_project', args=[self.project.pk]))
+        self.assertContains(response, 'R$ 11.25')
+        self.assertContains(response, 'Estimativa parcial')
+        self.assertContains(response, '<details class="project-panel">')
+        self.assertNotContains(response, '<details class="project-panel" open>')
+
     def test_average_ignores_unlinked_runs_in_both_numerator_and_denominator(self):
         unrelated = ProcessingRun.objects.create(provider='render', operation='unidentified', stage='unidentified', requested_at=self.now)
         ProcessingAttempt.objects.create(run=unrelated, number=0, estimated_usd=Decimal('100'))

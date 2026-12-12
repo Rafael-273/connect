@@ -228,7 +228,14 @@ class AdminProcessingProjectView(AdminProcessingCostsView):
             run.display_error = redact_render_error(run.error_message)
             group = stages.setdefault(run.stage, {'key': run.stage, 'label': run.stage, 'runs': [], 'duration': None, 'queue': None, 'estimated': None, 'confirmed': None})
             group['runs'].append(run)
-            for attempt in run.attempts.all():
+            run_attempts = list(run.attempts.all())
+            if (run.status not in TERMINAL or not run_attempts
+                    or any(attempt.estimated_usd is None for attempt in run_attempts)):
+                group['estimate_partial'] = True
+            if (run.status not in TERMINAL or not run_attempts
+                    or any(attempt.confirmed_usd is None for attempt in run_attempts)):
+                group['confirmed_partial'] = True
+            for attempt in run_attempts:
                 attempt.display_error = redact_render_error(attempt.error_message)
                 if attempt.started_at and attempt.finished_at:
                     group['duration'] = (group['duration'] or 0) + max(0, (attempt.finished_at-attempt.started_at).total_seconds())
