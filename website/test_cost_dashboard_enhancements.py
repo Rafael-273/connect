@@ -54,6 +54,17 @@ class CostDashboardTests(EditorFixture, TestCase):
         self.assertContains(detail, 'Execuções por etapa')
         self.assertContains(detail, 'project-render')
 
+    def test_current_ptax_is_shown_for_project_and_dashboard(self):
+        from website.models.processing_costs import ProcessingCurrencyQuote
+        ProcessingCurrencyQuote.objects.create(currency='USD', brl_per_usd=Decimal('5.0000'),
+                                                quoted_at=self.now, checked_at=self.now)
+        response = self.client.get(reverse('admin_external_media_costs'))
+        self.assertContains(response, 'R$ 11.25')
+        self.assertContains(response, 'PTAX de venda')
+        detail = self.client.get(reverse('admin_external_media_costs_project', args=[self.project.pk]))
+        self.assertContains(detail, 'R$ 11.25')
+        self.assertContains(detail, 'US$ 2.2500000000')
+
     def test_average_ignores_unlinked_runs_in_both_numerator_and_denominator(self):
         unrelated = ProcessingRun.objects.create(provider='render', operation='unidentified', stage='unidentified', requested_at=self.now)
         ProcessingAttempt.objects.create(run=unrelated, number=0, estimated_usd=Decimal('100'))

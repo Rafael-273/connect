@@ -86,7 +86,7 @@ from .media_team_service import MediaTeamActivity, MediaTeamService, MediaTeamSe
 from .schedule_assistant import ScheduleAssistantState, ScheduleOccurrence, ScheduleOccurrenceTeam
 from .schedule_availability import ScheduleAvailability, ScheduleAvailabilityOccurrence, ScheduleAvailabilityCoverage
 from .processing_costs import ProcessingAttempt, ProcessingRate, ProcessingRun, ProcessingImportCheckpoint, ProcessingInvoice
-from .processing_costs import ProcessingExchangeRate, ProxyUsageEvent, ProcessingMetric, ProcessingAlertRule, ProcessingAlert, ProcessingSyncState
+from .processing_costs import ProcessingExchangeRate, ProxyUsageEvent, ProcessingMetric, ProcessingAlertRule, ProcessingAlert, ProcessingSyncState, ProcessingCurrencyQuote
 
 from .media_segmentation import MediaSegmentationAsset, MediaSegmentationRequest, MediaSegmentationReservation
 from .paid_traffic import (

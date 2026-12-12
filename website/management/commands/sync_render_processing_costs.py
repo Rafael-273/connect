@@ -44,5 +44,7 @@ class Command(BaseCommand):
 
         if not 1 <= options['limit'] <= 100:
             raise CommandError('--limit deve estar entre 1 e 100.')
+        from website.processing_costs.currency import refresh_currency_quote
+        refresh_currency_quote()
         result = sync_pending(limit=options['limit'])
         self.stdout.write(' '.join(f'{key}={count}' for key, count in result.items()))

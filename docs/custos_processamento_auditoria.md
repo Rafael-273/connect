@@ -58,3 +58,19 @@ Os estados ativos são consultados a partir de dois minutos. Estados como `sleep
 Os testes cobrem estados, múltiplas tentativas, retomada, concorrência em PostgreSQL, limites, autenticação, custos subcentavo, vigência de tarifas e agregação por projeto e versão. A homologação com a API autenticada, a ativação da tarefa agendada na hospedagem e a contagem final da recuperação permanecem dependentes do ambiente de produção.
 
 A suíte direcionada passou com 50 testes em PostgreSQL 16. O teste de recuperação simulou 196 IDs existentes, atualizados em lotes de 50, 50, 50 e 46. A quinta passagem retornou zero atualizações. A migração e os modos de sincronização e recálculo também passaram em um banco isolado. A suíte ampliada executou 89 casos e apresentou duas falhas, ambas reproduzidas no código original: `test_local_worker_generates_and_reuses_mask` e `test_expired_uncertain_action_cannot_create_replacement`.
+
+## Cotação de referência em reais
+
+O sincronizador consulta a PTAX de venda publicada pelo Banco Central para os
+últimos 14 dias, guarda a cotação mais recente no PostgreSQL e atualiza a
+verificação a cada seis horas. A tela usa essa taxa como referência atual para
+converter os totais em USD. A data e o valor da cotação aparecem junto dos
+valores, que continuam registrados em USD. A conversão é uma aproximação e
+pode variar em relação ao câmbio efetivamente aplicado na fatura.
+
+Após implantar, aplique a migração 0163 e execute
+`python manage.py sync_render_processing_costs --limit 100`. O mesmo comando
+atualiza a cotação e consulta os registros Render elegíveis. Em uma falha de
+consulta ao Banco Central, a última cotação salva permanece visível com sua data.
+As taxas administrativas históricas existentes continuam disponíveis para
+conversões históricas.

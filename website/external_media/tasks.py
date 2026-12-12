@@ -591,7 +591,9 @@ def export_premiere_project(self, export_id):
 
 @shared_task(name='external_media.sync_processing_costs')
 def sync_processing_costs():
+    from website.processing_costs.currency import refresh_currency_quote
     from website.processing_costs.sync import sync_pending
+    refresh_currency_quote()
     return sync_pending()
 
 

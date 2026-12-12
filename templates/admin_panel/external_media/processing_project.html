@@ -1,4 +1,5 @@
 {% extends 'admin_base.html' %}
+{% load processing_currency %}
 {% block title %}Custos - {{ project.name }}{% endblock %}
 {% block head %}
 <style>
@@ -18,12 +19,12 @@ body{background:#f6f7f9!important}.project-cost{max-width:1600px;margin:0 auto;c
    </header>
 
    <section aria-labelledby="project-cost-title">
-    <div class="project-section-head"><h2 class="project-section-title" id="project-cost-title">Resumo dos custos</h2><p class="project-note">Valores disponíveis para as tentativas registradas.</p></div>
+    <div class="project-section-head"><h2 class="project-section-title" id="project-cost-title">Resumo dos custos</h2><p class="project-note">Valores disponíveis para as tentativas registradas. {% if currency_quote %}Referência PTAX de venda em {{ currency_quote.quoted_at|date:"d/m/Y H:i" }} · US$ 1 = R$ {{ currency_quote.brl_per_usd|floatformat:4 }}.{% else %}Cotação em reais ainda indisponível.{% endif %}</p></div>
     <div class="project-grid">
-     <div class="project-card project-card--accent"><span class="project-label">Custo estimado</span><p class="project-value{% if estimated is None %} project-value--empty{% endif %}">{% if estimated is not None %}US$ {{ estimated }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{{ cost_coverage.estimated }} de {{ run_count }} execuções com estimativa</p></div>
-     <div class="project-card project-card--accent"><span class="project-label">Custo confirmado</span><p class="project-value{% if confirmed is None %} project-value--empty{% endif %}">{% if confirmed is not None %}US$ {{ confirmed }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{{ cost_coverage.confirmed }} de {{ run_count }} execuções com valor confirmado</p></div>
-     <div class="project-card"><span class="project-label">Conversão estimada</span><p class="project-value{% if brl is None %} project-value--empty{% endif %}">{% if brl is not None %}R$ {{ brl|floatformat:2 }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{{ brl_count }} tentativas com taxa de câmbio</p></div>
-     <div class="project-card"><span class="project-label">Confirmado convertido</span><p class="project-value{% if confirmed_brl is None %} project-value--empty{% endif %}">{% if confirmed_brl is not None %}R$ {{ confirmed_brl|floatformat:2 }}{% else %}Indisponível{% endif %}</p><p class="project-hint">Conversão cambial estimada · {{ confirmed_brl_count }} tentativas</p></div>
+     <div class="project-card project-card--accent"><span class="project-label">Custo estimado</span><p class="project-value{% if estimated is None %} project-value--empty{% endif %}">{% if estimated is not None and currency_quote %}R$ {{ estimated|brl_reference:currency_quote }}{% elif estimated is not None %}US$ {{ estimated }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{% if estimated is not None %}US$ {{ estimated }} · {% endif %}{{ cost_coverage.estimated }} de {{ run_count }} execuções com estimativa</p></div>
+     <div class="project-card project-card--accent"><span class="project-label">Custo confirmado</span><p class="project-value{% if confirmed is None %} project-value--empty{% endif %}">{% if confirmed is not None and currency_quote %}R$ {{ confirmed|brl_reference:currency_quote }}{% elif confirmed is not None %}US$ {{ confirmed }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{% if confirmed is not None %}US$ {{ confirmed }} · {% endif %}{{ cost_coverage.confirmed }} de {{ run_count }} execuções com valor confirmado</p></div>
+     <div class="project-card"><span class="project-label">Conversão histórica estimada</span><p class="project-value{% if brl is None %} project-value--empty{% endif %}">{% if brl is not None %}R$ {{ brl|floatformat:2 }}{% else %}Indisponível{% endif %}</p><p class="project-hint">{{ brl_count }} tentativas com taxa de câmbio</p></div>
+     <div class="project-card"><span class="project-label">Confirmado convertido historicamente</span><p class="project-value{% if confirmed_brl is None %} project-value--empty{% endif %}">{% if confirmed_brl is not None %}R$ {{ confirmed_brl|floatformat:2 }}{% else %}Indisponível{% endif %}</p><p class="project-hint">Conversão cambial estimada · {{ confirmed_brl_count }} tentativas</p></div>
     </div>
    </section>
 

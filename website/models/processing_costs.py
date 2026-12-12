@@ -172,3 +172,11 @@ class ProcessingAlert(models.Model):
     subject = models.CharField(max_length=160, blank=True)
     value = models.DecimalField(max_digits=20, decimal_places=4)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class ProcessingCurrencyQuote(models.Model):
+    """Latest observed reference quote, separate from historical accounting rates."""
+    currency = models.CharField(max_length=3, primary_key=True)
+    brl_per_usd = models.DecimalField(max_digits=18, decimal_places=8)
+    quoted_at = models.DateTimeField()
+    checked_at = models.DateTimeField()

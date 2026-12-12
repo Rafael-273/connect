@@ -16,7 +16,7 @@ from ...processing_costs.analytics import comparable_samples, conversion_total, 
 from ...processing_costs.alerts import KINDS
 from ...processing_costs.operations import OPERATIONS
 
-from ...models.processing_costs import ProcessingRun, ProcessingSyncState
+from ...models.processing_costs import ProcessingRun, ProcessingSyncState, ProcessingCurrencyQuote
 from ...processing_costs.reconcile import redact_render_error
 from ...processing_costs.sync import REMOTE_MISSING, TERMINAL, render_read_key
 from ...external_media.ffmpeg_versions import local_ffmpeg_versions
@@ -167,6 +167,9 @@ class AdminProcessingCostsView(LoginRequiredMixin, UserPassesTestMixin, View):
         segmentation = self.segmentation_totals(base, request, attempts)
         project_rows = base.exclude(project__isnull=True).values('project_id', 'project__name').annotate(
             run_count=Count('pk', distinct=True),
+            missing_plan=Count('pk', filter=Q(compute_plan=''), distinct=True),
+            estimated_attempts=Count('attempts', filter=Q(attempts__estimated_usd__isnull=False)),
+            missing_timing=Count('attempts', filter=Q(attempts__started_at__isnull=True) | Q(attempts__finished_at__isnull=True)),
             attempt_count=Count('attempts'),
             estimated=Sum('attempts__estimated_usd'),
             confirmed=Sum('attempts__confirmed_usd'),
@@ -177,7 +180,7 @@ class AdminProcessingCostsView(LoginRequiredMixin, UserPassesTestMixin, View):
         for run in page:
             run.cost_reason = unavailable_cost_reason(run)
         return render(request, 'admin_panel/external_media/processing_costs.html', {
-            'page': page, 'project_page': project_page, 'operation': request.GET.get('operation', ''), 'status': request.GET.get('status', ''),
+            'page': page, 'project_page': project_page, 'currency_quote': ProcessingCurrencyQuote.objects.filter(currency='USD').first(), 'operation': request.GET.get('operation', ''), 'status': request.GET.get('status', ''),
             'local_media_versions': local_ffmpeg_versions(), 'totals': totals, 'groups': groups,
             'operations': operations, 'versions': versions, 'daily': daily, 'projects': projects,
             'timing': timing, 'mean_project': project_estimated_total/priced_project_count if project_estimated_total is not None and priced_project_count else None,
@@ -238,6 +241,7 @@ class AdminProcessingProjectView(AdminProcessingCostsView):
         proxy_counts = dict(ProxyUsageEvent.objects.filter(project=project).values_list('kind').annotate(n=Count('id')))
         return render(request, 'admin_panel/external_media/processing_project.html', {
             'project': project, 'runs': runs, 'stages': stages.values(), 'elapsed': elapsed,
+            'currency_quote': ProcessingCurrencyQuote.objects.filter(currency='USD').first(),
             'estimated': amounts['estimated'], 'confirmed': amounts['confirmed'], 'cpu': amounts['cpu'],
             'cost_coverage': run_cost_coverage(base),
             'revisions': base.values('revision__revision').annotate(
