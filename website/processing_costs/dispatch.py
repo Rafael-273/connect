@@ -86,6 +86,8 @@ def _confirm(run_id, owner, external_id):
             run.started_at = imported.started_at
             run.finished_at = imported.finished_at
             run.last_synced_at = imported.last_synced_at
+            run.provider_task_id = imported.provider_task_id
+            run.next_sync_at = imported.next_sync_at
             run.parent_external_id = imported.parent_external_id
             run.root_external_id = imported.root_external_id
             imported.delete()

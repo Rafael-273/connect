@@ -10,6 +10,8 @@ from django.db import connection, transaction
 from django.utils.text import slugify
 from django.utils import timezone
 
+from website.processing_costs.instrumentation import record_workflow_revision
+
 from ..models.external_media import (
     ExternalMediaJob,
     ExternalMediaProject,
@@ -501,6 +503,7 @@ def export_premiere_project(self, export_id):
         if (project.preview_dirty or project.current_timeline_revision_id != project.approved_timeline_revision_id
                 or export.timeline_revision is not None and (revision is None or revision.revision != export.timeline_revision)):
             raise ValueError('A revisão aprovada mudou antes da exportação. Solicite uma nova exportação.')
+        record_workflow_revision(revision)
         version = project.editorial_version
         export.status = ExternalMediaProjectExport.Status.PREPARING
         export.progress = 5

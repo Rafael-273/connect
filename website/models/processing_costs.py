@@ -35,6 +35,7 @@ class ProcessingRun(models.Model):
     dispatch_owner = models.UUIDField(null=True, blank=True)
     provider = models.CharField(max_length=32)
     external_id = models.CharField(max_length=160, null=True, blank=True)
+    provider_task_id = models.CharField(max_length=160, blank=True, db_index=True)
     parent_external_id = models.CharField(max_length=160, blank=True)
     root_external_id = models.CharField(max_length=160, blank=True)
     operation = models.CharField(max_length=80, db_index=True)
@@ -95,6 +96,15 @@ class ProcessingImportCheckpoint(models.Model):
     cursor = models.TextField(blank=True)
     completed = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+
+class ProcessingSyncState(models.Model):
+    """Shared scheduling and provider backoff for the Render ledger."""
+    provider = models.CharField(max_length=32, primary_key=True)
+    next_allowed_at = models.DateTimeField(null=True)
+    last_checked_at = models.DateTimeField(null=True)
+    last_recheck_requested_at = models.DateTimeField(null=True)
     last_error = models.CharField(max_length=255, blank=True)
 
 

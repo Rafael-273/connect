@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 def register_render_run(external_id, operation, primary_id, secondary_id, requested_at, **intent_fields):
     from website.models.external_media import (
-        ExternalMediaProject, ExternalMediaProjectExport, ProjectBlockMedia,
+        ExternalMediaJob, ExternalMediaProject, ExternalMediaProjectExport, ProjectBlockMedia,
         ProjectBrollAsset, ProjectPreviewArtifact, ProjectSourceProxy, StockImport, SubtitleReviewSession, YouTubeAudioImport,
     )
     from website.models.processing_costs import ProcessingRun
@@ -33,12 +33,17 @@ def register_render_run(external_id, operation, primary_id, secondary_id, reques
         'preview_artifact': ProjectPreviewArtifact,
         'subtitle_review_session': SubtitleReviewSession,
         'project_export': ExternalMediaProjectExport,
+        'external_media_job': ExternalMediaJob,
     }
     # A savepoint keeps an accounting failure from poisoning the caller's transaction.
     with transaction.atomic():
         model = mappings.get(spec.primary)
         entity = model.objects.filter(pk=primary_id).first() if model else None
         project_id = entity.pk if spec.primary == 'project' and entity else getattr(entity, 'project_id', None)
+        if spec.primary == 'external_media_job' and entity:
+            project_id = entity.processing_project_id or ExternalMediaProject.objects.filter(
+                render_job_id=entity.pk,
+            ).values_list('pk', flat=True).first()
         defaults = {
             'operation': operation, 'stage': spec.stage, 'requested_at': requested_at,
             'primary_id': str(primary_id), 'secondary_id': str(secondary_id) if secondary_id is not None and spec.secondary != 'lease' else '',

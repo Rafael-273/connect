@@ -20,7 +20,7 @@ from pathlib import Path
 from struct import error as StructError, unpack
 from tempfile import TemporaryDirectory
 
-from website.processing_costs.instrumentation import profiled
+from website.processing_costs.instrumentation import profiled, record_workflow_revision
 
 from django.conf import settings
 from django.core.files import File
@@ -3235,6 +3235,7 @@ class ExternalMediaProjectPipeline:
             # sequence before spending time assembling/mastering the final file.
             from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
             revision = project.approved_timeline_revision or project.current_timeline_revision
+            record_workflow_revision(revision)
             visible_tracks = visible_caption_tracks(ExternalMediaPipeline._ordered_output_tracks(project.render_job), revision)
             if not editorial_captions_enabled(version, revision.timeline if revision else None):
                 visible_tracks = []

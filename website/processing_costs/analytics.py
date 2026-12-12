@@ -3,8 +3,21 @@ from bisect import bisect_right
 from decimal import Decimal
 from statistics import median
 
-from django.db.models import Sum
-from website.models.processing_costs import ProcessingExchangeRate
+from django.db.models import Count, Exists, OuterRef, Q, Sum
+from website.models.processing_costs import ProcessingAttempt, ProcessingExchangeRate
+
+
+def run_cost_coverage(runs):
+    attempts = ProcessingAttempt.objects.filter(run_id=OuterRef('pk'))
+    return runs.annotate(
+        has_estimate=Exists(attempts.filter(estimated_usd__isnull=False)),
+        has_confirmation=Exists(attempts.filter(confirmed_usd__isnull=False)),
+    ).aggregate(
+        estimated=Count('pk', filter=Q(has_estimate=True)),
+        without_estimate=Count('pk', filter=Q(has_estimate=False)),
+        confirmed=Count('pk', filter=Q(has_confirmation=True)),
+        without_confirmation=Count('pk', filter=Q(has_confirmation=False)),
+    )
 
 
 def conversion_total(attempts, amount_field='estimated_usd'):

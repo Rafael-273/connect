@@ -45,18 +45,29 @@ def measure(phase, **values):
         record(phase, duration_ms=max(0, (time.monotonic_ns()-start)//1_000_000), status=status, **values)
 
 
-def workflow_instrumented(func):
+def workflow_instrumented(func, *, compute_plan=''):
     @wraps(func)
     def wrapper(operation, primary_id, secondary_id=None, intent_id=None):
         project_id, run_id = None, None
         if intent_id:
             try:
                 from website.models.processing_costs import ProcessingRun
-                run = ProcessingRun.objects.filter(intent_id=intent_id, operation=operation, primary_id=str(primary_id)).only('pk', 'project_id').first()
+                run = ProcessingRun.objects.filter(
+                    provider='render', intent_id=intent_id, operation=operation, primary_id=str(primary_id),
+                ).only('pk', 'project_id', 'compute_plan').first()
                 if run:
                     run_id, project_id = run.pk, run.project_id
+                    if compute_plan and run.compute_plan != compute_plan:
+                        from website.processing_costs.sync import price_attempts, TERMINAL
+                        with transaction.atomic():
+                            current = ProcessingRun.objects.select_for_update().get(pk=run_id)
+                            if current.compute_plan != compute_plan:
+                                current.compute_plan = compute_plan
+                                current.save(update_fields=['compute_plan'])
+                                if current.last_synced_at and current.status in TERMINAL:
+                                    price_attempts(current)
             except Exception:
-                pass
+                logger.warning('processing_workflow_plan_unavailable', exc_info=False)
         try:
             from website.processing_costs.operations import OPERATIONS
             from website.models import external_media as models
@@ -93,6 +104,20 @@ def update_comparison_context(**values):
             run.save(update_fields=['comparison_context', 'updated_at'])
     except Exception:
         logger.warning('processing_comparison_context_unavailable', exc_info=False)
+
+
+def record_workflow_revision(revision):
+    """Capture the revision selected by the running pipeline."""
+    run_id = _context.get().get('run_id')
+    if not run_id or revision is None:
+        return
+    try:
+        from website.models.processing_costs import ProcessingRun
+        with transaction.atomic():
+            ProcessingRun.objects.filter(pk=run_id, project_id=revision.project_id,
+                                         revision__isnull=True).update(revision_id=revision.pk)
+    except Exception:
+        logger.warning('processing_workflow_revision_unavailable', exc_info=False)
 
 
 @contextmanager

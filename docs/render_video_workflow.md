@@ -74,6 +74,17 @@ O `CELERY_BEAT_SCHEDULE` continua no código apenas para instalações que optem
 por manter Celery. No Render, cada tarefa usa `JobWorkspace` temporário e o
 remove ao terminar; por isso não há um processo contínuo de limpeza para subir.
 
+## Monitoramento de custos
+
+A aceitação do disparo e a leitura de status são operações distintas. Na
+hospedagem principal, configure uma chave com **Workflows → Read** na variável
+`RENDER_WORKFLOW_READ_API_KEY` e agende
+`python manage.py sync_render_processing_costs` a cada dois minutos. O comando
+reutiliza o agendador da hospedagem e consulta apenas os IDs existentes no
+PostgreSQL. Uma chave de disparo com leitura também funciona como alternativa
+quando a variável de leitura fica vazia. Consulte a
+[auditoria e recuperação do histórico](custos_processamento_auditoria.md).
+
 ## Streaming e uso do disco
 
 Com `USE_S3=TRUE`, os originais são entregues ao FFmpeg/FFprobe por URL S3

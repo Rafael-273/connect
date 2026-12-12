@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import partial
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'connect.settings')
 
@@ -41,9 +42,10 @@ logging.getLogger(__name__).info('workflow_media_binaries %s', local_ffmpeg_vers
 
 
 app = Workflows()
+VIDEO_COMPUTE_PLAN = '4c-8g'
 
 
-@app.task(plan='4c-8g', timeout_seconds=21600, retry=Retry(max_retries=0, wait_duration_ms=1000))
+@app.task(plan=VIDEO_COMPUTE_PLAN, timeout_seconds=21600, retry=Retry(max_retries=0, wait_duration_ms=1000))
 async def process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None, intent_id: str | None = None):
     """Run the synchronous Django pipeline outside Render's async event loop."""
     return await sync_to_async(_process_video_work, thread_sensitive=True)(
@@ -51,7 +53,7 @@ async def process_video_work(operation: str, primary_id: int, secondary_id: int 
     )
 
 
-@app.task(plan='4c-8g', timeout_seconds=6900, retry=Retry(max_retries=2, wait_duration_ms=60000))
+@app.task(plan=VIDEO_COMPUTE_PLAN, timeout_seconds=6900, retry=Retry(max_retries=2, wait_duration_ms=60000))
 async def process_take_analysis(operation: str, primary_id: int, secondary_id: int | None = None, intent_id: str | None = None):
     """Independent retry/timeout budget for optional source analysis."""
     if operation != 'take-analysis':
@@ -59,7 +61,7 @@ async def process_take_analysis(operation: str, primary_id: int, secondary_id: i
     return await sync_to_async(_process_video_work, thread_sensitive=True)(operation, primary_id, secondary_id, intent_id)
 
 
-@app.task(plan='4c-8g', timeout_seconds=300, retry=Retry(max_retries=0, wait_duration_ms=1000))
+@app.task(plan=VIDEO_COMPUTE_PLAN, timeout_seconds=300, retry=Retry(max_retries=0, wait_duration_ms=1000))
 async def process_person_segmentation(operation: str, primary_id: int, secondary_id: int | None = None, intent_id: str | None = None):
     if operation != 'person-segmentation' or not intent_id:
         raise ValueError('Invalid segmentation intent')
@@ -68,7 +70,7 @@ async def process_person_segmentation(operation: str, primary_id: int, secondary
 
 from website.processing_costs.instrumentation import workflow_instrumented
 
-@workflow_instrumented
+@partial(workflow_instrumented, compute_plan=VIDEO_COMPUTE_PLAN)
 def _process_video_work(operation: str, primary_id: int, secondary_id: int | str | None = None, intent_id: str | None = None):
     """Execute every external-media task without requiring a Celery worker."""
     primary_id = int(primary_id)

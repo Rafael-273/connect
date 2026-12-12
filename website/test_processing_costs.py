@@ -210,7 +210,7 @@ class ProcessingLedgerConstraintsTests(DjangoTestCase):
         from website.processing_costs.history import import_history, HistoryImportError
         from website.models.processing_costs import ProcessingImportCheckpoint
         listing = Mock(status_code=200); listing.json.return_value = [{'taskRun':{'id':'one'}, 'cursor':'next'}]
-        denied = Mock(status_code=429)
+        denied = Mock(status_code=429, headers={})
         session = Mock(); session.get.side_effect = [listing, denied]
         with override_settings(RENDER_API_KEY='secret'):
             with self.assertRaises(HistoryImportError):

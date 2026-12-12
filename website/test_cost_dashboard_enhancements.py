@@ -2,11 +2,11 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from website.models import User
-from website.models.external_media import SharedSourceProxy, ExternalMediaProject
+from website.models.external_media import SharedSourceProxy, ExternalMediaProject, TimelineRevision
 from website.models.processing_costs import (ProcessingRun, ProcessingAttempt, ProcessingExchangeRate,
     ProxyUsageEvent, ProcessingMetric, ProcessingAlertRule, ProcessingAlert)
 from website.processing_costs.instrumentation import measure, metric_context
@@ -36,7 +36,23 @@ class CostDashboardTests(EditorFixture, TestCase):
         self.assertEqual(response.context['run_count'], 1)
         self.assertEqual(response.context['totals']['all'], Decimal('2.25'))
         self.assertContains(response, 'Indisponível')
-        self.assertContains(response, 'Histórico e sincronização podem conter lacunas')
+        self.assertContains(response, 'Valores confirmados exigem faturamento atribuível à execução')
+
+    def test_projects_are_grouped_without_multiplying_attempt_costs(self):
+        other = ProcessingRun.objects.create(provider='render', operation='project-render', stage='final_render',
+                                             project=self.project, requested_at=self.now)
+        ProcessingAttempt.objects.create(run=other, number=0, estimated_usd=Decimal('0.1'))
+        ProcessingAttempt.objects.create(run=other, number=1, estimated_usd=Decimal('0.2'))
+        response = self.client.get(reverse('admin_external_media_costs'))
+        rows = list(response.context['project_page'])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['run_count'], 2)
+        self.assertEqual(rows[0]['attempt_count'], 3)
+        self.assertEqual(rows[0]['estimated'], Decimal('2.55'))
+        self.assertContains(response, reverse('admin_external_media_costs_project', args=[self.project.pk]))
+        detail = self.client.get(reverse('admin_external_media_costs_project', args=[self.project.pk]))
+        self.assertContains(detail, 'Execuções por etapa')
+        self.assertContains(detail, 'project-render')
 
     def test_average_ignores_unlinked_runs_in_both_numerator_and_denominator(self):
         unrelated = ProcessingRun.objects.create(provider='render', operation='unidentified', stage='unidentified', requested_at=self.now)
@@ -70,6 +86,44 @@ class CostDashboardTests(EditorFixture, TestCase):
         event = ProxyUsageEvent.objects.get(kind='reused')
         self.assertEqual(event.original_operation, 'project-preview')
         self.assertFalse(ProcessingAttempt.objects.filter(run__project=other).exists())
+
+    def test_project_revision_coverage_counts_shared_sources_once(self):
+        from website.processing_costs.registry import register_render_run
+
+        original = self.project.timeline_revisions.first()
+        later = TimelineRevision.objects.create(project=self.project, revision=original.revision + 1)
+        run = register_render_run('trn-review', 'timeline-review-proxy', self.project.pk, original.pk, self.now)
+        self.assertEqual(register_render_run('trn-review', 'timeline-review-proxy', self.project.pk, later.pk,
+                                            self.now).pk, run.pk)
+        ProcessingAttempt.objects.create(run=run, number=0, estimated_usd=Decimal('0.0002'),
+                                         confirmed_usd=Decimal('0.0001'))
+        pending = register_render_run('trn-pending', 'timeline-review-proxy', self.project.pk, later.pk, self.now)
+        legacy = register_render_run('trn-legacy', 'legacy-prepare', self.project.render_job_id, None, self.now)
+        self.assertEqual(legacy.project_id, self.project.pk)
+        response = self.client.get(reverse('admin_external_media_costs_project', args=[self.project.pk]))
+        self.assertEqual(response.context['estimated'], Decimal('2.2502'))
+        self.assertEqual(response.context['confirmed'], Decimal('0.0001'))
+        self.assertEqual(response.context['cost_coverage'], dict(estimated=2, without_estimate=2,
+                                                                confirmed=1, without_confirmation=3))
+        groups = {item['revision__revision']: item for item in response.context['revisions']}
+        self.assertEqual(groups[original.revision]['estimated'], Decimal('0.0002'))
+        self.assertIsNone(groups[later.revision]['estimated'])
+        self.assertEqual(pending.revision_id, later.pk)
+        self.assertContains(response, 'Custos por versão da timeline')
+
+    @override_settings(RENDER_WORKFLOW_READ_API_KEY='read-key-test')
+    def test_admin_recheck_schedules_database_work_without_http(self):
+        self.run.external_id = 'trn-for-recheck'
+        self.run.sync_error = 'Render HTTP 404'
+        self.run.save(update_fields=['external_id', 'sync_error'])
+        with patch('website.processing_costs.sync.requests.Session') as session:
+            response = self.client.post(reverse('admin_external_media_costs_sync'), follow=True)
+            self.assertContains(response, '1 registro será reconsultado')
+            detail = self.client.get(reverse('admin_external_media_costs_project', args=[self.project.pk]))
+            self.assertContains(detail, 'Registro remoto indisponível')
+            session.assert_not_called()
+        self.run.refresh_from_db()
+        self.assertIsNotNone(self.run.next_sync_at)
 
     def test_metric_monotonic_and_failure_does_not_interrupt(self):
         with patch('website.processing_costs.instrumentation.time.monotonic_ns', side_effect=[1_000_000_000, 1_123_000_000]):
@@ -125,18 +179,27 @@ class CostDashboardTests(EditorFixture, TestCase):
         self.assertFalse(ProcessingExchangeRate.objects.exists())
 
     def test_worker_intent_correlates_metrics_to_run(self):
-        from website.processing_costs.instrumentation import workflow_instrumented
+        from functools import partial
+        from website.processing_costs.instrumentation import record_workflow_revision, workflow_instrumented
         self.run.primary_id = '123'
         self.run.save(update_fields=['primary_id'])
-        @workflow_instrumented
+        revision = self.project.timeline_revisions.first()
+
+        @partial(workflow_instrumented, compute_plan='4c-8g')
         def work(operation, primary_id, secondary_id, intent_id):
+            record_workflow_revision(revision)
             with measure('ffmpeg_subprocess', scope='subprocess_wall'):
                 pass
+        self.run.compute_plan = ''
+        self.run.save(update_fields=['compute_plan'])
         work('project-run', 123, None, str(self.run.intent_id))
+        self.run.refresh_from_db()
         metric = ProcessingMetric.objects.get(phase='ffmpeg_subprocess')
         self.assertEqual(metric.run_id, self.run.pk)
         self.assertEqual(metric.project_id, self.project.pk)
         self.assertIsNone(metric.attempt_id)
+        self.assertEqual(self.run.compute_plan, '4c-8g')
+        self.assertEqual(self.run.revision_id, revision.pk)
 
     def test_shared_proxy_hit_emits_idempotent_events(self):
         import hashlib
