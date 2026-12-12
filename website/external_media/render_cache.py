@@ -14,7 +14,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 
 from .ffmpeg_runner import FFmpegRunner
-from .media_input import RemoteMediaSource
+from .media_input import RemoteMediaSource, S3MediaInput, StoredMediaFile
 from .workspace import DiskCapacityGuard, InsufficientWorkspaceCapacity
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ class RenderCheckpointCache:
     def __init__(self, runner):
         self.runner = runner
         self.keys = {}
+        self.streamed_inputs = {}
 
     @property
     def enabled(self):
@@ -107,18 +108,59 @@ class RenderCheckpointCache:
         from .quality_control import MediaQualityService
         MediaQualityService(self.runner).validate_media(path, expected_duration_ms=expected_duration_ms, deep_audio=False).require_ok()
 
+    def _manifest(self, storage, key, *, minimum_remaining=0):
+        with storage.open(f'{PREFIX}/{key}.json', 'rb') as source:
+            metadata = json.load(source)
+        ttl = int(getattr(settings, 'EXTERNAL_MEDIA_RENDER_CACHE_TTL_SECONDS', 604800))
+        if time.time() - metadata['created'] + minimum_remaining >= ttl:
+            return None
+        if not metadata['name'].startswith(f'{PREFIX}/{key}/'):
+            return None
+        return metadata
+
+    def _head(self, storage, name):
+        location = str(getattr(storage, 'location', '') or '').strip('/')
+        key = name.lstrip('/')
+        if location and not key.startswith(f'{location}/'):
+            key = f'{location}/{key}'
+        return storage.connection.meta.client.head_object(Bucket=storage.bucket_name, Key=key)
+
+    def stream(self, key, expected_duration_ms=None, *, published_sha256=None):
+        if not key:
+            return None
+        try:
+            storage = storages['external_media']
+            metadata = self._manifest(
+                storage, key, minimum_remaining=settings.EXTERNAL_MEDIA_S3_URL_EXPIRATION_SECONDS,
+            )
+            if metadata is None or not metadata.get('etag'):
+                return None
+            if published_sha256 is not None and metadata['sha256'] != published_sha256:
+                return None
+            name = metadata['name']
+            head = self._head(storage, name)
+            if (head['ETag'] != metadata['etag'] or head['ContentLength'] != metadata['size']
+                    or head.get('VersionId') != metadata.get('version_id')):
+                return None
+            source = S3MediaInput(StoredMediaFile(storage, name, metadata['size'])).get_ffmpeg_input(
+                version_id=metadata.get('version_id'),
+            )
+            self.validate(source, expected_duration_ms)
+            source.render_cache_key = key
+            logger.info('render_checkpoint_stream_hit key=%s bytes=%s', key, metadata['size'])
+            return metadata, source
+        except Exception:
+            logger.info('render_checkpoint_stream_unavailable key=%s', key)
+            return None
+
     def restore(self, key, destination, expected_duration_ms=None):
         if not key:
             return None
         destination = Path(destination)
         try:
             storage = storages['external_media']
-            with storage.open(f'{PREFIX}/{key}.json', 'rb') as source:
-                metadata = json.load(source)
-            ttl = max(0, int(getattr(settings, 'EXTERNAL_MEDIA_RENDER_CACHE_TTL_SECONDS', 604800)))
-            if time.time() - metadata['created'] >= ttl:
-                return None
-            if not metadata['name'].startswith(f'{PREFIX}/{key}/'):
+            metadata = self._manifest(storage, key)
+            if metadata is None:
                 return None
             DiskCapacityGuard.require_capacity(metadata['size'], destination.parent)
             with storage.open(metadata['name'], 'rb') as source, destination.open('wb') as target:
@@ -153,6 +195,13 @@ class RenderCheckpointCache:
             with path.open('rb') as source:
                 name = storage.save(f'{PREFIX}/{key}/{uuid.uuid4().hex}.mp4', File(source))
             metadata['name'] = name
+            if settings.USE_S3:
+                try:
+                    head = self._head(storage, name)
+                    if head['ContentLength'] == metadata['size'] and head.get('ETag'):
+                        metadata.update(etag=head['ETag'], version_id=head.get('VersionId'))
+                except Exception:
+                    logger.info('render_checkpoint_object_identity_unavailable key=%s', key)
             # The manifest is only visible once the complete output is saved.
             manifest = f'{PREFIX}/{key}.json'
             # A racing writer may leave an unused manifest/blob. Restore only
@@ -162,5 +211,6 @@ class RenderCheckpointCache:
             storage.save(manifest, ContentFile(json.dumps(metadata).encode()))
             self.keys[str(path)] = key
             logger.info('render_checkpoint_saved key=%s bytes=%s', key, metadata['size'])
+            return metadata
         except Exception:
             logger.warning('render_checkpoint_publish_failed key=%s', key, exc_info=True)

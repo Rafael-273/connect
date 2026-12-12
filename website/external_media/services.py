@@ -177,6 +177,16 @@ class VideoMetadata:
     width: int = 0
     height: int = 0
 
+    @classmethod
+    def from_stream(cls, stream):
+        return cls(
+            color_space=stream.get('color_space') or '',
+            color_transfer=stream.get('color_transfer') or '',
+            color_primaries=stream.get('color_primaries') or '',
+            width=int(stream.get('width') or 0),
+            height=int(stream.get('height') or 0),
+        )
+
     @property
     def is_hdr(self):
         values = {self.color_space, self.color_transfer, self.color_primaries}
@@ -1440,13 +1450,7 @@ class RenderService:
             ])
             data = json.loads(output or '{}')
             stream = (data.get('streams') or [{}])[0]
-            return VideoMetadata(
-                color_space=stream.get('color_space') or '',
-                color_transfer=stream.get('color_transfer') or '',
-                color_primaries=stream.get('color_primaries') or '',
-                width=int(stream.get('width') or 0),
-                height=int(stream.get('height') or 0),
-            )
+            return VideoMetadata.from_stream(stream)
         except (ExternalMediaError, json.JSONDecodeError, IndexError, TypeError):
             logger.warning('Nao foi possivel identificar o perfil de cor do video; usando SDR padrao.')
             return VideoMetadata()
@@ -2135,7 +2139,10 @@ class VideoAssemblyService:
             reframe_results = []
             try:
                 for index, job in enumerate(normalize_jobs, start=1):
-                    reframe_plan = self._normalize(**job)
+                    if settings.USE_S3:
+                        reframe_plan = self._normalize(stream_checkpoint=True, **job)
+                    else:
+                        reframe_plan = self._normalize(**job)
                     reframe_results.append(reframe_plan)
                     effective_auto_reframe_config = job['auto_reframe_config']
                     if effective_auto_reframe_config:
@@ -2152,14 +2159,18 @@ class VideoAssemblyService:
                     if analysis_temporary_name and analysis_temporary_name != source_temporary_name:
                         self.storage.delete_temporary(analysis_temporary_name)
                     if settings.USE_S3:
-                        staged, temporary_name = self.storage.stage_temporary(
-                            normalized[index - 1],
-                            f'assembly-{uuid.uuid4().hex[:12]}-{job["source_index"]:03d}',
-                        )
-                        if isinstance(staged, RemoteMediaSource):
-                            staged.render_cache_key = self._render_checkpoints().keys.get(str(normalized[index - 1]))
+                        cache = self._render_checkpoints()
+                        destination = normalized[index - 1]
+                        staged = cache.streamed_inputs.pop(str(destination), None)
+                        if staged is None:
+                            staged, temporary_name = self.storage.stage_temporary(
+                                destination,
+                                f'assembly-{uuid.uuid4().hex[:12]}-{job["source_index"]:03d}',
+                            )
+                            temporary_normalized.append(temporary_name)
+                            if isinstance(staged, RemoteMediaSource):
+                                staged.render_cache_key = cache.keys.get(str(destination))
                         normalized[index - 1] = staged
-                        temporary_normalized.append(temporary_name)
                     if progress_callback:
                         progress_callback(index, len(normalize_jobs))
             except Exception:
@@ -2382,7 +2393,8 @@ class VideoAssemblyService:
         project with 40+ takes used to open every S3 stream in one process,
         which can be killed by the container OOM killer even though each take
         is small on disk. Build a small concat tree instead, preserving the
-        same timestamp rebasing at every level.
+        same timestamp rebasing at every level. With S3, stage each completed
+        group before rendering the next one to bound local scratch usage.
         """
         batch_size = max(2, int(getattr(settings, 'EXTERNAL_MEDIA_CONCAT_BATCH_SIZE', 8)))
         current = list(paths)
@@ -2390,6 +2402,8 @@ class VideoAssemblyService:
             raise ExternalMediaError('Os trechos aprovados não correspondem aos vídeos disponíveis.')
         current_intervals = list(intervals) if intervals is not None else None
         temporary_batches = []
+        staged_batches = []
+        cache = self._render_checkpoints() if settings.USE_S3 else None
         pass_index = 0
         try:
             while len(current) > batch_size:
@@ -2406,12 +2420,26 @@ class VideoAssemblyService:
                             for interval in batch_intervals
                         ]
                         batch_intervals[0]['frame_phase_ms'] = (batch_start_ms * 30 % 1000) / 30
+                    temporary_batches.append(destination)
+                    if cache is not None:
+                        cache.keys.pop(str(destination), None)
                     self._concat_group(
                         current[offset:offset + batch_size], destination,
                         intervals=batch_intervals,
                     )
-                    temporary_batches.append(destination)
-                    next_paths.append(destination)
+                    batch_input = destination
+                    if cache is not None:
+                        key = cache.keys.get(str(destination))
+                        checkpoint = cache.stream(key)
+                        if checkpoint is not None:
+                            _, batch_input = checkpoint
+                            destination.unlink()
+                        else:
+                            batch_input, temporary_name = self.storage.stage_temporary(destination, 'assembly-concat')
+                            staged_batches.append(temporary_name)
+                            if isinstance(batch_input, RemoteMediaSource):
+                                batch_input.render_cache_key = key
+                    next_paths.append(batch_input)
                     if next_intervals is not None:
                         duration = sum(end - start for start, end in map(self._concat_interval_bounds, batch_intervals))
                         next_intervals.append({'start_ms': 0, 'end_ms': duration})
@@ -2423,6 +2451,8 @@ class VideoAssemblyService:
                 pass_index += 1
             self._concat_group(current, output_path, intervals=current_intervals)
         finally:
+            for temporary_name in staged_batches:
+                self.storage.delete_temporary(temporary_name)
             for path in temporary_batches:
                 try:
                     path.unlink(missing_ok=True)
@@ -2642,13 +2672,15 @@ class VideoAssemblyService:
         return SimpleNamespace(width=proxy_width, height=proxy_height)
 
     @profiled('normalization')
-    def _normalize(self, *args, **kwargs):
+    def _normalize(self, *args, stream_checkpoint=False, **kwargs):
         from .render_cache import digest_file
         cache = self._render_checkpoints()
         bound = inspect.signature(self._normalize_uncached).bind(*args, **kwargs)
         bound.apply_defaults()
         recipe = dict(bound.arguments)
         destination = recipe.pop('destination')
+        cache.keys.pop(str(destination), None)
+        cache.streamed_inputs.pop(str(destination), None)
         key = None
         expected_duration = None
         # A fresh detector run has no frozen plan and cannot be reused safely.
@@ -2664,16 +2696,27 @@ class VideoAssemblyService:
                 key = cache.key('normalize', recipe)
             except Exception:
                 logger.info('render_checkpoint_identity_unavailable')
-        cached = cache.restore(key, destination, expected_duration)
+        remote = cache.stream(key, expected_duration) if stream_checkpoint else None
+        cached = remote[0] if remote else cache.restore(key, destination, expected_duration)
         if cached is not None:
             try:
-                return AutoReframePlan.from_dict(cached['plan']) if cached.get('plan') else None
+                plan = AutoReframePlan.from_dict(cached['plan']) if cached.get('plan') else None
+                if remote:
+                    cache.streamed_inputs[str(destination)] = remote[1]
+                return plan
             except (KeyError, TypeError, ValueError, AttributeError):
                 logger.warning('render_checkpoint_plan_invalid key=%s', key)
                 Path(destination).unlink(missing_ok=True)
                 cache.keys.pop(str(destination), None)
         result = self._normalize_uncached(*args, **kwargs)
-        cache.publish(key, destination, expected_duration_ms=expected_duration, plan=result.as_dict() if result else None)
+        published = cache.publish(
+            key, destination, expected_duration_ms=expected_duration, plan=result.as_dict() if result else None,
+        )
+        if stream_checkpoint and published is not None:
+            remote = cache.stream(key, expected_duration, published_sha256=published['sha256'])
+            if remote is not None:
+                Path(destination).unlink()
+                cache.streamed_inputs[str(destination)] = remote[1]
         return result
 
     def _normalize_uncached(
@@ -2682,8 +2725,13 @@ class VideoAssemblyService:
         preserve_framing=False, source_index=None, color_adjustment=None, early_fps=True,
         preserve_source_frame_grid=False,
     ):
-        has_audio = self._has_audio(source)
-        metadata = RenderService(runner=self.runner).probe_video(source)
+        source_probe = self._probe_remote_normalization(source) if isinstance(source, RemoteMediaSource) else None
+        if source_probe is None:
+            has_audio = self._has_audio(source)
+            metadata = RenderService(runner=self.runner).probe_video(source)
+            audio_offset = None
+        else:
+            metadata, has_audio, audio_offset = source_probe
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(source)]
         if not has_audio:
             command.extend(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'])
@@ -2786,7 +2834,7 @@ class VideoAssemblyService:
             # every source passes through before concat. A VFR upload converted
             # to 30 fps otherwise retains timestamps that make speech drift.
             '-af', ','.join([
-                *(self._audio_timeline_filters(source, trim_start_ms, trim_end_ms)
+                *(self._audio_timeline_filters(source, trim_start_ms, trim_end_ms, offset=audio_offset)
                   if has_audio else self._timeline_trim_filters(trim_start_ms, trim_end_ms, 'atrim')),
                 'apad',
             ]),
@@ -2803,6 +2851,25 @@ class VideoAssemblyService:
             'analysis_height': height,
             'plan': plan.as_dict() if plan else None,
         }
+
+    def _probe_remote_normalization(self, source):
+        """Read audio timing and video color in one S3 probe."""
+        try:
+            output = self.runner.run([
+                settings.FFPROBE_BINARY, '-v', 'error', '-show_entries',
+                'stream=codec_type,start_time,width,height,color_space,color_transfer,color_primaries',
+                '-of', 'json', FFmpegRunner.input_arg(source),
+            ])
+            streams = json.loads(output)['streams']
+            video = next(stream for stream in streams if stream.get('codec_type') == 'video')
+            audio = next((stream for stream in streams if stream.get('codec_type') == 'audio'), None)
+            metadata = VideoMetadata.from_stream(video)
+            if not metadata.width or not metadata.height:
+                return None
+            offset = self._stream_audio_offset(video, audio)
+            return metadata, audio is not None, offset
+        except (ExternalMediaError, AttributeError, ValueError, TypeError, StopIteration, KeyError):
+            return None
 
     def _has_audio(self, source):
         output = self.runner.run([
@@ -2920,20 +2987,26 @@ class VideoAssemblyService:
             filters.append(reset)
         return filters
 
-    def _audio_timeline_filters(self, source, trim_start_ms=0, trim_end_ms=None):
-        output = self.runner.run([
-            settings.FFPROBE_BINARY, '-v', 'error', '-show_entries',
-            'stream=codec_type,start_time', '-of', 'json', FFmpegRunner.input_arg(source),
-        ])
-        try:
-            streams = json.loads(output).get('streams') or []
-            video = next(stream for stream in streams if stream.get('codec_type') == 'video')
-            audio = next((stream for stream in streams if stream.get('codec_type') == 'audio'), None)
-            offset = float(audio.get('start_time') or 0) - float(video.get('start_time') or 0) if audio else 0
-            if not math.isfinite(offset):
-                raise ValueError('invalid stream start time')
-        except (ValueError, TypeError, StopIteration, json.JSONDecodeError) as exc:
-            raise ExternalMediaError('Não foi possível identificar os timestamps das faixas de mídia.') from exc
+    @staticmethod
+    def _stream_audio_offset(video, audio):
+        offset = float(audio.get('start_time') or 0) - float(video.get('start_time') or 0) if audio else 0
+        if not math.isfinite(offset):
+            raise ValueError('invalid stream start time')
+        return offset
+
+    def _audio_timeline_filters(self, source, trim_start_ms=0, trim_end_ms=None, *, offset=None):
+        if offset is None:
+            output = self.runner.run([
+                settings.FFPROBE_BINARY, '-v', 'error', '-show_entries',
+                'stream=codec_type,start_time', '-of', 'json', FFmpegRunner.input_arg(source),
+            ])
+            try:
+                streams = json.loads(output).get('streams') or []
+                video = next(stream for stream in streams if stream.get('codec_type') == 'video')
+                audio = next((stream for stream in streams if stream.get('codec_type') == 'audio'), None)
+                offset = self._stream_audio_offset(video, audio)
+            except (ValueError, TypeError, StopIteration) as exc:
+                raise ExternalMediaError('Não foi possível identificar os timestamps das faixas de mídia.') from exc
         filters = [f'asetpts=PTS-STARTPTS+({offset:.6f})/TB', 'aresample=async=1000:first_pts=0']
         start_ms = max(0, int(trim_start_ms or 0))
         end_ms = int(trim_end_ms) if trim_end_ms else None

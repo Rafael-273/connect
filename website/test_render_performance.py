@@ -1,17 +1,20 @@
 """Local FFmpeg regressions for full-quality render optimizations."""
 import json
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.test import SimpleTestCase, override_settings
 
 from website.external_media.ffmpeg_runner import FFmpegRunner
+from website.external_media.media_input import RemoteMediaSource
 from website.external_media.services import AssemblySource, VideoAssemblyService
 from website.external_media.render_cache import RenderCheckpointCache, PREFIX
 from website.external_media.audio_noise import (
@@ -154,6 +157,115 @@ class RenderPerformanceTests(SimpleTestCase):
         self.assertEqual(original, output.read_bytes())
         self.assertFalse(any('libx264' in command for command in self.runner.commands))
 
+    @override_settings(USE_S3=True, EXTERNAL_MEDIA_CONCAT_BATCH_SIZE=2)
+    def test_concat_stages_groups_before_next_encode_and_cleans_temporary_objects(self):
+        service = VideoAssemblyService(runner=self.runner)
+        cache = service._render_checkpoints()
+        output = self.root / 'assembled.mp4'
+        sources = [RemoteMediaSource(f'https://example.invalid/source-{i}') for i in range(4)]
+        cached = RemoteMediaSource('https://example.invalid/checkpoint')
+        uploaded = RemoteMediaSource('https://example.invalid/temporary')
+
+        def render(paths, destination, *, intervals):
+            self.assertFalse(list(self.root.glob('concat-*.mp4')))
+            if destination == output:
+                self.assertEqual(paths, [cached, uploaded])
+                self.assertEqual(intervals, [{'start_ms': 0, 'end_ms': 2000}] * 2)
+                raise RuntimeError('final concat failed')
+            destination.write_bytes(b'encoded group')
+            if paths == sources[:2]:
+                cache.keys[str(destination)] = 'cached-group'
+
+        def stage(path, namespace):
+            self.assertTrue(path.is_file())
+            path.unlink()
+            return uploaded, 'temporary-group'
+
+        with (
+            patch.object(service, '_concat_group', side_effect=render),
+            patch.object(cache, 'stream', side_effect=[({}, cached), None]),
+            patch.object(service.storage, 'stage_temporary', side_effect=stage) as upload,
+            patch.object(service.storage, 'delete_temporary') as delete,
+        ):
+            with self.assertRaisesMessage(RuntimeError, 'final concat failed'):
+                service._concat_normalized(sources, output, self.root, intervals=[(0, 1000)] * 4)
+
+        upload.assert_called_once()
+        delete.assert_called_once_with('temporary-group')
+        self.assertFalse(list(self.root.glob('concat-*.mp4')))
+
+    def test_s3_normalization_hit_streams_the_verified_checkpoint(self):
+        service = VideoAssemblyService(runner=self.runner)
+        cache = service._render_checkpoints()
+        output = self.root / 'normalized.mp4'
+        key = 'checkpoint'
+        name = f'{PREFIX}/{key}/video.mp4'
+        metadata = {'name': name, 'size': 100, 'created': time.time(), 'etag': 'original', 'sha256': 'original-digest',
+                    'version_id': 'v1'}
+        local_storage = storages['external_media']
+        local_storage.save(f'{PREFIX}/{key}.json', ContentFile(json.dumps(metadata)))
+        storage = Mock(location='media', bucket_name='test', open=local_storage.open)
+        client = storage.connection.meta.client
+        client.head_object.return_value = {'ETag': 'original', 'ContentLength': 100, 'VersionId': 'v1'}
+        client.generate_presigned_url.return_value = 'https://example.invalid/checkpoint'
+        self.runner.commands.clear()
+        with (
+            patch('website.external_media.render_cache.storages', {'external_media': storage}),
+            patch.object(cache, 'key', return_value=key),
+            patch.object(cache, 'validate') as validate,
+            patch.object(cache, 'restore') as restore,
+        ):
+            service._normalize(source=self.source, destination=output, width=160, height=120,
+                               lut_path=None, stream_checkpoint=True)
+            source = cache.streamed_inputs[str(output)]
+            self.assertEqual(source.render_cache_key, key)
+            self.assertFalse(output.exists())
+            restore.assert_not_called()
+            self.assertFalse(any('libx264' in command for command in self.runner.commands))
+            validate.assert_called_once_with(source, 8000)
+            self.assertIsNone(cache.stream(key, published_sha256='different-digest'))
+            client.head_object.return_value['ETag'] = 'replacement'
+            self.assertIsNone(cache.stream(key))
+        self.assertEqual(client.generate_presigned_url.call_args.kwargs['Params']['VersionId'], 'v1')
+
+    @override_settings(USE_S3=True)
+    def test_first_assembly_reuses_published_normalization_or_stages_local_file(self):
+        for reusable in (True, False):
+            with self.subTest(reusable=reusable):
+                service = VideoAssemblyService(runner=self.runner)
+                cache = service._render_checkpoints()
+                published = {'sha256': 'new-output'}
+                remote = RemoteMediaSource('https://example.invalid/checkpoint' if reusable
+                                           else 'https://example.invalid/temporary')
+
+                def stage(path, namespace):
+                    self.assertTrue(path.exists())
+                    path.unlink()
+                    return remote, 'temporary-clip'
+
+                with (
+                    patch.object(cache, 'key', return_value='normalization'),
+                    patch.object(cache, 'restore', return_value=None),
+                    patch.object(cache, 'publish', return_value=published) as publish,
+                    patch.object(cache, 'stream', side_effect=[None, (published, remote) if reusable else None]) as stream,
+                    patch.object(service.storage, 'stage_temporary', side_effect=stage) as upload,
+                    patch.object(service.storage, 'delete_temporary') as delete,
+                    patch.object(service, '_concat_normalized') as concat,
+                ):
+                    service.assemble([self.source], self.root / 'assembled.mp4',
+                                     SimpleNamespace(width=160, height=120), self.root)
+
+                publish.assert_called_once()
+                stream.assert_called_with('normalization', 8000, published_sha256='new-output')
+                self.assertEqual(concat.call_args.args[0], [remote])
+                self.assertFalse((self.root / 'normalized_000.mp4').exists())
+                if reusable:
+                    upload.assert_not_called()
+                    delete.assert_not_called()
+                else:
+                    upload.assert_called_once()
+                    delete.assert_called_once_with('temporary-clip')
+
     def test_recipe_changes_and_source_content_invalidate_cache(self):
         cache = RenderCheckpointCache(self.runner)
         first = cache.key('test', {'source': cache.identity(self.source), 'trim': 0})
@@ -189,6 +301,29 @@ class RenderPerformanceTests(SimpleTestCase):
         service._normalize_uncached(destination=new, **recipe)
         self.assertEqual(self.decode(old), self.decode(new))
         self.assertEqual(self.decode(old, True), self.decode(new, True))
+
+    def test_remote_normalization_combines_probes_without_changing_output(self):
+        service = VideoAssemblyService(runner=self.runner)
+        for has_audio in (True, False):
+            with self.subTest(has_audio=has_audio):
+                source = self.root / f'input-{has_audio}.mp4'
+                # Exercise VFR and an audio track that begins after the image.
+                audio = ['-itsoffset', '0.187', '-f', 'lavfi', '-i', 'sine=duration=3', '-c:a', 'aac'] if has_audio else []
+                self.runner.run([
+                    settings.FFMPEG_BINARY, '-y', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=60:d=3',
+                    *audio, '-vf', "select='not(mod(n,3))+not(mod(n,7))'", '-fps_mode', 'vfr',
+                    '-c:v', 'libx264', str(source),
+                ])
+                old, new = self.root / 'local.mp4', self.root / 'remote.mp4'
+                recipe = dict(width=160, height=120, lut_path=None, trim_start_ms=381, trim_end_ms=2407)
+                service._normalize_uncached(source=source, destination=old, **recipe)
+                self.runner.commands.clear()
+                # Use a local fixture through the S3 input branch so FFmpeg
+                # sees the exact same bytes without requiring a real bucket.
+                service._normalize_uncached(source=RemoteMediaSource(str(source)), destination=new, **recipe)
+                self.assertEqual(sum(command[0] == settings.FFPROBE_BINARY for command in self.runner.commands), 1)
+                self.assertEqual(self.decode(old), self.decode(new))
+                self.assertEqual(self.decode(old, audio=True), self.decode(new, audio=True))
 
     def test_expired_checkpoint_is_rebuilt_and_renewed(self):
         service = VideoAssemblyService(runner=self.runner)

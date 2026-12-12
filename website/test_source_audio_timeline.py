@@ -351,41 +351,43 @@ class SourceAudioTimelineTests(TestCase):
         self.project = duplicate
         self.verify_sound(self.render(duplicate.current_timeline_revision), [(0.4, None), (1.6, 440)])
 
-    def test_music_narration_and_sound_effect_mix_over_moved_source_audio(self):
+    def test_delivery_combines_text_layered_music_narration_and_moved_source_audio(self):
+        from website.test_narration import mp3_tone
+
         initial = TimelineRevisionService.ensure_initial(self.project, self.member)
         [audio] = initial.timeline['source_audio_clips']
         self.command('unlink', audio_id=audio['id'])
         moved = self.command('move', audio_id=audio['id'], start_ms=2000)
-        path = self.root / 'narration.mp3'
-        subprocess.run([
-            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=f=880:r=48000',
-            '-t', '2', str(path),
-        ], check=True, capture_output=True, timeout=15)
         narration = ProjectNarration.objects.create(
             project=self.project, created_by=self.member, script='fala', voice_id='test', voice_name='Test',
             model_id='test', characters=4, request_key=uuid4(), duration_ms=2000,
-            status=ProjectNarration.Status.READY, audio_file=ContentFile(path.read_bytes(), name=path.name),
-        )
-        music_path = self.root / 'song.mp3'
-        subprocess.run([
-            settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=f=1320:r=48000',
-            '-t', '2', str(music_path),
-        ], check=True, capture_output=True, timeout=15)
-        music = BackgroundMusicTrack.objects.create(
-            name='Music', audio_file=ContentFile(music_path.read_bytes(), name=music_path.name),
+            status=ProjectNarration.Status.READY,
+            audio_file=ContentFile(mp3_tone(880, 2), name='narration.mp3'),
         )
         TimelineRevisionService._create(
-            self.project, moved.source_manifest, moved.edit_decision_set, 'Música e narração', self.member, moved,
-            music_tracks=[{
-                'clip_id': 'music', 'track_id': music.pk, 'start_ms': 1000, 'end_ms': 2000,
-                'source_in_ms': 0, 'volume': 1, 'transition': 'NONE',
-            }],
+            self.project, moved.source_manifest, moved.edit_decision_set, 'Narração', self.member, moved,
             music_volume=1,
             narration_clips=[{
                 'id': uuid4().hex, 'narration_id': str(narration.public_id), 'start_ms': 0, 'end_ms': 1000,
                 'source_in_ms': 0, 'duration_ms': 2000, 'volume': 1, 'fade_in_ms': 0, 'fade_out_ms': 0, 'muted': False,
             }],
         )
+        tracks = []
+        for layer, frequency, start_ms in [(0, 1320, 500), (1, 660, 1000)]:
+            music = BackgroundMusicTrack.objects.create(
+                name=f'Trilha {layer}',
+                audio_file=ContentFile(mp3_tone(frequency, 2), name=f'song-{layer}.mp3'),
+            )
+            tracks.append({
+                'track_id': music.pk, 'layer': layer, 'start_ms': start_ms, 'end_ms': start_ms + 1000,
+                'source_in_ms': 0, 'volume': 1,
+            })
+        TimelineRevisionService.update_music_tracks(self.project, self.member, tracks)
+        TimelineRevisionService.mutate_overlay(self.project, self.member, 'delivery-title', {
+            'graphic_version': 1, 'content': {'text': 'Culto'}, 'start_ms': 1000, 'end_ms': 1500,
+            'position': {'x': .5, 'y': .5},
+            'style': {'font_size': 240, 'background_enabled': True, 'background': '#FF0000', 'background_opacity': 1},
+        }, create=True)
         effect_path = self.root / 'effect.mp4'
         subprocess.run([
             settings.FFMPEG_BINARY, '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=160x90:r=30',
@@ -403,7 +405,19 @@ class SourceAudioTimelineTests(TestCase):
         revision = TimelineRevisionService.mutate_broll(
             project, self.member, effect_revision.timeline['brolls'][0]['id'], {'audio_gain': 1},
         )
-        self.verify_sound(self.render(revision), [(0.55, 880), (1.55, 1320), (2.65, 440), (3.4, (440, 1760))])
+        output = self.render(revision)
+        self.verify_sound(output, [
+            (.15, 880), (.65, (880, 1320)), (1.15, (1320, 660)),
+            (1.65, 660), (2.65, 440), (3.4, (440, 1760)),
+        ])
+        for second, has_title in [(.8, False), (1.2, True), (1.7, False)]:
+            frame = subprocess.run([
+                settings.FFMPEG_BINARY, '-loglevel', 'error', '-ss', str(second), '-i', output,
+                '-frames:v', '1', '-an', '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', '-',
+            ], check=True, capture_output=True, timeout=15).stdout
+            self.assertTrue(frame)
+            red_pixels = sum(r > 150 and g < 60 and b < 60 for r, g, b in zip(frame[::3], frame[1::3], frame[2::3]))
+            self.assertEqual(red_pixels > 20, has_title, second)
 
     def test_audio_effects_are_revisioned_and_render_on_each_audio_lane(self):
         from website.external_media.narration import edit_timeline
