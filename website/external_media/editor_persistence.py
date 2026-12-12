@@ -11,12 +11,16 @@ from website.models.external_media import ExternalMediaProject, PreviewOperation
 
 
 class PreviewMutationMixin:
+    def before_preview_mutation(self, public_id):
+        pass
+
     def dispatch(self, request, *args, **kwargs):
         if request.method != 'POST':
             return super().dispatch(request, *args, **kwargs)
         if not request.headers.get('X-Editor-Operation'):
             # Legacy integrations retain their response shape, but cannot edit
             # the mutable subtitle projection while the approved render uses it.
+            self.before_preview_mutation(kwargs['public_id'])
             with transaction.atomic():
                 project = get_object_or_404(
                     ExternalMediaProject.objects.select_for_update(), public_id=kwargs['public_id'],
@@ -45,6 +49,7 @@ class PreviewMutationMixin:
                     upload.seek(0)
         request_hash = digest.hexdigest()
 
+        self.before_preview_mutation(kwargs['public_id'])
         with transaction.atomic():
             project = get_object_or_404(
                 ExternalMediaProject.objects.select_for_update(), public_id=kwargs['public_id'],

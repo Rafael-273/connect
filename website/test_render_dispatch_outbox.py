@@ -188,7 +188,13 @@ class OutboxTests(TransactionTestCase):
 
     def test_expired_uncertain_action_cannot_create_replacement(self):
         run = self.intent()
-        ProcessingRun.objects.filter(pk=run.pk).update(dispatch_status='expired')
+        self.assertIsNotNone(_claim(run.pk))
+        ProcessingRun.objects.filter(pk=run.pk).update(
+            dispatch_first_sent_at=timezone.now() - timedelta(hours=24), dispatch_lease_until=None,
+        )
+        self.assertIsNone(_claim(run.pk))
+        run.refresh_from_db()
+        self.assertEqual(run.dispatch_status, 'expired')
         with patch('website.processing_costs.dispatch.requests.post') as post:
             self.assertIsNone(enqueue_video_work('project-preview', 12345))
         post.assert_not_called()

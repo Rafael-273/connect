@@ -8,6 +8,7 @@ Celery-only deployment remain usable until the integration is enabled.
 from __future__ import annotations
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 
@@ -26,7 +27,36 @@ VIDEO_OPERATIONS = {
 }
 
 
-def enqueue_video_work(operation, primary_id, secondary_id=None):
+def _blocking_runs(operation, primary_id, secondary_id=None):
+    from website.models.processing_costs import ProcessingRun
+    from website.processing_costs.reconcile import TERMINAL
+
+    runs = ProcessingRun.objects.filter(provider='render', operation=operation, primary_id=str(primary_id))
+    if operation in {'review-render', 'stock-import'}:
+        runs = runs.filter(secondary_id=str(secondary_id) if secondary_id is not None else '')
+    return runs.filter(
+        Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |
+        (Q(external_id__isnull=False) & ~Q(status__in=TERMINAL))
+    ).exclude(
+        # An intent withdrawn before attempting to send cannot have a remote run.
+        dispatch_status='expired', dispatch_attempts=0,
+        dispatch_first_sent_at__isnull=True, external_id__isnull=True,
+    ).order_by('-created_at')
+
+
+def reconcile_project_render(project_id):
+    if not enabled():
+        return
+    from website.processing_costs.on_demand import recover_one
+
+    run = _blocking_runs('project-render', project_id).filter(
+        project_id=project_id, external_id__isnull=False,
+    ).exclude(external_id='').first()
+    if run:
+        recover_one(project_id=project_id, run_id=run.pk)
+
+
+def enqueue_video_work(operation, primary_id, secondary_id=None, *, require_new=False):
     """Start any media task on Render and return its run ID without waiting."""
     if operation not in VIDEO_OPERATIONS:
         raise ValueError(f'Unsupported Render video operation: {operation}')
@@ -54,10 +84,7 @@ def enqueue_video_work(operation, primary_id, secondary_id=None):
         prefix, separator, _ = task_name.rpartition('/')
         task_name = (prefix + separator if separator else '') + 'process_take_analysis'
     payload = [operation, int(primary_id), secondary_id if token_operation else int(secondary_id) if secondary_id is not None else None]
-    from django.db.models import Q
-    from website.models.processing_costs import ProcessingRun
     import hashlib
-    from website.processing_costs.sync import TERMINAL
 
     # Serialize admission for this operation and entity. A lost HTTP response
     # or an expired provider key remains uncertain, never a reason to start a
@@ -68,22 +95,12 @@ def enqueue_video_work(operation, primary_id, secondary_id=None):
             lock_id = int.from_bytes(hashlib.sha256(raw).digest()[:8], 'big', signed=True)
             with connection.cursor() as cursor:
                 cursor.execute('SELECT pg_advisory_xact_lock(%s)', [lock_id])
-        existing_runs = ProcessingRun.objects.filter(provider='render', operation=operation,
-            primary_id=str(primary_id))
-        # A different subtitle review is a different payload and must never
-        # be silently represented by the task for an older review.
-        if operation in {'review-render', 'stock-import'}:
-            existing_runs = existing_runs.filter(secondary_id=str(secondary_id) if secondary_id is not None else '')
-        existing = existing_runs.filter(
-            Q(dispatch_status__in=['pending', 'uncertain', 'expired']) |
-            (Q(external_id__isnull=False) & ~Q(status__in=TERMINAL))
-        ).exclude(
-            # A manually withdrawn intent that never attempted an HTTP
-            # request cannot have a remote execution to reconcile.
-            dispatch_status='expired', dispatch_attempts=0,
-            dispatch_first_sent_at__isnull=True, external_id__isnull=True,
-        ).order_by('-created_at').first()
+        existing = _blocking_runs(operation, primary_id, secondary_id).first()
         if existing:
+            if require_new:
+                if existing.dispatch_status == 'expired':
+                    raise RenderWorkflowError('O envio anterior precisa ser verificado no Render antes de aprovar novamente.')
+                raise RenderWorkflowError('A renderização anterior ainda aguarda confirmação no Render. Tente novamente em instantes.')
             return existing.external_id
         intent = create_intent(operation, primary_id, secondary_id, task_name, payload)
         if connection.in_atomic_block and len(connection.atomic_blocks) > 1:
@@ -93,9 +110,9 @@ def enqueue_video_work(operation, primary_id, secondary_id=None):
 
 
 
-def enqueue_project(project_id, operation):
+def enqueue_project(project_id, operation, *, require_new=False):
     operation_map = {'run': 'project-run', 'render': 'project-render'}
     try:
-        return enqueue_video_work(operation_map[operation], project_id)
+        return enqueue_video_work(operation_map[operation], project_id, require_new=require_new)
     except KeyError as exc:
         raise ValueError(f'Unsupported project operation: {operation}') from exc

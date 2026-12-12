@@ -98,7 +98,9 @@ from ..external_media.preview import (
 )
 from ..external_media.overlays import OverlayAssetRenderer, OverlayTimelineService
 from ..external_media.broll import BrollTimelineService, copy_template_brolls
-from ..external_media.render_workflow import enqueue_project as enqueue_render_project, enqueue_video_work
+from ..external_media.render_workflow import (
+    RenderWorkflowError, enqueue_project as enqueue_render_project, enqueue_video_work, reconcile_project_render,
+)
 from ..external_media.services import StorageService
 from ..external_media.subtitle_reviews import SubtitleReviewService
 from .mixins import ExternalMediaRequiredMixin
@@ -2297,68 +2299,70 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
 
 
 class ExternalMediaProjectRenderView(ExternalMediaRequiredMixin, View):
+    eligible_statuses = {ExternalMediaProject.Status.ERROR, ExternalMediaProject.Status.AWAITING_REVIEW}
+
     def post(self, request, public_id):
-        with transaction.atomic():
-            project = get_object_or_404(
-                ExternalMediaProject.objects.select_for_update(),
-                public_id=public_id,
+        self._reconcile_previous(public_id, self.eligible_statuses)
+        try:
+            return self._request_render(request, public_id)
+        except RenderWorkflowError as exc:
+            messages.warning(request, str(exc))
+            return redirect('external_media_project_detail', public_id=public_id)
+
+    @transaction.atomic
+    def _request_render(self, request, public_id):
+        project = get_object_or_404(
+            ExternalMediaProject.objects.select_for_update(), public_id=public_id,
+        )
+        if project.status not in self.eligible_statuses:
+            messages.warning(request, 'O projeto ainda não está pronto para renderização.')
+            return redirect('external_media_project_detail', public_id=public_id)
+        if project.editor_settings.interactive_preview_enabled and not project.approved_timeline_revision_id:
+            messages.warning(request, 'Revise e aprove a edição antes de renderizar.')
+            return redirect('external_media_project_preview', public_id=public_id)
+        if (
+            project.editor_settings.interactive_preview_enabled
+            and (
+                project.preview_dirty
+                or project.current_timeline_revision_id != project.approved_timeline_revision_id
             )
-            if project.status not in {ExternalMediaProject.Status.ERROR, ExternalMediaProject.Status.AWAITING_REVIEW}:
-                messages.warning(request, 'O projeto ainda não está pronto para renderização.')
-                return redirect('external_media_project_detail', public_id=public_id)
-            if project.editor_settings.interactive_preview_enabled and not project.approved_timeline_revision_id:
-                messages.warning(request, 'Revise e aprove a edição antes de renderizar.')
-                return redirect('external_media_project_preview', public_id=public_id)
-            if (
-                project.editor_settings.interactive_preview_enabled
-                and (
-                    project.preview_dirty
-                    or project.current_timeline_revision_id != project.approved_timeline_revision_id
-                )
-            ):
-                messages.warning(
-                    request,
-                    'A edição exibida mudou após a última aprovação. Aprove esta revisão antes de renderizar.',
-                )
-                return redirect('external_media_project_preview', public_id=public_id)
-            project.status = ExternalMediaProject.Status.PENDING
-            project.progress = 84
-            project.current_step = 'Renderização adicionada à fila'
-            project.error_message = ''
-            # Retrying only the final render is also a distinct execution.
-            project.started_at = None
-            project.finished_at = None
-            project.stage_started_at = timezone.now()
-            project.save(update_fields=[
-                'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'stage_started_at', 'update_at',
-            ])
-            if settings.RENDER_WORKFLOW_ENABLED:
-                self._enqueue(project.pk)
-            else:
-                transaction.on_commit(lambda: self._enqueue(project.pk))
+        ):
+            messages.warning(
+                request,
+                'A edição exibida mudou após a última aprovação. Aprove esta revisão antes de renderizar.',
+            )
+            return redirect('external_media_project_preview', public_id=public_id)
+        self._queue(project, 84, 'Renderização adicionada à fila')
         return redirect('external_media_project_detail', public_id=public_id)
 
     @staticmethod
+    def _reconcile_previous(public_id, eligible_statuses):
+        if settings.RENDER_WORKFLOW_ENABLED:
+            project_id = ExternalMediaProject.objects.filter(
+                public_id=public_id, status__in=eligible_statuses,
+            ).values_list('pk', flat=True).first()
+            if project_id is not None:
+                reconcile_project_render(project_id)
+
+    @classmethod
+    def _queue(cls, project, progress, step):
+        project.status = ExternalMediaProject.Status.PENDING
+        project.progress = progress
+        project.current_step = step
+        project.error_message = ''
+        project.started_at = None
+        project.finished_at = None
+        project.stage_started_at = timezone.now()
+        project.celery_task_id = ''
+        project.save(update_fields=[
+            'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at',
+            'stage_started_at', 'celery_task_id', 'update_at',
+        ])
+        cls._enqueue(project.pk)
+
+    @staticmethod
     def _enqueue(project_id):
-        task_id = None
-        try:
-            if settings.RENDER_WORKFLOW_ENABLED:
-                task_id = enqueue_render_project(project_id, 'render')
-                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id or '')
-                return
-            enqueue_render_project(project_id, 'render')
-        except Exception:
-            query = ExternalMediaProject.objects.filter(pk=project_id)
-            if task_id:
-                query = query.filter(celery_task_id=task_id or '')
-            query.update(
-                status=ExternalMediaProject.Status.ERROR,
-                error_message=(
-                    'Não foi possível iniciar o worker de vídeo no Render.'
-                    if settings.RENDER_WORKFLOW_ENABLED else
-                    'Configure o Render Workflows para processar vídeos.'
-                ),
-            )
+        return enqueue_render_project(project_id, 'render', require_new=True)
 
 
 class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaContextMixin, View):
@@ -3679,27 +3683,29 @@ class ExternalMediaProjectPreviewRedoView(ExternalMediaProjectPreviewHistoryView
 
 
 class ExternalMediaProjectPreviewApproveView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
+    eligible_statuses = {ExternalMediaProject.Status.AWAITING_REVIEW, ExternalMediaProject.Status.FINISHED}
+
+    def before_preview_mutation(self, public_id):
+        ExternalMediaProjectRenderView._reconcile_previous(public_id, self.eligible_statuses)
+
     def post(self, request, public_id):
-        with transaction.atomic():
-            project = get_object_or_404(
-                ExternalMediaProject.objects.select_for_update(), public_id=public_id,
-            )
-            if project.status not in {project.Status.AWAITING_REVIEW, project.Status.FINISHED}:
-                return JsonResponse({'error': 'Este projeto não está aguardando revisão.'}, status=409)
-            try:
-                revision = TimelineRevisionService.approve(project, self.member)
-            except ValueError as exc:
-                return JsonResponse({'error': str(exc)}, status=400)
-            project.status = ExternalMediaProject.Status.PENDING
-            project.progress = 68
-            project.current_step = 'Renderização aprovada e adicionada à fila'
-            project.stage_started_at = timezone.now()
-            project.finished_at = None
-            project.save(update_fields=['status', 'progress', 'current_step', 'stage_started_at', 'finished_at', 'update_at'])
-            if settings.RENDER_WORKFLOW_ENABLED:
-                ExternalMediaProjectRenderView._enqueue(project.pk)
-            else:
-                transaction.on_commit(lambda: ExternalMediaProjectRenderView._enqueue(project.pk))
+        try:
+            return self._approve(public_id)
+        except RenderWorkflowError as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+
+    @transaction.atomic
+    def _approve(self, public_id):
+        project = get_object_or_404(
+            ExternalMediaProject.objects.select_for_update(), public_id=public_id,
+        )
+        if project.status not in self.eligible_statuses:
+            return JsonResponse({'error': 'Este projeto não está aguardando revisão.'}, status=409)
+        try:
+            revision = TimelineRevisionService.approve(project, self.member)
+        except ValueError as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        ExternalMediaProjectRenderView._queue(project, 68, 'Renderização aprovada e adicionada à fila')
         return JsonResponse({
             'approved_revision': revision.revision,
             'redirect_url': reverse('external_media_project_detail', kwargs={'public_id': project.public_id}),

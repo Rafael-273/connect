@@ -22,6 +22,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import AsyncRequestFactory, Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -143,6 +144,7 @@ from website.models.external_media import (
 )
 from website.models import Member, Ministry, MinistryMembership, User
 from website.models.external_media import external_media_project_upload_path
+from website.models.processing_costs import ProcessingRun
 from website.ai.exceptions import AIServiceError
 
 
@@ -1810,6 +1812,73 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertEqual(project.approved_timeline_revision, revision)
         self.assertFalse(project.preview_dirty)
         self.assertTrue(project.final_render_outdated)
+
+    @override_settings(RENDER_WORKFLOW_ENABLED=True, USE_S3=True, RENDER_API_KEY='test',
+                       RENDER_WORKFLOW_READ_API_KEY='test-read', RENDER_WORKFLOW_TASK='app/task',
+                       RENDER_DISPATCH_ENCRYPTION_KEY='test-secret')
+    def test_approval_of_finished_project_waits_for_old_run_and_queues_new_revision(self):
+        project = self.make_project()
+        previous = TimelineRevision.objects.create(
+            project=project, revision=1, created_by=self.member, timeline={},
+            source_manifest={}, edit_decision_set={},
+        )
+        edited = TimelineRevision.objects.create(
+            project=project, revision=2, parent=previous, created_by=self.member, timeline={},
+            source_manifest={}, edit_decision_set={},
+        )
+        project.status = project.Status.FINISHED
+        project.current_timeline_revision = edited
+        project.approved_timeline_revision = previous
+        project.preview_dirty = True
+        project.started_at = project.finished_at = timezone.now()
+        project.celery_task_id = 'old-run'
+        project.save()
+        old_run = ProcessingRun.objects.create(
+            provider='render', operation='project-render', stage='final_render',
+            project=project, primary_id=str(project.pk), external_id='old-run',
+            dispatch_status='confirmed', status='running',
+        )
+        url = reverse('external_media_project_preview_approve', args=[project.public_id])
+        headers = {
+            'HTTP_X_EDITOR_OPERATION': 'e5746fe5-59a5-4355-8e7b-58538ec0d49f',
+            'HTTP_X_EDITOR_VERSION': str(project.editorial_version),
+        }
+        atomic_depth = len(connection.atomic_blocks)
+        provider_status = 'running'
+
+        def get_remote_run(*args, **kwargs):
+            self.assertEqual(len(connection.atomic_blocks), atomic_depth)
+            return Mock(status_code=200, headers={}, json=Mock(return_value={
+                'id': 'old-run', 'status': provider_status, 'attempts': [],
+            }))
+
+        with patch('website.processing_costs.sync.requests.Session') as session:
+            session.return_value.__enter__.return_value.get.side_effect = get_remote_run
+            with self.captureOnCommitCallbacks() as callbacks:
+                blocked = self.client.post(url, '{}', content_type='application/json', **headers)
+                self.assertEqual(blocked.status_code, 400, blocked.content)
+                project.refresh_from_db()
+                edited.refresh_from_db()
+                self.assertEqual(project.status, project.Status.FINISHED)
+                self.assertEqual(project.approved_timeline_revision_id, previous.pk)
+                self.assertIsNone(edited.approved_at)
+                self.assertEqual(project.processing_runs.count(), 1)
+
+                provider_status = 'completed'
+                ProcessingRun.objects.filter(pk=old_run.pk).update(next_sync_at=None)
+                approved = self.client.post(url, '{}', content_type='application/json', **headers)
+                self.assertEqual(approved.status_code, 200, approved.content)
+                replay = self.client.post(url, '{}', content_type='application/json', **headers)
+                self.assertEqual(replay.json(), approved.json())
+
+        self.assertEqual(len(callbacks), 1)
+        project.refresh_from_db()
+        self.assertEqual(project.status, project.Status.PENDING)
+        self.assertEqual(project.approved_timeline_revision_id, edited.pk)
+        self.assertIsNone(project.started_at)
+        self.assertIsNone(project.finished_at)
+        self.assertEqual(project.celery_task_id, '')
+        self.assertEqual(project.processing_runs.exclude(pk=old_run.pk).get().dispatch_status, 'pending')
 
     def test_render_refuses_a_revision_that_changed_after_approval(self):
         project = self.make_project()
