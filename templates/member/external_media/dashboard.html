@@ -1,8 +1,9 @@
 {% extends 'member/external_media/base.html' %}
 
 {% block media_bottom_nav %}{% endblock %}
+{% block body_class %}labareda-dashboard{% endblock %}
 
-{% block title %}Projetos de edição{% endblock %}
+{% block title %}Labareda{% endblock %}
 
 {% block head %}
 {{ block.super }}
@@ -18,7 +19,7 @@
     .project-create-menu[hidden] { display: none; }
     .project-create-menu a { display: flex; align-items: center; gap: .875rem; padding: .875rem 1rem; border-radius: .625rem; color: #374151; transition: background .15s ease; }
     .project-create-menu a:hover, .project-create-menu a:focus-visible { background: #fff1f2; color: #8c0910; }
-    .project-create-menu i { width: 1.25rem; color: #c90905; text-align: center; flex-shrink: 0; }
+    .project-create-menu i { display: flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border-radius: .75rem; background: #fff1f0; color: #c90905; font-size: 1rem; flex-shrink: 0; }
     .project-create-menu span { display: grid; gap: .1875rem; }
     .project-create-menu strong { font-size: .9375rem; line-height: 1.25; }
     .project-create-menu small { color: #6b7280; font-size: .75rem; line-height: 1.3; }
@@ -364,10 +365,8 @@
             padding-top: 1rem;
             padding-bottom: 1rem;
             gap: .85rem;
-            align-items: flex-start;
+            align-items: center;
         }
-        .media-header-identity { flex-basis: 100%; }
-        .media-header-actions { display: none; }
 
         .media-filter-bar { margin-bottom: 1rem; }
         .media-project-card-header {
@@ -411,145 +410,175 @@
         .media-project-meta { display: grid; gap: .65rem; }
         .media-project-footer { margin-top: .75rem; padding-top: .75rem; }
     }
+/* Project dashboard only; the editor and other member pages keep their own theme. */
+body.labareda-dashboard, .labareda-dashboard .content-wrapper { background:#101113; color:#f5f5f5; }
+body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
+.labareda-dashboard .content-wrapper { display:flex; flex-direction:column; flex:1; min-height:0; }
+.labareda-dashboard .content-wrapper > header { background:#101113; border-color:#2c2d31 !important; }
+.labareda-dashboard .media-header-inner { padding-top:1rem; padding-bottom:1rem; align-items:center; }
+.labareda-dashboard .media-header-identity { flex-basis:auto; }
+.labareda-dashboard .media-header-actions { display:flex; }
+.labareda-dashboard .lab-brand-title { font-size:1.15rem; line-height:1.3; font-weight:700; color:#f5f5f5; }
+.labareda-dashboard .lab-brand-subtitle { margin-top:.1rem; color:#a1a1aa; font-size:.75rem; }
+.labareda-dashboard .media-shell { display:flex; flex:1; flex-direction:column; min-height:0; padding-top:1rem; padding-bottom:1rem; }
+.labareda-dashboard .lab-projects { display:flex; flex:1; flex-direction:column; min-height:0; }
+.labareda-dashboard .project-create-wrap > button { background:#d10b12 !important; }
+.labareda-dashboard .project-create-wrap > button:hover { background:#e51c23 !important; }
+.labareda-dashboard .project-create-menu { background:#202125; border-color:#2c2d31; box-shadow:0 12px 30px #0008; }
+.labareda-dashboard .project-create-menu a { color:#f5f5f5; }
+.labareda-dashboard .project-create-menu a:hover, .labareda-dashboard .project-create-menu a:focus-visible { background:#2c2d31; color:#fff; }
+.labareda-dashboard .project-create-menu i { background:#332023; color:#f06a6e; }
+.labareda-dashboard .project-create-menu small { color:#a1a1aa; }
+.labareda-dashboard .media-confirm-dialog, .labareda-dashboard .project-delete-loading__card { background:#202125; border-color:#3b3c42; color:#f5f5f5; }
+.labareda-dashboard .media-confirm-content :is(h2, strong, label), .labareda-dashboard .project-delete-loading__card h2 { color:#f5f5f5; }
+.labareda-dashboard .media-confirm-content p, .labareda-dashboard .project-delete-loading__card p { color:#b4b4bd; }
+.labareda-dashboard .media-confirm-content :is(input[type=text], select) { background:#101113; color:#f5f5f5; border-color:#414249; }
+.labareda-dashboard .project-caption-settings { background:#191a1e; border-color:#3b3c42; }
+.labareda-dashboard .project-caption-settings small { color:#a1a1aa; }
+.labareda-dashboard .media-confirm-cancel { background:#303137; border-color:#414249; color:#f5f5f5; }
+.lab-intro h2 { color:#f5f5f5; font-size:1.6rem; font-weight:700; line-height:1.3; }
+.lab-intro p { color:#a1a1aa; margin-top:.35rem; font-size:.9rem; }
+.lab-tabs { display:flex; gap:2rem; overflow-x:auto; border-bottom:1px solid #2c2d31; }
+.lab-tabs a { flex:none; padding:.8rem 0; border-bottom:2px solid transparent; color:#a1a1aa; font-size:.875rem; text-decoration:none; transition:color .18s,border-color .18s; }
+.lab-tabs a:hover, .lab-tabs a[aria-current] { color:#f5f5f5; }
+.lab-tabs a[aria-current] { border-color:#d10b12; font-weight:600; }
+.lab-toolbar { display:flex; align-items:center; gap:.75rem; margin:0 0 1.5rem; }
+.lab-filter-form { display:flex; align-items:center; flex:1; gap:.75rem; min-width:0; }
+.lab-search { display:flex; align-items:center; flex:1; min-width:0; height:2.65rem; padding:0 .85rem; border:1px solid #2c2d31; border-radius:.6rem; background:#191a1e; color:#a1a1aa; }
+.lab-search:focus-within { border-color:#a1a1aa; }
+.lab-search input { width:100%; min-width:0; background:transparent; color:#f5f5f5; border:0; outline:0; font-size:.85rem; }
+.lab-search input::placeholder { color:#85858e; }
+.lab-search-submit { display:grid; place-items:center; flex:none; width:2.65rem; height:2.65rem; border-radius:.6rem; background:#d10b12; color:#fff; }
+.lab-search-submit:hover { background:#e51c23; }
+.lab-filter-wrap { position:relative; }
+.lab-tool-button, .lab-view-toggle { display:flex; align-items:center; gap:.55rem; height:2.65rem; padding:0 .85rem; border:1px solid #2c2d31; border-radius:.6rem; background:#191a1e; color:#d4d4d8; font-size:.85rem; }
+.lab-tool-button:hover, .lab-view-toggle button:hover { color:#fff; background:#25262b; }
+.lab-view-toggle { gap:.15rem; padding:.2rem; }
+.lab-view-toggle button { width:2rem; height:2rem; border-radius:.4rem; color:#a1a1aa; }
+.lab-view-toggle button[aria-pressed=true] { background:#303137; color:#fff; }
+.lab-filter-panel { position:absolute; z-index:40; top:calc(100% + .5rem); right:0; width:15rem; padding:1rem; border:1px solid #2c2d31; border-radius:.7rem; background:#202125; box-shadow:0 12px 30px #0008; }
+.lab-filter-panel label { display:block; color:#a1a1aa; font-size:.75rem; margin-bottom:.5rem; }
+.lab-filter-panel select { width:100%; padding:.6rem; color:#f5f5f5; background:#101113; border:1px solid #3b3c42; border-radius:.5rem; }
+.lab-filter-actions { display:flex; justify-content:space-between; align-items:center; margin-top:1rem; color:#d4d4d8; font-size:.8rem; }
+.lab-filter-actions button { background:#d10b12; color:white; border-radius:.5rem; padding:.5rem .8rem; }
+.labareda-dashboard .media-project-list { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1.1rem; }
+.labareda-dashboard .media-project-card { position:relative; min-width:0; background:#191a1e; border:1px solid #2c2d31; border-radius:.7rem; box-shadow:none; transition:border-color .18s, background .18s; }
+.labareda-dashboard .media-project-card:hover, .labareda-dashboard .media-project-card:focus-within { z-index:4; transform:none; background:#202125; border-color:#55565d; box-shadow:none; }
+.lab-card-link { position:absolute; inset:0; z-index:1; border-radius:.7rem; }
+.labareda-dashboard .media-project-preview { position:relative; width:100%; aspect-ratio:16/9; border:0; border-radius:.65rem .65rem 0 0; background:#202125; box-shadow:none; }
+.labareda-dashboard .media-project-preview img { object-fit:cover; }
+.lab-preview-empty { display:grid; place-items:center; height:100%; color:#71717a; background:#202125; font-size:1.65rem; }
+.lab-card-content { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.8rem; align-items:start; padding:1rem; }
+.lab-card-info { min-width:0; }
+.lab-card-info h3 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#f5f5f5; font-size:.95rem; font-weight:600; }
+.lab-card-info p { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:.4rem; color:#a1a1aa; font-size:.78rem; }
+.lab-card-info p i { color:#71717a; margin-right:.3rem; }
+.lab-card-open { position:relative; z-index:2; grid-column:2; grid-row:2; display:inline-flex; align-items:center; justify-content:center; gap:.4rem; align-self:center; padding:.45rem .65rem; border:1px solid #45464c; border-radius:.5rem; color:#f5f5f5; font-size:.75rem; font-weight:600; text-decoration:none; transition:background .18s, border-color .18s; }
+.lab-card-open:hover { background:#d10b12; border-color:#d10b12; color:#fff; }
+.labareda-dashboard .media-status-badge { grid-column:1; grid-row:2; justify-self:start; align-self:center; min-height:1.8rem; max-width:100%; padding:.35rem .65rem; gap:.45rem; border-radius:.5rem; font-size:.7rem; font-weight:600; letter-spacing:0; line-height:1.2; white-space:normal; }
+.labareda-dashboard .media-status-badge::before { width:.4rem; height:.4rem; flex:none; box-shadow:none; }
+.labareda-dashboard .media-status-badge.is-finished { background:#183026; border-color:#284b36; color:#81d4a0; }
+.labareda-dashboard .media-status-badge.is-processing { background:#342a1a; border-color:#524127; color:#e9ba6a; }
+.labareda-dashboard .media-status-badge.is-error { background:#392124; border-color:#5b2c31; color:#f38b91; }
+.labareda-dashboard .media-status-badge.is-cancelled { background:#2a2b30; border-color:#3c3d43; color:#c2c2c9; }
+.labareda-dashboard .media-project-more { z-index:3; grid-column:2; grid-row:1; justify-self:end; }
+.labareda-dashboard .media-project-action { display:grid; place-items:center; width:2rem; height:2rem; border:0; border-radius:.45rem; background:transparent; color:#a1a1aa; }
+.labareda-dashboard .media-project-action:hover { background:#303137; color:#fff; }
+.labareda-dashboard .media-project-more__list { background:#202125; border-color:#3b3c42; box-shadow:0 12px 30px #0008; }
+.labareda-dashboard .media-project-more__item { color:#e4e4e7; }
+.labareda-dashboard .media-project-more__item:hover { background:#303137; color:#fff; }
+.labareda-dashboard .media-project-more__item.is-danger:hover { background:#3b2326; color:#ff969b; }
+.labareda-dashboard .media-project-list.is-list { display:flex; flex-direction:column; gap:.6rem; }
+.labareda-dashboard .is-list .media-project-card { display:flex; align-items:center; padding:.6rem; gap:1rem; }
+.labareda-dashboard .is-list .media-project-preview { width:8rem; flex:none; border-radius:.4rem; }
+.labareda-dashboard .is-list .lab-card-content { flex:1; grid-template-columns:minmax(0,1fr) auto auto auto; align-items:center; padding:.25rem; }
+.labareda-dashboard .is-list .media-status-badge { grid-column:2; grid-row:1; }
+.labareda-dashboard .is-list .lab-card-open { grid-column:3; grid-row:1; }
+.labareda-dashboard .is-list .media-project-more { grid-column:4; grid-row:1; }
+.lab-empty { grid-column:1/-1; padding:5rem 1rem; text-align:center; color:#a1a1aa; }
+.lab-empty > i { display:grid; place-items:center; width:3.5rem; height:3.5rem; margin:0 auto 1rem; border:1px solid #2c2d31; border-radius:.75rem; color:#71717a; background:#191a1e; }
+.lab-empty h3 { color:#f5f5f5; font-size:1rem; font-weight:600; }
+.lab-empty p { margin-top:.5rem; font-size:.85rem; }
+.labareda-dashboard :is(a,button,summary,input,select):focus-visible { outline:2px solid #f3777b; outline-offset:3px; }
+#project-results { position:relative; flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 1rem; }
+#project-results.is-loading { pointer-events:none; }
+#project-results.is-loading::after { content:''; position:absolute; inset:0; min-height:14rem; z-index:5; background:linear-gradient(90deg,#191a1e 25%,#24252a 50%,#191a1e 75%) 0 0 / 200% 100%; border-radius:.7rem; animation:lab-skeleton 1.2s ease-in-out infinite; }
+@keyframes lab-skeleton { to { background-position:-200% 0; } }
+@media (min-width:1600px) { .labareda-dashboard .media-project-list { grid-template-columns:repeat(5,minmax(0,1fr)); } }
+@media (max-width:1100px) { .labareda-dashboard .media-project-list { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:750px) { .labareda-dashboard .media-project-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:480px) { .lab-tabs { gap:1.25rem; } .lab-toolbar { gap:.4rem; } .lab-filter-form { gap:.4rem; } .lab-tool-button span { display:none; } .lab-tool-button { padding:0 .7rem; } .labareda-dashboard .media-project-list { gap:.65rem; } .lab-card-content { padding:.75rem; } .labareda-dashboard .is-list .media-project-preview { width:5rem; } .labareda-dashboard .is-list .lab-card-content { grid-template-columns:minmax(0,1fr) auto auto; } .labareda-dashboard .is-list .media-status-badge { grid-column:1; grid-row:2; } .labareda-dashboard .is-list .lab-card-open { grid-column:2; grid-row:2; } .labareda-dashboard .is-list .media-project-more { grid-column:3; grid-row:1 / span 2; } }
+@media (prefers-reduced-motion:reduce) { .labareda-dashboard *, .labareda-dashboard *::before, .labareda-dashboard *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 </style>
 {% endblock %}
 
+{% block media_header_icon %}
+<span class="w-11 h-11 rounded-xl text-white flex items-center justify-center flex-shrink-0" style="background:#C90905" aria-hidden="true"><i class="fas fa-fire"></i></span>
+{% endblock %}
+
 {% block media_header_title %}
-<p class="text-xs font-bold uppercase tracking-widest mb-0.5" style="color:#C90905">Área de edição</p>
-<h1 class="text-xl sm:text-2xl md:text-3xl font-black text-gray-900 leading-tight">Projetos de <span style="color:#C90905">edição</span></h1>
-<p class="text-sm text-gray-600 font-medium mt-1">
-    {% if query or status != 'all' %}
-        {{ total }} resultado{{ total|pluralize }} encontrado{{ total|pluralize }}
-    {% else %}
-        {{ total_all }} projeto{{ total_all|pluralize }} · {{ processing_count }} em andamento · {{ total_downloads }} download{{ total_downloads|pluralize }}
-    {% endif %}
-</p>
+<h1 class="lab-brand-title">Labareda</h1>
+<p class="lab-brand-subtitle">Estúdio criativo</p>
+{% endblock %}
+
+{% block media_header_actions %}
+<div class="project-create-wrap">
+    <button type="button" data-open-create-project aria-expanded="false" aria-label="Novo projeto"
+            class="flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 text-white rounded-lg transition-all text-sm font-semibold"
+            style="background-color: #C90905;">
+        <i class="fas fa-plus" aria-hidden="true"></i>
+        <span class="hidden sm:inline">Novo projeto</span>
+    </button>
+    <div class="project-create-menu" hidden>
+        <a href="{% url 'external_media_create' %}?mode=template" data-create-mode="template"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i><span><strong>Criar a partir de um modelo</strong><small>Automatize a edição com um modelo pronto</small></span></a>
+        <a href="{% url 'external_media_create' %}?mode=free" data-create-mode="free"><i class="fas fa-film" aria-hidden="true"></i><span><strong>Criar do zero</strong><small>Comece com uma timeline vazia</small></span></a>
+    </div>
+</div>
 {% endblock %}
 
 {% block media_content %}
-<div class="media-filter-bar">
-    <div class="flex items-center gap-2">
-        <form method="get" id="media-filter-form" class="flex items-center gap-2 flex-1 min-w-0">
-        <input type="hidden" name="status" id="hidden-status" value="{{ status }}">
-
-        <div class="relative flex-1 min-w-0">
-            <input
-                type="text"
-                name="q"
-                id="search-input"
-                value="{{ query }}"
-                placeholder="Buscar por nome ou template…"
-                class="w-full pl-4 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-[#C90905] bg-white text-sm"
-            >
-        </div>
-
-        <button type="submit"
-                class="flex-shrink-0 p-2.5 text-white rounded-lg transition-all duration-200 flex items-center justify-center"
-                style="background-color: #C90905;"
-                title="Buscar">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-            </svg>
-        </button>
-
-        <div class="relative flex-shrink-0">
-            <button type="button" id="filter-toggle"
-                    title="Filtros"
-                    class="relative flex-shrink-0 p-2.5 sm:px-3 sm:py-2 border border-gray-300 bg-white text-gray-700 rounded-lg hover:bg-gray-50 transition-all duration-200 flex items-center justify-center sm:justify-start gap-0 sm:gap-2 text-sm">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L13 13.414V19a1 1 0 01-.553.894l-4 2A1 1 0 017 21v-7.586L3.293 6.707A1 1 0 013 6V4z"/>
-                </svg>
-                <span class="hidden sm:inline">Filtros</span>
-                {% if status != 'all' %}
-                <span class="absolute top-1.5 right-1.5 sm:static w-2 h-2 rounded-full flex-shrink-0" style="background-color: #C90905;"></span>
-                {% endif %}
-            </button>
-
-            <div id="filter-panel" class="hidden absolute right-0 top-full mt-2 w-64 bg-white border border-gray-200 rounded-xl shadow-lg z-50 p-4">
-                <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Filtros</p>
-                <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">Status</label>
-                    <select id="panel-status" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none text-sm bg-white cursor-pointer">
+<section class="lab-projects" aria-label="Projetos">
+    <div class="lab-toolbar">
+        <form method="get" id="media-filter-form" class="lab-filter-form">
+            <input type="hidden" name="status" id="hidden-status" value="{{ status }}">
+            <label class="lab-search"><span class="sr-only">Buscar projetos</span><input type="search" name="q" id="search-input" value="{{ query }}" placeholder="Buscar por nome ou template…"></label>
+            <button type="submit" class="lab-search-submit" aria-label="Buscar"><i class="fas fa-magnifying-glass" aria-hidden="true"></i></button>
+            <div class="lab-filter-wrap">
+                <button type="button" id="filter-toggle" class="lab-tool-button" aria-label="Filtros" aria-expanded="false" aria-controls="filter-panel"><i class="fas fa-filter" aria-hidden="true"></i><span>Filtros</span></button>
+                <div id="filter-panel" class="lab-filter-panel hidden">
+                    <label for="panel-status">Status</label>
+                    <select id="panel-status">
                         <option value="all" {% if status == 'all' %}selected{% endif %}>Todos</option>
+                        <option value="preparation" {% if status == 'preparation' %}selected{% endif %}>Em preparação</option>
+                        <option value="review" {% if status == 'review' %}selected{% endif %}>Em revisão</option>
                         <option value="processing" {% if status == 'processing' %}selected{% endif %}>Em andamento</option>
                         <option value="finished" {% if status == 'finished' %}selected{% endif %}>Finalizados</option>
                         <option value="error" {% if status == 'error' %}selected{% endif %}>Com erro</option>
                     </select>
-                </div>
-                <div class="flex gap-2 mt-4 pt-3 border-t border-gray-100">
-                    <a href="{% url 'external_media_dashboard' %}"
-                       class="flex-1 text-center px-3 py-2 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-50 rounded-lg transition-all">
-                        Limpar
-                    </a>
-                    <button type="button" id="apply-filters"
-                            class="flex-1 px-3 py-2 text-sm text-white rounded-lg transition-all"
-                            style="background-color: #C90905;">
-                        Aplicar
-                    </button>
+                    <div class="lab-filter-actions"><a href="{% url 'external_media_dashboard' %}">Limpar</a><button type="button" id="apply-filters">Aplicar</button></div>
                 </div>
             </div>
-        </div>
-
-        <div class="project-create-wrap sm:hidden">
-        <button type="button" data-open-create-project aria-expanded="false"
-           class="sm:hidden flex-shrink-0 w-10 h-10 text-white rounded-lg transition-all flex items-center justify-center"
-           style="background-color: #C90905;"
-           title="Novo projeto"
-           aria-label="Novo projeto">
-            <i class="fas fa-plus"></i>
-        </button>
-        <div class="project-create-menu" hidden>
-                <a href="{% url 'external_media_create' %}?mode=template" data-create-mode="template"><i class="fas fa-layer-group" aria-hidden="true"></i><span><strong>Criar a partir de um modelo</strong><small>Automatize a edição com um modelo pronto</small></span></a>
-                <a href="{% url 'external_media_create' %}?mode=free" data-create-mode="free"><i class="fas fa-film" aria-hidden="true"></i><span><strong>Criar do zero</strong><small>Comece com uma timeline vazia</small></span></a>
-            </div>
-        </div>
         </form>
-
-        <div class="project-create-wrap hidden sm:block">
-        <button type="button" data-open-create-project aria-expanded="false"
-           class="hidden sm:flex flex-shrink-0 px-4 py-2 text-white rounded-lg transition-all duration-200 items-center gap-2 text-sm font-semibold"
-           style="background-color: #C90905;">
-            <i class="fas fa-plus"></i>
-            Novo projeto
-        </button>
-        <div class="project-create-menu" hidden>
-                <a href="{% url 'external_media_create' %}?mode=template" data-create-mode="template"><i class="fas fa-layer-group" aria-hidden="true"></i><span><strong>Criar a partir de um modelo</strong><small>Automatize a edição com um modelo pronto</small></span></a>
-                <a href="{% url 'external_media_create' %}?mode=free" data-create-mode="free"><i class="fas fa-film" aria-hidden="true"></i><span><strong>Criar do zero</strong><small>Comece com uma timeline vazia</small></span></a>
-            </div>
+        <div class="lab-view-toggle" role="group" aria-label="Visualização dos projetos">
+            <button type="button" data-view="grid" aria-label="Visualização em grade" aria-pressed="true"><i class="fas fa-grip" aria-hidden="true"></i></button>
+            <button type="button" data-view="list" aria-label="Visualização em lista" aria-pressed="false"><i class="fas fa-list" aria-hidden="true"></i></button>
         </div>
     </div>
-</div>
-
-<div class="animate-fade">
-    <div class="media-project-list space-y-3">
-        {% if projects %}
-            {% for project in projects %}
+    <div id="project-results" aria-live="polite" aria-busy="false">
+        <div class="media-project-list" data-project-list>
+        {% for project in projects %}
             <article class="media-project-card">
-                <div class="media-project-card-header">
-                    <div class="media-project-preview">
-                        {% for asset in project.render_job.dashboard_thumbnails %}
-                        <img class="media-project-preview-image" src="{% url 'external_media_asset' project.render_job.public_id asset.pk %}?preview=1" alt="Prévia de {{ project.name }}" loading="lazy">
-                        {% empty %}
-                        {% if project.dashboard_media %}
-                        <img class="media-project-preview-image" src="{{ project.dashboard_media.0.thumbnail.url }}" alt="Prévia de {{ project.name }}" loading="lazy">
-                        {% else %}
-                        <div class="media-project-avatar"><span class="mt-1">{{ project.name|slice:":1"|upper }}</span></div>
-                        {% endif %}
-                        {% endfor %}
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <h3 class="text-base font-bold text-gray-900 truncate">{{ project.name }}</h3>
-                        <p class="text-xs text-gray-500 flex items-center gap-1.5 mt-0.5">
-                            <i class="fas fa-layer-group" style="color: #C90905;"></i>
-                            {% if project.is_free %}Edição livre{% else %}{{ project.template_version.template.name }}{% endif %}
-                        </p>
-                    </div>
-                    <span class="media-status-badge media-project-header-status {% if project.status == 'FINISHED' %}is-finished{% elif project.status == 'ERROR' %}is-error{% elif project.status == 'CANCELLED' %}is-cancelled{% else %}is-processing{% endif %}">{{ project.get_status_display }}</span>
-                    <a href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" class="media-project-open" aria-label="Abrir projeto {{ project.name }}">
-                        <span>Abrir</span><i class="fas fa-arrow-right"></i>
-                    </a>
+                <a class="lab-card-link" href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}"></a>
+                <div class="media-project-preview">
+                    {% for asset in project.render_job.dashboard_thumbnails %}{% if forloop.first %}<img class="media-project-preview-image" src="{% url 'external_media_asset' project.render_job.public_id asset.pk %}?preview=1" alt="" loading="lazy">{% endif %}
+                    {% empty %}{% if project.dashboard_media %}<img class="media-project-preview-image" src="{{ project.dashboard_media.0.thumbnail.url }}" alt="" loading="lazy">{% else %}<div class="lab-preview-empty"><i class="fas fa-film" aria-hidden="true"></i></div>{% endif %}{% endfor %}
+                </div>
+                <div class="lab-card-content">
+                    <div class="lab-card-info"><h3>{{ project.name }}</h3><p><i class="fas fa-film" aria-hidden="true"></i> {% if project.is_free %}Edição livre{% else %}{{ project.template_version.template.name }}{% endif %}</p></div>
+                    <span class="media-status-badge {% if project.status == 'FINISHED' %}is-finished{% elif project.status == 'ERROR' %}is-error{% elif project.status == 'CANCELLED' or project.status == 'DRAFT' %}is-cancelled{% else %}is-processing{% endif %}">{{ project.get_status_display }}</span>
+                    <a class="lab-card-open" href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}">Abrir <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
                     <details class="media-project-more">
-                        <summary class="media-project-action cursor-pointer" title="Mais ações" aria-label="Mais ações para {{ project.name }}"><i class="fas fa-ellipsis"></i></summary>
+                        <summary class="media-project-action" title="Mais ações" aria-label="Mais ações para {{ project.name }}"><i class="fas fa-ellipsis"></i></summary>
                         <div class="media-project-more__list">
                             <a href="{% url 'external_media_project_edit' project.public_id %}" class="media-project-more__item"><i class="fas fa-pen"></i>Editar projeto</a>
                             <form method="post" action="{% url 'external_media_project_duplicate' project.public_id %}">{% csrf_token %}<button type="submit" class="media-project-more__item"><i class="fas fa-clone"></i>Clonar projeto</button></form>
@@ -558,34 +587,12 @@
                     </details>
                 </div>
             </article>
-            {% endfor %}
-        {% else %}
-            <div class="text-center py-16 px-4">
-                <div class="w-24 h-24 mx-auto mb-6 rounded-3xl flex items-center justify-center" style="background: rgba(201, 9, 5, 0.1);">
-                    <i class="fas fa-film text-4xl" style="color: #C90905;"></i>
-                </div>
-                <h3 class="text-2xl font-black text-gray-800 mb-3">Nenhum projeto encontrado</h3>
-                <p class="text-gray-600 mb-8 max-w-md mx-auto">
-                    {% if query or status != 'all' %}
-                        Tente ajustar os filtros de busca.
-                    {% else %}
-                        Ainda não há projetos criados. Comece produzindo o primeiro vídeo!
-                    {% endif %}
-                </p>
-                <div class="project-create-wrap inline-block">
-                <button type="button" data-open-create-project aria-expanded="false" class="inline-flex items-center gap-2 px-8 py-4 text-white font-bold rounded-2xl transition-all hover:-translate-y-1 hover:opacity-90" style="background: #C90905;">
-                    <i class="fas fa-plus"></i>
-                    Novo projeto
-                </button>
-                <div class="project-create-menu" hidden>
-                <a href="{% url 'external_media_create' %}?mode=template" data-create-mode="template"><i class="fas fa-layer-group" aria-hidden="true"></i><span><strong>Criar a partir de um modelo</strong><small>Automatize a edição com um modelo pronto</small></span></a>
-                <a href="{% url 'external_media_create' %}?mode=free" data-create-mode="free"><i class="fas fa-film" aria-hidden="true"></i><span><strong>Criar do zero</strong><small>Comece com uma timeline vazia</small></span></a>
-            </div>
-                </div>
-            </div>
-        {% endif %}
+        {% empty %}
+            <div class="lab-empty"><i class="fas fa-film" aria-hidden="true"></i><h3>Nenhum projeto encontrado</h3><p>{% if query or status != 'all' %}Tente ajustar os filtros de busca.{% else %}Comece criando seu primeiro projeto.{% endif %}</p></div>
+        {% endfor %}
+        </div>
     </div>
-</div>
+</section>
 
 <div id="create-project-dialog" class="media-confirm-overlay{% if create_mode == 'free' or create_mode == 'template' %} is-open{% endif %}" role="dialog" aria-modal="true" aria-labelledby="create-project-title" aria-hidden="{% if create_mode == 'free' or create_mode == 'template' %}false{% else %}true{% endif %}" data-initial-mode="{{ create_mode }}">
     <div class="media-confirm-dialog media-create-dialog">
@@ -664,24 +671,71 @@
         });
     })();
 
-    const filterToggle = document.getElementById('filter-toggle');
-    const filterPanel  = document.getElementById('filter-panel');
-
-    filterToggle.addEventListener('click', function(e) {
-        e.stopPropagation();
-        filterPanel.classList.toggle('hidden');
-    });
-
-    document.addEventListener('click', function(e) {
-        if (!filterPanel.contains(e.target) && e.target !== filterToggle) {
-            filterPanel.classList.add('hidden');
+    (function() {
+        const form = document.getElementById('media-filter-form');
+        const input = document.getElementById('search-input');
+        const status = document.getElementById('hidden-status');
+        const panel = document.getElementById('filter-panel');
+        const toggle = document.getElementById('filter-toggle');
+        const results = document.getElementById('project-results');
+        let timer, controller;
+        let view = 'grid';
+        try { view = localStorage.getItem('labareda-project-view') === 'list' ? 'list' : 'grid'; } catch (_) {}
+        function setView(value) {
+            view = value;
+            const list = results.querySelector('[data-project-list]');
+            if (list) list.classList.toggle('is-list', view === 'list');
+            document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+            try { localStorage.setItem('labareda-project-view', view); } catch (_) {}
         }
-    });
-
-    document.getElementById('apply-filters').addEventListener('click', function() {
-        document.getElementById('hidden-status').value = document.getElementById('panel-status').value;
-        document.getElementById('media-filter-form').requestSubmit();
-    });
+        setView(view);
+        document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => setView(button.dataset.view)));
+        function syncStatus() {
+            document.getElementById('panel-status').value = status.value;
+        }
+        async function update(push = true) {
+            if (controller) controller.abort();
+            controller = new AbortController();
+            const params = new URLSearchParams(new FormData(form));
+            const url = `${location.pathname}?${params}`;
+            results.setAttribute('aria-busy', 'true');
+            results.classList.add('is-loading');
+            syncStatus();
+            try {
+                const response = await fetch(url, { signal: controller.signal, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                if (!response.ok) throw new Error('Request failed');
+                const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+                const replacement = page.querySelector('#project-results');
+                if (!replacement) throw new Error('Missing results');
+                results.innerHTML = replacement.innerHTML;
+                setView(view);
+                if (push) history.pushState(null, '', url);
+            } catch (error) {
+                if (error.name === 'AbortError') return;
+                location.href = url;
+                return;
+            }
+            results.classList.remove('is-loading');
+            results.setAttribute('aria-busy', 'false');
+        }
+        form.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+        input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => update(), 350); });
+        toggle.addEventListener('click', () => {
+            const open = panel.classList.toggle('hidden') === false;
+            toggle.setAttribute('aria-expanded', String(open));
+        });
+        document.addEventListener('click', event => {
+            if (!event.target.closest('.lab-filter-wrap')) { panel.classList.add('hidden'); toggle.setAttribute('aria-expanded', 'false'); }
+        });
+        document.getElementById('apply-filters').addEventListener('click', () => {
+            status.value = document.getElementById('panel-status').value;
+            panel.classList.add('hidden'); toggle.setAttribute('aria-expanded', 'false'); update();
+        });
+        window.addEventListener('popstate', () => {
+            const params = new URLSearchParams(location.search);
+            status.value = params.get('status') || 'all'; input.value = params.get('q') || ''; update(false);
+        });
+    })();
 
     (function() {
         const wraps = document.querySelectorAll('.project-create-wrap');
@@ -769,8 +823,9 @@
             trigger?.focus();
         }
 
-        document.querySelectorAll('[data-delete-project]').forEach((button) => {
-            button.addEventListener('click', () => {
+        document.addEventListener('click', (event) => {
+            const button = event.target.closest('[data-delete-project]');
+            if (button) {
                 button.closest('details')?.removeAttribute('open');
                 trigger = button;
                 delete form.dataset.submitting;
@@ -781,7 +836,7 @@
                 modal.classList.add('is-open');
                 modal.setAttribute('aria-hidden', 'false');
                 modal.querySelector('.media-confirm-delete').focus();
-            });
+            }
         });
         modal.querySelector('[data-close-delete-modal]').addEventListener('click', closeModal);
         form.addEventListener('submit', (event) => {

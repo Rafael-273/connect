@@ -19,7 +19,7 @@ from django.conf import settings
 from django.core.handlers.asgi import ASGIRequest
 from django.contrib import messages
 from django.db import IntegrityError, close_old_connections, connections, transaction
-from django.db.models import F, Max, Prefetch, Q, Sum, prefetch_related_objects
+from django.db.models import Case, F, IntegerField, Max, Prefetch, Q, Sum, Value, When, prefetch_related_objects
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -327,14 +327,26 @@ class ExternalMediaDashboardView(ExternalMediaRequiredMixin, ExternalMediaContex
                 queryset=ProjectBlockMedia.objects.exclude(thumbnail='').order_by('block__order', 'position', 'pk'),
                 to_attr='dashboard_media',
             ),
-        ).order_by('-created_at')
+        ).order_by(
+            Case(
+                When(status=ExternalMediaProject.Status.FINISHED, then=Value(2)),
+                When(status__in=[ExternalMediaProject.Status.ERROR, ExternalMediaProject.Status.CANCELLED], then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            '-created_at', '-pk',
+        )
 
         if query:
             projects = projects.filter(
                 Q(name__icontains=query) | Q(template_version__template__name__icontains=query),
             )
 
-        if status == 'processing':
+        if status == 'preparation':
+            projects = projects.filter(status=ExternalMediaProject.Status.DRAFT)
+        elif status == 'review':
+            projects = projects.filter(status=ExternalMediaProject.Status.AWAITING_REVIEW)
+        elif status == 'processing':
             projects = projects.exclude(status__in=[
                 ExternalMediaProject.Status.FINISHED,
                 ExternalMediaProject.Status.ERROR,

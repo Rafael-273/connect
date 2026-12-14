@@ -81,6 +81,7 @@ from .views.media_planning import (
 )
 from .views.music import MusicListView, MusicCreateView, MusicDeleteView, MusicUpdateView, MusicUserListView
 from .views.home import HomeView, TestimonyListView, ContactView
+from .views.christmas_invitation import christmas_invitation, christmas_invitation_calendar
 from .views.philadelphia_site import PhiladelphiaSiteView
 from .views.visitor import VisitorCreateView, MemberVisitorCreateView, MemberVisitorListView, PastoralVisitorListView, PastoralVisitorReportView
 from .views.evangelism import EvangelismCreateView, EvangelismListView
@@ -359,6 +360,8 @@ urlpatterns = [
     path('ministries/<int:ministry_id>/manuals/<int:pk>/delete/', ministry_org.MinistryManualDelete.as_view(), name='ministry_manual_delete'),
 
     path('', HomeView.as_view(), name='home'),
+    path('espetaculo-de-natal/', christmas_invitation, name='christmas_invitation'),
+    path('espetaculo-de-natal/natal-filadelfia.ics', christmas_invitation_calendar, name='christmas_invitation_calendar'),
     path('sitio-filadelfia/', PhiladelphiaSiteView.as_view(), name='philadelphia_site'),
     path(
         'philadelphia-site/',

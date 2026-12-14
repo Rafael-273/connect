@@ -1,0 +1,72 @@
+{% load static %}<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#350b12">
+    <title>Espetáculo de Natal | Igreja Filadélfia</title>
+    <meta name="description" content="Celebre o nascimento de Jesus com sua família no Espetáculo de Natal da Igreja Filadélfia. Domingo, 20 de dezembro, às 19h.">
+    <link rel="canonical" href="{{ canonical_url }}">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="pt_BR">
+    <meta property="og:title" content="Espetáculo de Natal | Igreja Filadélfia">
+    <meta property="og:description" content="Você e sua família são nossos convidados. Toque para abrir seu convite especial para o dia 20 de dezembro, às 19h.">
+    <meta property="og:url" content="{{ canonical_url }}">
+    <meta property="og:image" content="{{ og_image_url }}">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Envelope vermelho e convite para o Espetáculo de Natal da Igreja Filadélfia, dia 20 de dezembro, às 19h.">
+    <link rel="stylesheet" href="{% static 'christmas_invitation/invitation.css' %}">
+    <script src="{% static 'christmas_invitation/invitation.js' %}" defer></script>
+</head>
+<body>
+    <main>
+        <section id="intro" class="intro-card">
+            <div class="stage" id="stage">
+                <button class="envelope" id="env" type="button" aria-label="Abrir o convite">
+                    <span class="envelope-back" aria-hidden="true"></span>
+                    <span class="letter" aria-hidden="true">
+                        <span class="letter-star">✦</span>
+                        <span class="letter-greeting">Com carinho,</span>
+                        <span class="letter-signature">Igreja Filadélfia</span>
+                    </span>
+                    <span class="envelope-pocket" aria-hidden="true"></span>
+                    <span class="envelope-flap" aria-hidden="true"></span>
+                    <span class="wax-seal" aria-hidden="true"><span><img src="{% static 'assets/icone.png' %}" alt=""></span></span>
+                </button>
+            </div>
+            <div class="intro-copy">
+                <div class="eyebrow">Um convite especial</div>
+                <h1>Espetáculo<br>de Natal</h1>
+                <p>Você e sua família são nossos convidados para reviver a história do nascimento de Jesus.</p>
+                <button class="primary" id="open" type="button">Abrir o convite</button>
+            </div>
+        </section>
+        <section id="result" class="hidden" tabindex="-1" aria-label="Convite para o Espetáculo de Natal">
+            <article class="ticket">
+                <img class="illustration" alt="Ilustração natalina de velas e ramos de pinheiro" src="{% static 'christmas_invitation/candles.webp' %}">
+                <h2>Espetáculo de <span class="natal">Natal</span></h2>
+                <p class="brand-title">Igreja Filadélfia</p>
+                <div class="line"></div>
+                <p class="guest">Vai ser uma alegria receber você e sua família.</p>
+                <div class="details">
+                    <div><strong>20</strong><small>DE DEZEMBRO<br>DOMINGO</small></div>
+                    <div><strong>19H</strong><small>HORÁRIO</small></div>
+                    <div class="address">Rua Van Lerbergue<br>com a Rua 47</div>
+                </div>
+                <div class="stub">
+                    <small>INGRESSO DIGITAL</small>
+                    <small>ITAIPUAÇU · MARICÁ — RJ</small>
+                </div>
+            </article>
+            <div class="invitation-actions">
+                <a class="action" target="_blank" rel="noopener" href="https://maps.google.com/?q=R.+Van+Lerbergue+5661+Maricá+RJ">Como chegar ↗</a>
+                <button class="primary" id="share" type="button">Compartilhar convite</button>
+                <button id="close" type="button">Rever a abertura</button>
+            </div>
+        </section>
+        <div class="footer hidden"><img src="{% static 'assets/logo_white.png' %}" alt="Igreja Filadélfia"></div>
+    </main>
+</body>
+</html>

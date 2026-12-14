@@ -1114,6 +1114,24 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
             name='Projeto de agosto', template_version=self.version, created_by=self.member,
         )
 
+    def test_dashboard_orders_active_projects_before_errors_and_finished(self):
+        def project(name, status):
+            return ExternalMediaProject.objects.create(
+                name=name, status=status, template_version=self.version, created_by=self.member,
+            )
+
+        older_active = project('Ativo antigo', ExternalMediaProject.Status.DRAFT)
+        finished = project('Finalizado', ExternalMediaProject.Status.FINISHED)
+        error = project('Erro', ExternalMediaProject.Status.ERROR)
+        newer_active = project('Ativo recente', ExternalMediaProject.Status.AWAITING_REVIEW)
+
+        response = self.client.get(reverse('external_media_dashboard'))
+
+        self.assertEqual(
+            list(response.context['projects']),
+            [newer_active, older_active, error, finished],
+        )
+
     def test_dashboard_open_uses_editor_only_for_projects_awaiting_review(self):
         review = self.make_project()
         review.status = ExternalMediaProject.Status.AWAITING_REVIEW
@@ -1125,8 +1143,23 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         response = self.client.get(reverse('external_media_dashboard'))
         preview = reverse('external_media_project_preview', args=[review.public_id])
         detail = reverse('external_media_project_detail', args=[draft.public_id])
-        self.assertContains(response, f'href="{preview}" class="media-project-open"')
-        self.assertContains(response, f'href="{detail}" class="media-project-open"')
+        self.assertContains(response, f'href="{preview}" aria-label="Abrir projeto')
+        self.assertContains(response, f'href="{detail}" aria-label="Abrir projeto')
+
+    def test_dashboard_status_tabs_filter_actual_project_states(self):
+        draft = self.make_project()
+        review = ExternalMediaProject.objects.create(
+            name='Em revisão', template_version=self.version, created_by=self.member,
+            status=ExternalMediaProject.Status.AWAITING_REVIEW,
+        )
+        finished = ExternalMediaProject.objects.create(
+            name='Concluído', template_version=self.version, created_by=self.member,
+            status=ExternalMediaProject.Status.FINISHED,
+        )
+        for status, expected in [('preparation', draft), ('review', review), ('finished', finished)]:
+            with self.subTest(status=status):
+                response = self.client.get(reverse('external_media_dashboard'), {'status': status})
+                self.assertEqual(list(response.context['projects']), [expected])
 
     def test_project_explains_why_generate_is_blocked_even_with_uploaded_video(self):
         project = self.make_project()
