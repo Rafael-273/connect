@@ -20,11 +20,16 @@
 {% block media_header_title %}
 <a href="{% url 'external_media_dashboard' %}" class="project-detail-header-title">
     <strong>{{ project.name }}</strong>
-    <span class="project-detail-header-title__meta">{% if project.is_free %}Edição livre{% else %}{{ project.template_version.template.name }}{% endif %}</span>
+    <span class="project-detail-header-title__meta">{% if project.version_root_id or project.version_name %}{{ project.edition_name }} · {% endif %}{% if project.is_free %}Edição livre{% else %}{{ project.template_version.template.name }}{% endif %}</span>
 </a>
 {% endblock %}
 
 {% block media_header_actions %}
+{% if project.current_timeline_revision_id and project.status == 'FINISHED' or project.current_timeline_revision_id and project.status == 'AWAITING_REVIEW' %}
+<button type="button" id="editor-versions-open" class="media-btn media-muted" title="Versões" aria-label="Versões"><i class="fas fa-code-branch" aria-hidden="true"></i></button>
+{% else %}
+<a href="{% url 'external_media_project_versions' project.public_id %}" class="media-btn media-muted" title="Versões" aria-label="Versões"><i class="fas fa-code-branch" aria-hidden="true"></i></a>
+{% endif %}
 {% if project.status == 'AWAITING_REVIEW' %}<a href="{% url 'external_media_project_preview' project.public_id %}" class="media-btn media-primary"><i class="fas fa-wand-magic-sparkles"></i>Revisar edição</a>{% endif %}
 {% if project.status == 'FINISHED' and project.render_job %}{% for asset in assets %}{% if asset.kind == 'VIDEO' %}<a data-no-loading-overlay href="{% url 'external_media_asset' project.render_job.public_id asset.pk %}?download=1" download class="media-btn media-primary project-header-download" aria-label="Baixar vídeo" title="Baixar vídeo"><i class="fas fa-download"></i><span>Baixar vídeo</span></a>{% endif %}{% endfor %}{% endif %}
 {% if project.status == 'FINISHED' or project.status == 'ERROR' or project.status == 'CANCELLED' %}
@@ -98,6 +103,12 @@
         .project-media-block__actions, .project-media-block__controls > .project-actions-menu { margin-left:auto; }
     }
     .project-progress__result { margin-top:1.25rem; padding-top:1.25rem; border-top:1px solid #f0e7e6; }
+    .project-version-renders{margin-top:1.5rem;padding:1.25rem 1.5rem;background:#17181c;border:1px solid #303138;border-radius:1rem;color:#f4f4f5}
+    .project-version-renders h3{font-size:1rem;font-weight:700;margin-bottom:.8rem}
+    .project-version-render{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.8rem 0;border-top:1px solid #303138}
+    .project-version-render strong{display:block;font-size:.9rem}.project-version-render small{display:block;margin-top:.25rem;color:#a6a7af;font-size:.75rem}
+    .project-version-render__actions{display:flex;flex-wrap:wrap;gap:.5rem}
+    @media(max-width:600px){.project-version-render{align-items:flex-start;flex-direction:column}.project-version-render__actions{width:100%}.project-version-render__actions .media-btn{flex:1;justify-content:center}}
     .project-result-video__player { display:flex; align-items:center; justify-content:center; margin-top:.8rem; max-height:min(62dvh,42rem); overflow:hidden; }
     .project-result-video__player video { display:block; width:auto; height:auto; max-width:100%; max-height:min(62dvh,42rem); border-radius:1rem; background:#050505; box-shadow:0 6px 22px rgba(15,23,42,.12); object-fit:contain; }
     .project-final { overflow:hidden; border-color:#f1d7d5; background:linear-gradient(145deg,#fff 0%,#fffafa 100%); }
@@ -355,8 +366,27 @@
 {% block media_bottom_nav %}{% endblock %}
 
 {% block media_content %}
+{% if project.current_timeline_revision_id and project.status == 'FINISHED' or project.current_timeline_revision_id and project.status == 'AWAITING_REVIEW' %}
+{% include 'member/external_media/partials/version_dialog_styles.html' %}
+{% include 'member/external_media/partials/version_dialog.html' %}
+{% include 'member/external_media/partials/version_dialog_detail_script.html' %}
+{% endif %}
 {% if project.status != 'DRAFT' %}
 {% if project.status == 'FINISHED' %}
+{% if rendered_versions %}
+<section class="project-version-renders" aria-label="Renderizações das versões">
+    <h3>Renderizações das versões</h3>
+    {% for edition, job in rendered_versions %}
+    <div class="project-version-render">
+        <div><strong>{{ edition.edition_name }}</strong><small>{{ job.finished_at|default:job.created_at|date:"d/m/Y H:i" }}{% if job.preset.width and job.preset.height %} · {{ job.preset.width }} × {{ job.preset.height }}{% endif %}</small></div>
+        <div class="project-version-render__actions">
+            <a class="media-btn media-muted" href="{% url 'external_media_project_detail' edition.public_id %}">Abrir versão</a>
+            {% for video in job.rendered_videos %}<a data-no-loading-overlay class="media-btn media-muted" href="{% url 'external_media_asset' job.public_id video.pk %}?download=1" download><i class="fas fa-download"></i> Baixar{% if video.language %} {{ video.language|upper }}{% endif %}</a>{% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
 <section class="media-card project-final mb-7">
     <div class="project-final__header">
         <div>
@@ -2359,7 +2389,7 @@
 
     document.addEventListener('submit', (event) => {
         const form = event.target;
-        if (!(form instanceof HTMLFormElement) || event.defaultPrevented || form.matches('[data-no-submit-overlay]')) return;
+        if (!(form instanceof HTMLFormElement) || event.defaultPrevented || form.matches('[data-no-submit-overlay]') || (event.submitter?.formMethod || form.method).toLowerCase() === 'dialog') return;
         if (form.dataset.submitPending === 'true') {
             event.preventDefault();
             return;

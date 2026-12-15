@@ -1,5 +1,6 @@
 import json
 import uuid
+from copy import copy
 from pathlib import Path
 
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -1087,6 +1088,13 @@ class ExternalMediaProject(BaseModel):
 
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=180)
+    # The root row is also the original edition, preserving its public URL.
+    version_root = models.ForeignKey(
+        'self', on_delete=models.PROTECT, related_name='editor_versions', null=True, blank=True,
+    )
+    version_name = models.CharField(max_length=180, blank=True)
+    # Keep lineage even if the source edition is later deleted.
+    version_origin = models.UUIDField(null=True, blank=True, editable=False)
     template_version = models.ForeignKey(
         MediaTemplateVersion, on_delete=models.PROTECT, related_name='projects', null=True, blank=True,
     )
@@ -1134,6 +1142,20 @@ class ExternalMediaProject(BaseModel):
 
     def __str__(self):
         return self.name
+
+    @property
+    def edition_name(self):
+        return self.version_name or 'Original'
+
+    @property
+    def edition_preset(self):
+        if self.render_job_id:
+            return self.render_job.preset
+        return self.free_preset or self.template_version.preset
+
+    @property
+    def version_group_id(self):
+        return self.version_root_id or self.pk
 
     @property
     def is_free(self):
@@ -1220,7 +1242,13 @@ class FreeProjectSettings:
 
 
 def project_editor_settings(project):
-    return project.template_version or FreeProjectSettings(project)
+    version = project.template_version
+    if version is None:
+        return FreeProjectSettings(project)
+    if getattr(project, 'free_preset_id', None):
+        version = copy(version)
+        version.preset = project.free_preset
+    return version
 
 
 class ProjectCustomBlock(BaseModel):

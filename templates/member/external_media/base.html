@@ -155,7 +155,7 @@
         });
         document.addEventListener('submit', (event) => {
             const form = event.target;
-            if (!(form instanceof HTMLFormElement) || event.defaultPrevented || window.projectSubmitOverlay || form.matches('[data-no-submit-overlay]')) return;
+            if (!(form instanceof HTMLFormElement) || event.defaultPrevented || window.projectSubmitOverlay || form.matches('[data-no-submit-overlay]') || (event.submitter?.formMethod || form.method).toLowerCase() === 'dialog') return;
             const target = event.submitter?.formTarget || form.target;
             if (target && target !== '_self') return;
             if (overlay.classList.contains('is-active')) { event.preventDefault(); return; }

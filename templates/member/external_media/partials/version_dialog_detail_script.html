@@ -1,0 +1,101 @@
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const versionsDialog = document.getElementById('editor-versions');
+    const versionsForm = document.getElementById('editor-versions-form');
+    const versionsEndpoint = versionsForm.getAttribute('action');
+    const versionsError = document.getElementById('editor-versions-error');
+    const adaptationFields = document.getElementById('editor-version-adaptation');
+    const customSizeFields = document.getElementById('editor-version-size');
+    const versionDescriptions={
+        action:{
+            duplicate:'Cria uma cópia editável da versão aberta.',
+            rename:'Altera o nome da versão aberta.',
+            adapt:'Cria uma versão editável em outra resolução ou proporção.'
+        },
+        format:{
+            screen:'Formato ultralargo para o telão da Filadélfia.',
+            horizontal:'Vídeo horizontal em 16:9, indicado para telas e YouTube.',
+            reels:'Vídeo vertical em 9:16, indicado para Reels, Stories e Shorts.',
+            square:'Vídeo quadrado em 1:1, indicado para o feed.',
+            portrait:'Vídeo vertical em 4:5, indicado para o feed.',
+            custom:'Defina a largura e a altura da nova versão em pixels.'
+        },
+        framing:{
+            preserve:'Mantém os ajustes de posição e zoom sempre que possível. As bordas podem ser cortadas.',
+            cover:'Preenche a tela mantendo a proporção. Partes da imagem podem ser cortadas.',
+            contain:'Mostra a imagem inteira. Podem aparecer faixas pretas ao redor.',
+            center:'Preenche a tela com um recorte central e reinicia os ajustes manuais de enquadramento.'
+        }
+    };
+    function updateVersionDescription(field){
+        document.getElementById(`version-${field}-description`).textContent=versionDescriptions[field][versionsForm.elements[field].value]||'';
+    }
+    ['action','format','framing'].forEach(field=>{
+        versionsForm.elements[field].addEventListener('change',()=>updateVersionDescription(field));
+        updateVersionDescription(field);
+    });
+    function updateVersionFields(){
+        adaptationFields.hidden=adaptationFields.disabled=versionsForm.elements.action.value!=='adapt';
+        customSizeFields.hidden=customSizeFields.disabled=versionsForm.elements.format.value!=='custom';
+    }
+    versionsForm.elements.action.addEventListener('change',()=>{
+        const name=versionsForm.elements.name;
+        if(versionsForm.elements.action.value==='rename'&&!name.value)name.value=name.dataset.currentName;
+        updateVersionFields();
+    });
+    versionsForm.elements.format.addEventListener('change',updateVersionFields);
+
+    const reframeStatus = document.getElementById('editor-smart-reframe');
+    const reframeReload = document.getElementById('editor-smart-reframe-reload');
+    async function refreshReframe() {
+        if (!reframeStatus || !versionsDialog.open) return;
+        try {
+            const response = await fetch(versionsEndpoint + '?reframe=1', {cache: 'no-store'});
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            reframeStatus.textContent = {
+                pending: 'Analisando enquadramento…',
+                ready: 'Reenquadramento inteligente aplicado.',
+                fallback: 'Reenquadramento automático indisponível. A composição inicial foi preservada.'
+            }[data.status] || '';
+            reframeReload.hidden = data.status !== 'ready';
+            if (data.status === 'pending' && versionsDialog.open) setTimeout(refreshReframe, 4000);
+        } catch (_) {
+            reframeStatus.textContent = 'Status do enquadramento indisponível.';
+        }
+    }
+    reframeReload?.addEventListener('click', () => window.location.reload());
+    let pending = false;
+    document.getElementById('editor-versions-open').addEventListener('click', () => {
+        versionsError.textContent = '';
+        versionsDialog.showModal();
+        refreshReframe();
+    });
+    versionsDialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+    versionsForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (pending) return;
+        pending = true;
+        versionsError.textContent = '';
+        try {
+            const body = new FormData(versionsForm);
+            body.set('editorial_version', '{{ project.editorial_version }}');
+            const response = await fetch(versionsEndpoint, {method: 'POST', body});
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Não foi possível salvar a versão.');
+            window.location.assign(data.url);
+        } catch (error) {
+            versionsError.textContent = error.message;
+            pending = false;
+        }
+    });
+    const deleteForm = document.getElementById('editor-version-delete');
+    deleteForm?.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!pending && confirm('Excluir esta versão e suas renderizações?')) {
+            pending = true;
+            deleteForm.submit();
+        }
+    });
+});
+</script>

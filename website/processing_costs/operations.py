@@ -27,6 +27,7 @@ OPERATIONS = {
     'broll-preview': Operation('timeline', 'broll_asset'),
     'review-preview': Operation('timeline', 'subtitle_review_session'),
     'timeline-review-proxy': Operation('timeline', 'project', 'timeline_revision'),
+    'version-reframe': Operation('timeline', 'project', 'timeline_revision'),
     'project-render': Operation('final_render', 'project'),
     'review-render': Operation('final_render', 'project', 'subtitle_review_session'),
     'legacy-render': Operation('final_render', 'external_media_job'),

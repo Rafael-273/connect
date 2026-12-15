@@ -79,6 +79,10 @@ def _process_video_work(operation: str, primary_id: int, secondary_id: int | str
             'USE_S3=TRUE é obrigatório no Render Workflow para acessar a mídia da hospedagem principal.'
         )
 
+    if operation == 'version-reframe':
+        from website.external_media.version_reframe import run
+        return run(primary_id, int(secondary_id))
+
     if operation == 'person-segmentation':
         from website.external_media.segmentation_worker import run_segmentation
         return run_segmentation(primary_id, intent_id)

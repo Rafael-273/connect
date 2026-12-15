@@ -724,7 +724,12 @@ class PreviewCompositionService:
                     kwargs={'public_id': project.public_id, 'source_id': source['id']},
                 ) if proxy else None,
             }
-            if source.get('proxy_source_id'):
+            if getattr(project, 'version_root_id', None) and not proxy:
+                # A version can open while its origin's proxy is still being
+                # prepared. The protected source route can stream the original.
+                asset['status'] = ProjectSourceProxy.Status.READY
+                asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
+            elif source.get('proxy_source_id'):
                 asset['upload_preview'] = True
                 asset['status'] = ProjectSourceProxy.Status.READY
                 asset['url'] = reverse('external_media_project_preview_source', args=[
@@ -898,6 +903,7 @@ class PreviewCompositionService:
         cameras, camera_segments = MulticamService.compose(source_manifest, operations, clips, project.public_id)
         fidelity = {key: cls.FIDELITY[key] for key in capabilities['available']}
         output_preset = project.render_job.preset if project.render_job_id else project_editor_settings(project).preset
+        format_framing = (project.configuration or {}).get('format_framing')
         return {
             'schema': 'connect.internal_timeline.v1',
             'timeline_revision': revision,
@@ -915,6 +921,7 @@ class PreviewCompositionService:
                 # describes the output dimensions/codecs, not a frame rate.
                 'fps': 30,
                 'duration_ms': timeline_cursor,
+                **({'format_framing': format_framing} if format_framing else {}),
             },
             'assets': assets,
             'review_master_url': review_master_url,
@@ -2407,6 +2414,8 @@ class TimelineRevisionService:
             if not revision.timeline.get('clips') and not revision.timeline.get('source_audio_clips'):
                 raise ValueError('Adicione um vídeo à faixa principal antes de renderizar.')
             ExternalMediaProjectPipeline.ensure_editor_render_job(locked)
+        from .editor_duplicate import next_editor_render_job
+        revision = next_editor_render_job(locked, revision, member)
         # The revision proxy improves visual review, but it is asynchronous
         # infrastructure. A slow preview worker must never prevent approval
         # or leave a project stuck in review; the final renderer consumes this

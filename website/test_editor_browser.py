@@ -23,6 +23,20 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
             }, create=True)
         self.browser_check('editor_text_clipboard.browser.cjs')
 
+    def test_versions_save_before_switching_on_desktop_and_mobile(self):
+        self.browser_check('editor_versions.browser.cjs')
+
+    def test_closing_versions_dialog_does_not_show_loading_overlay(self):
+        self.browser_check('editor_versions_close.browser.cjs')
+
+    def test_closing_versions_dialog_on_finished_project(self):
+        self.project.status = self.project.Status.FINISHED
+        self.project.save(update_fields=['status'])
+        self.browser_check(
+            'editor_versions_close.browser.cjs',
+            path=reverse('external_media_project_detail', args=[self.project.public_id]),
+        )
+
     def test_multiple_font_uploads(self):
         self.browser_check('editor_fonts_multiple.browser.cjs')
 

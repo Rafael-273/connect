@@ -1,0 +1,45 @@
+{% extends 'member/external_media/base.html' %}
+
+{% block media_header_title %}
+<strong class="block text-lg">{{ project.name }}</strong>
+<small>Versões</small>
+{% endblock %}
+
+{% block media_content %}
+<section class="media-card p-4 space-y-4">
+    <h2 class="text-lg font-bold">Versões do projeto</h2>
+    {% for edition in editor_versions %}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+            <strong{% if edition.pk == project.pk %} aria-current="page"{% endif %}>{{ edition.edition_name }}</strong>
+            <small class="block">{% if not edition.version_root_id %}Original · {% endif %}{{ edition.edition_preset.name }}{% if edition.edition_preset.width %} · {{ edition.edition_preset.width }} × {{ edition.edition_preset.height }}{% endif %} · {{ edition.get_status_display }}</small>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            {% if edition.status == 'AWAITING_REVIEW' or edition.status == 'FINISHED' %}
+            <a class="media-btn media-muted" href="{% url 'external_media_project_preview' edition.public_id %}">Abrir editor</a>
+            {% else %}
+            <a class="media-btn media-muted" href="{% url 'external_media_project_detail' edition.public_id %}">Abrir</a>
+            {% endif %}
+            <a class="media-btn media-muted" href="{% url 'external_media_project_versions' edition.public_id %}#renderizacoes">Renderizações</a>
+            {% if edition.version_root_id and edition.status not in active_version_statuses %}
+            <form method="post" action="{% url 'external_media_project_delete' edition.public_id %}" onsubmit="return confirm('Excluir esta versão e suas renderizações?')">
+                {% csrf_token %}
+                <button class="media-btn media-muted" type="submit">Excluir</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</section>
+<section id="renderizacoes" class="media-card p-4 mt-4 space-y-3">
+    <h2 class="text-lg font-bold">Renderizações · {{ project.edition_name }}</h2>
+    {% for job in render_history %}
+    <div class="flex flex-wrap items-center gap-2">
+        <span>{{ job.finished_at|default:job.created_at|date:"d/m/Y H:i" }}</span>
+        {% for asset in job.assets.all %}{% if asset.kind == 'VIDEO' %}
+        <a class="media-btn media-muted" href="{% url 'external_media_asset' job.public_id asset.pk %}?download=1">Baixar {% if asset.language %}{{ asset.language }}{% else %}vídeo{% endif %}</a>
+        {% endif %}{% endfor %}
+    </div>
+    {% empty %}<p>Nenhuma renderização concluída.</p>{% endfor %}
+</section>
+{% endblock %}

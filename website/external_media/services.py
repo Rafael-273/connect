@@ -1964,7 +1964,7 @@ class VideoAssemblyService:
         self, sources, output_path, preset, workdir, lut_path=None, lut_intensity=50, music_path=None,
         music_volume=0.15, auto_reframe_config=None, analysis_sources=None,
         reframe_plans=None, progress_callback=None, source_intervals=None, preflight=None,
-        source_color_adjustments=None,
+        source_color_adjustments=None, format_framing=None,
     ):
         self.last_reframe_plans = []
         self.last_protected_ranges = []
@@ -2004,10 +2004,12 @@ class VideoAssemblyService:
         manual_source_indexes = {
             int(interval['source_index']) for interval in (source_intervals or [])
             if interval.get('manual_transform') or interval.get('restore_original')
+            or (format_framing and interval.get('auto_reframe_plan'))
         }
         if manual_source_indexes:
             source_intervals = [
-                {**interval, 'framing_width': width, 'framing_height': height}
+                {**interval, 'framing_width': width, 'framing_height': height,
+                 'fit_contain': format_framing == 'contain' and not interval.get('manual_transform')}
                 if int(interval['source_index']) in manual_source_indexes else dict(interval)
                 for interval in source_intervals
             ]
@@ -2067,7 +2069,7 @@ class VideoAssemblyService:
                 'reframe_plan_data': reframe_plans[index] if index < len(reframe_plans) else None,
                 'trim_start_ms': source_item.trim_start_ms,
                 'trim_end_ms': source_item.trim_end_ms,
-                'preserve_framing': source_item.skip_extra_processing,
+                'preserve_framing': format_framing == 'contain' or source_item.skip_extra_processing,
                 'color_adjustment': source_color_adjustments.get(source_item.label),
                 'preserve_source_frame_grid': source_intervals is not None,
             })
@@ -2081,7 +2083,7 @@ class VideoAssemblyService:
                     source_width, source_height, width, height,
                 )
                 normalize_jobs[-1].update(
-                    width=canvas_width, height=canvas_height,
+                    width=canvas_width, height=canvas_height, preserve_framing=True,
                     auto_reframe_config=None, reframe_plan_data={'disabled': True},
                 )
                 # The original pixels serve both manual and automatic cuts.
@@ -2537,6 +2539,12 @@ class VideoAssemblyService:
                         int(framing_width), int(framing_height),
                     )
                     transform_filter = 'setpts=PTS-STARTPTS,' + ','.join(filters) + ',setsar=1,format=yuv420p,'
+                elif isinstance(interval, dict) and interval.get('fit_contain'):
+                    dimensions = f'{int(framing_width)}:{int(framing_height)}'
+                    transform_filter = (
+                        f'scale={dimensions}:force_original_aspect_ratio=decrease:flags=lanczos,'
+                        f'pad={dimensions}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p,'
+                    )
                 elif transform or (framing_width and framing_height):
                     transform = transform or {}
                     scale = min(2.0, max(1.0, float(transform.get('scale') or 1)))
@@ -3414,13 +3422,17 @@ class ExternalMediaProjectPipeline:
             return path
 
         version = project_editor_settings(project)
-        self._source_manifest = SourceManifestBuilder.build(project)
-        render_sources = self._source_manifest['sources']
-        if revision:
-            editorial_sources = [
-                item for item in revision.source_manifest.get('sources', []) if item.get('proxy_source_id')
-            ]
-            render_sources = [*render_sources, *editorial_sources]
+        if revision and getattr(project, 'version_root_id', None):
+            self._source_manifest = revision.source_manifest
+            render_sources = self._source_manifest['sources']
+        else:
+            self._source_manifest = SourceManifestBuilder.build(project)
+            render_sources = self._source_manifest['sources']
+            if revision:
+                editorial_sources = [
+                    item for item in revision.source_manifest.get('sources', []) if item.get('proxy_source_id')
+                ]
+                render_sources = [*render_sources, *editorial_sources]
         for item in render_sources:
             if not (item.get('metadata') or {}).get('render_enabled', True):
                 continue
@@ -3627,7 +3639,7 @@ class ExternalMediaProjectPipeline:
             sources, lut_path, music_path = self._materialize(
                 project, plugins, workdir, revision=revision, include_music=False,
             )
-        elif has_editorial_sources:
+        elif has_editorial_sources or getattr(project, 'version_root_id', None):
             sources, lut_path, music_path = self._materialize(project, plugins, workdir, revision=revision)
         else:
             sources, lut_path, music_path = self._materialize(project, plugins, workdir)
@@ -3652,6 +3664,11 @@ class ExternalMediaProjectPipeline:
             None,
         )
         configuration = project.configuration or {}
+        format_framing = (revision.timeline.get('sequence') or {}).get('format_framing') if revision else None
+        if format_framing:
+            # The decisions already hold the reviewed crop curves. Analysis at
+            # render time would make the editor preview disagree with delivery.
+            auto_reframe_plugin = None
         saved_reframe_plans = configuration.get('auto_reframe_plans') or []
         approved_color_adjustments = {
             str(item.get('source_id')): (item.get('metadata') or {}).get('adjustment')
@@ -3737,6 +3754,7 @@ class ExternalMediaProjectPipeline:
                 reframe_plans=saved_reframe_plans,
                 source_intervals=source_intervals,
                 source_color_adjustments=approved_color_adjustments,
+                **({'format_framing': format_framing} if format_framing else {}),
                 preflight=validate_source_timeline if source_intervals is not None and not preview else None,
                 progress_callback=None if preview else lambda completed, total: self._update(
                     project,

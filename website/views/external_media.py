@@ -8,6 +8,7 @@ import re
 import uuid
 import wave
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from django.conf import settings
 from django.core.handlers.asgi import ASGIRequest
 from django.contrib import messages
 from django.db import IntegrityError, close_old_connections, connections, transaction
-from django.db.models import Case, F, IntegerField, Max, Prefetch, Q, Sum, Value, When, prefetch_related_objects
+from django.db.models import Case, Exists, F, IntegerField, Max, OuterRef, Prefetch, Q, Sum, Value, When, prefetch_related_objects
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -31,6 +32,8 @@ from django.views import View
 from safedelete.models import HARD_DELETE
 
 from ..external_media.editor_duplicate import duplicate_revision, referenced_project_files
+from ..external_media.project_versions import lock_version, versions_for
+from ..external_media.format_adaptation import FORMATS, FRAMING_CHOICES, adapt_snapshot, adapted_preset, parse_format
 from ..external_media.s3_upload import S3DirectUpload, UploadError
 from ..external_media.tasks import (
     analyze_video_mastering,
@@ -327,6 +330,13 @@ class ExternalMediaDashboardView(ExternalMediaRequiredMixin, ExternalMediaContex
                 queryset=ProjectBlockMedia.objects.exclude(thumbnail='').order_by('block__order', 'position', 'pk'),
                 to_attr='dashboard_media',
             ),
+        ).filter(version_root__isnull=True).annotate(
+            has_versions=Exists(ExternalMediaProject.objects.filter(version_root_id=OuterRef('pk'))),
+            has_unfinished_versions=Exists(
+                ExternalMediaProject.objects.filter(version_root_id=OuterRef('pk')).exclude(
+                    status=ExternalMediaProject.Status.FINISHED,
+                )
+            ),
         ).order_by(
             Case(
                 When(status=ExternalMediaProject.Status.FINISHED, then=Value(2)),
@@ -357,7 +367,7 @@ class ExternalMediaDashboardView(ExternalMediaRequiredMixin, ExternalMediaContex
         elif status == 'error':
             projects = projects.filter(status=ExternalMediaProject.Status.ERROR)
 
-        all_projects = ExternalMediaProject.objects.all()
+        all_projects = ExternalMediaProject.objects.filter(version_root__isnull=True)
         summary = ExternalMediaJob.objects.filter(processing_project__isnull=False).aggregate(
             total=Sum('assets__download_count'),
         )
@@ -586,9 +596,28 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
         project = self.get_project(public_id)
         if project.status == project.Status.FINISHED:
             assets = list(project.render_job.assets.all()) if project.render_job_id else []
+            editions = list(versions_for(project))
+            rendered_versions = []
+            if len(editions) > 1:
+                jobs = ExternalMediaJob.objects.filter(
+                    Q(processing_project_id__in=[edition.pk for edition in editions])
+                    | Q(pk__in=[edition.render_job_id for edition in editions if edition.render_job_id]),
+                    status=ExternalMediaJob.Status.FINISHED,
+                ).select_related('preset').prefetch_related(Prefetch(
+                    'assets', queryset=MediaAsset.objects.filter(kind=MediaAsset.Kind.VIDEO).exclude(file=''),
+                    to_attr='rendered_videos',
+                )).order_by('-created_at')
+                by_id = {edition.pk: edition for edition in editions}
+                current_jobs = {edition.render_job_id: edition.pk for edition in editions if edition.render_job_id}
+                for job in jobs:
+                    edition = by_id.get(job.processing_project_id or current_jobs.get(job.pk))
+                    if edition and job.rendered_videos:
+                        rendered_versions.append((edition, job))
             return render(request, 'member/external_media/project_detail.html', self.media_context(
                 project=project,
                 assets=assets,
+                rendered_versions=rendered_versions,
+                version_formats=FORMATS, version_framing_choices=FRAMING_CHOICES,
                 project_header_thumbnail=next((asset for asset in assets if asset.kind == MediaAsset.Kind.THUMBNAIL), None),
                 project_exports=project.exports.order_by('-created_at')[:1],
             ))
@@ -706,6 +735,7 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
         return render(request, 'member/external_media/project_detail.html', self.media_context(
             project=project,
             blocks=blocks,
+            version_formats=FORMATS, version_framing_choices=FRAMING_CHOICES,
             has_template_scenes=project.editor_settings.blocks.exists(),
             direct_media=direct_media,
             direct_brolls=direct_brolls,
@@ -890,6 +920,7 @@ class ExternalMediaProjectRestoreProcessedResultView(ExternalMediaRequiredMixin,
 
 
 class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
+    @transaction.atomic
     def post(self, request, public_id):
         project = get_object_or_404(
             ExternalMediaProject.objects.select_related('render_job').prefetch_related(
@@ -897,6 +928,18 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
             ),
             public_id=public_id,
         )
+
+        try:
+            locked = lock_version(project)
+        except ExternalMediaProject.DoesNotExist as exc:
+            raise Http404 from exc
+        project.refresh_from_db()
+        if locked.version_root_id and locked.status in ACTIVE_VERSION_STATUSES:
+            messages.error(request, 'Aguarde o processamento desta versão antes de excluí-la.')
+            return redirect('external_media_project_versions', public_id=project.public_id)
+        if not locked.version_root_id and locked.editor_versions.exists():
+            messages.error(request, 'Exclua as versões derivadas antes de excluir o original.')
+            return redirect('external_media_project_versions', public_id=project.public_id)
 
         files = []
         storages = {}
@@ -919,6 +962,8 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
             remember(asset.preview_file)
         for overlay in project.overlays.all():
             remember(overlay.image_file)
+        for narration in project.narrations.all():
+            remember(narration.audio_file)
         for proxy in project.source_proxies.all():
             remember(proxy.proxy_file)
             thumbnail = (proxy.metadata or {}).get('timeline_thumbnail') or {}
@@ -983,6 +1028,9 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
                     self._delete_storage_prefix(storage, prefix, retained)
 
             transaction.on_commit(remove_files)
+        if project.version_root_id:
+            messages.success(request, 'Versão excluída.')
+            return redirect('external_media_project_versions', public_id=locked.version_root.public_id)
         messages.success(request, f'Projeto “{project_name}” excluído.')
         return redirect('external_media_dashboard')
 
@@ -1405,6 +1453,13 @@ class ExternalMediaProjectUploadMultipartView(ExternalMediaRequiredMixin, View):
             return JsonResponse({'detail': 'Não foi possível preparar o envio desta parte ao S3. Tente novamente.'}, status=502)
 
 
+def direct_project_upload_path(item, filename):
+    # Direct PUT does not use Django storage's collision handling. Always issue
+    # a fresh object key, including when a position was reused after deletion.
+    path = Path(external_media_project_upload_path(item, filename))
+    return str(path.with_name(f'{path.stem}-{uuid.uuid4().hex}{path.suffix}'))
+
+
 class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
     """Allocate position/camera and a signed single or multipart S3 upload.
 
@@ -1481,7 +1536,7 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
         camera_label = camera_label or ('Câmera extra' if is_extra else 'Câmera principal')
 
         # ── compute storage key ──
-        storage_key = external_media_project_upload_path(
+        storage_key = direct_project_upload_path(
             SimpleNamespace(project=project, block_id=block.pk, block=block, position=position),
             filename,
         )
@@ -1536,7 +1591,7 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
             ProjectBlockMedia.objects.filter(project=project, block__isnull=True, custom_block__isnull=True)
             .aggregate(value=Max('position'))['value'] or 0
         ) + 1
-        storage_key = external_media_project_upload_path(
+        storage_key = direct_project_upload_path(
             SimpleNamespace(project=project, block_id=None, block=None, position=position, editor_only=editor_only), filename,
         )
         try:
@@ -1581,7 +1636,7 @@ class ExternalMediaProjectCustomBlockUploadPresignView(ExternalMediaRequiredMixi
 
         position = (ProjectBlockMedia.objects.filter(project=project, custom_block=block)
                     .aggregate(v=Max('position'))['v'] or 0) + 1
-        storage_key = external_media_project_upload_path(
+        storage_key = direct_project_upload_path(
             SimpleNamespace(project=project, block_id=None, block=None, position=position),
             filename,
         )
@@ -1826,9 +1881,8 @@ class ExternalMediaProjectMediaDeleteView(ExternalMediaRequiredMixin, View):
             ProjectBlockMedia, pk=media_id, project__public_id=public_id,
             project__status=ExternalMediaProject.Status.DRAFT,
         )
-        if (not item.file.name.startswith('external_media/shared-stock/')
-                and not ProjectBlockMedia.objects.filter(file=item.file.name).exclude(pk=item.pk).exists()):
-            item.file.delete(save=False)
+        # Keep the storage reference on the deleted row for historical revisions
+        # and for derivatives which may be adopting this same object.
         item.delete()
         messages.success(request, 'Vídeo removido do bloco.')
         return redirect('external_media_project_detail', public_id=public_id)
@@ -1948,12 +2002,6 @@ class ExternalMediaProjectBrollDeleteView(ExternalMediaRequiredMixin, View):
             project__status=ExternalMediaProject.Status.DRAFT,
         )
         project = asset.project
-        if (not asset.file.name.startswith('external_media/shared-stock/')
-                and not ProjectBrollAsset.objects.filter(file=asset.file.name).exclude(pk=asset.pk).exists()):
-            asset.file.delete(save=False)
-        if (not asset.preview_file.name.startswith('external_media/shared-proxies/')
-                and not ProjectBrollAsset.objects.filter(preview_file=asset.preview_file.name).exclude(pk=asset.pk).exists()):
-            asset.preview_file.delete(save=False)
         asset.delete()
         # Defensive: an asset removed here (rather than through the review's
         # own remove-broll action) can leave a stale decision baked into the
@@ -2438,9 +2486,10 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             proxy = ready_proxies.get(source_id) or ready_proxies.get(base_source_id)
             if not proxy:
                 assets_have_proxies = False
-                # Do not leave a stale source URL in legacy timelines: the
-                # filmstrip/video element would request it and emit a 404.
-                if not asset.get('upload_preview'):
+                if project.version_root_id:
+                    asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
+                    asset['status'] = ProjectSourceProxy.Status.READY
+                elif not asset.get('upload_preview'):
                     asset['url'] = None
                 continue
             version = int(proxy.update_at.timestamp() * 1000)
@@ -2472,6 +2521,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
 
         return render(request, 'member/external_media/preview.html', self.media_context(
             project=project, revision=revision, session=session, timeline=timeline,
+            editor_versions=versions_for(project), version_formats=FORMATS, version_framing_choices=FRAMING_CHOICES,
             use_s3=settings.USE_S3, stock_media_enabled=bool(configured()),
             audio_effects_schema=audio_effects.EDITOR_SCHEMA,
             audio_effects_presets=self.member.editor_audio_presets,
@@ -2498,7 +2548,25 @@ class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
             if base_source_id != source_id:
                 proxy = proxies.filter(source_id=base_source_id).first()
         if not proxy:
-            raise Http404('Proxy de preview não encontrado.')
+            project = get_object_or_404(
+                ExternalMediaProject.objects.select_related('current_timeline_revision'),
+                public_id=public_id, version_root__isnull=False,
+            )
+            revision = project.current_timeline_revision
+            source = next((item for item in revision.source_manifest.get('sources', [])
+                           if item.get('id') == source_id), None) if revision else None
+            if not source or not source.get('storage_name') or request.GET.get('thumbnail') == '1':
+                raise Http404('Proxy de preview não encontrado.')
+            from ..external_media.media_input import StoredMediaFile
+
+            original = StoredMediaFile(get_external_media_storage(), source['storage_name'])
+            request.GET = request.GET.copy()
+            request.GET['preview'] = '1'
+            if request.GET.get('waveform') == '1':
+                return cached_preview_response(request, project, 'waveform', original, version=str(revision.pk))
+            return protected_file_response(
+                request, original, force_stream=any(request.GET.get(mode) == '1' for mode in ('filmstrip', 'matte', 'audio_graph')),
+            )
         if request.GET.get('waveform') == '1':
             return cached_preview_response(request, proxy.project, 'waveform', proxy.proxy_file, version=proxy.update_at.isoformat())
         if request.GET.get('thumbnail') == '1':
@@ -3768,6 +3836,110 @@ class ExternalMediaProjectStatusView(ExternalMediaRequiredMixin, View):
         response['Pragma'] = 'no-cache'
         response['Expires'] = '0'
         return response
+
+
+ACTIVE_VERSION_STATUSES = {
+    ExternalMediaProject.Status.PENDING,
+    ExternalMediaProject.Status.ASSEMBLING,
+    ExternalMediaProject.Status.PROCESSING,
+}
+
+
+class ExternalMediaProjectVersionsView(ExternalMediaRequiredMixin, ExternalMediaContextMixin, View):
+    def get(self, request, public_id):
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        if request.GET.get('choices') == '1':
+            return JsonResponse({'versions': [
+                {
+                    'name': edition.edition_name,
+                    'original': not edition.version_root_id,
+                    'width': edition.edition_preset.width,
+                    'height': edition.edition_preset.height,
+                    'status': edition.get_status_display(),
+                    'url': reverse(
+                        'external_media_project_preview'
+                        if edition.status in {edition.Status.AWAITING_REVIEW, edition.Status.FINISHED}
+                        else 'external_media_project_detail',
+                        args=[edition.public_id],
+                    ),
+                }
+                for edition in versions_for(project)
+            ]})
+        if request.GET.get('reframe') == '1':
+            from ..processing_costs.on_demand import recover_media_status
+            from ..processing_costs.sync import TERMINAL
+            from ..models.processing_costs import ProcessingRun
+            from ..external_media.version_reframe import mark_fallback
+
+            if project.configuration.get('smart_reframe_status') == 'pending':
+                recover_media_status(project_id=project.pk, operation='version-reframe', primary_id=project.pk)
+                last_run = ProcessingRun.objects.filter(project=project, operation='version-reframe').order_by('-pk').first()
+                if last_run and (last_run.status in TERMINAL or last_run.dispatch_status == 'expired'):
+                    mark_fallback(project.pk)
+                project.refresh_from_db(fields=['configuration', 'editorial_version'])
+            return JsonResponse({
+                'status': project.configuration.get('smart_reframe_status'),
+                'editorial_version': project.editorial_version,
+            })
+        return render(request, 'member/external_media/project_versions.html', self.media_context(
+            project=project,
+            editor_versions=versions_for(project),
+            active_version_statuses=ACTIVE_VERSION_STATUSES,
+            render_history=ExternalMediaJob.objects.filter(
+                Q(processing_project=project) | Q(pk=project.render_job_id),
+                status=ExternalMediaJob.Status.FINISHED,
+            ).prefetch_related('assets').order_by('-created_at'),
+        ))
+
+    @transaction.atomic
+    def post(self, request, public_id):
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        try:
+            source = lock_version(project)
+        except ExternalMediaProject.DoesNotExist as exc:
+            raise Http404 from exc
+        action = request.POST.get('action')
+        name = request.POST.get('name', '').strip()
+        if not name or len(name) > 180 or action not in {'rename', 'duplicate', 'adapt'}:
+            return JsonResponse({'error': 'Informe um nome válido para a versão.'}, status=400)
+        if source.status in ACTIVE_VERSION_STATUSES:
+            return JsonResponse({'error': 'Aguarde o processamento desta versão.'}, status=409)
+        expected = request.POST.get('editorial_version')
+        if expected is not None and expected != str(source.editorial_version):
+            return JsonResponse({'error': 'A edição mudou em outra sessão. Recarregue antes de continuar.'}, status=409)
+        if action == 'rename':
+            source.version_name = name
+            source.save(update_fields=['version_name', 'update_at'])
+            target = source
+        else:
+            if not source.current_timeline_revision_id:
+                return JsonResponse({'error': 'Abra o editor da versão original primeiro.'}, status=409)
+            dimensions = None
+            preset = source.free_preset
+            if action == 'adapt':
+                try:
+                    dimensions = parse_format(request.POST)
+                except ValueError as exc:
+                    return JsonResponse({'error': str(exc)}, status=400)
+                preset = adapted_preset(source.edition_preset, *dimensions[:3])
+            target = ExternalMediaProject.objects.create(
+                name=source.name, version_name=name, version_root_id=source.version_group_id,
+                version_origin=source.public_id, created_by=self.member,
+                template_version_id=source.template_version_id, free_preset=preset,
+            )
+            duplicate_revision(
+                source, target, source.current_timeline_revision, self.member,
+                adapt=partial(adapt_snapshot, dimensions=dimensions) if dimensions else None,
+            )
+            if dimensions and request.POST.get('smart_reframe') == '1':
+                target.configuration['smart_reframe_status'] = 'pending'
+                target.save(update_fields=['configuration', 'update_at'])
+                try:
+                    enqueue_video_work('version-reframe', target.pk, target.current_timeline_revision_id)
+                except RenderWorkflowError:
+                    from ..external_media.version_reframe import mark_fallback
+                    mark_fallback(target.pk)
+        return JsonResponse({'url': reverse('external_media_project_preview', args=[target.public_id])})
 
 
 class ExternalMediaProjectDuplicateView(ExternalMediaRequiredMixin, View):

@@ -94,3 +94,16 @@ Esse teste transfere e monta 11 MiB em três partes reais no emulador, conferind
 tamanho, metadados e uma segunda conclusão. Nenhum teste envia 8 GB ao bucket
 real. IAM, CORS, rede e limite efetivo de produção precisam ser verificados no
 ambiente publicado.
+
+### Arquivos compartilhados entre versões
+
+Uma versão derivada referencia os objetos de origem existentes, inclusive quando
+a chave pertence ao prefixo de outra versão. O upload de substituição usa uma
+nova chave. A exclusão de um projeto ou versão preserva objetos referenciados
+por outras edições e respeita a retenção dos arquivos de entrega.
+
+No bucket de mídia, a limpeza de multipart incompleto pode continuar por regra
+de lifecycle. Para objetos concluídos em `external_media/projects/`,
+`external_media/shared-proxies/` e `external_media/shared-stock/`, use a
+verificação de referências no aplicativo antes de expirar objetos. Uma regra por
+idade ou prefixo não tem acesso às referências de outras versões.

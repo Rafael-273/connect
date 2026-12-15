@@ -166,6 +166,11 @@
     .media-project-action.is-danger:hover { border-color: #fecaca; color: #dc2626; background: #fff1f2; }
     .media-project-action:disabled { cursor: not-allowed; opacity: .42; }
 
+    .labareda-dashboard #delete-project-processing-note {
+        background: #33291a;
+        border-color: #806127;
+        color: #ffdda0;
+    }
     .media-confirm-overlay {
         position: fixed;
         inset: 0;
@@ -520,6 +525,18 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
 @media (max-width:480px) { .lab-tabs { gap:1.25rem; } .lab-toolbar { gap:.4rem; } .lab-filter-form { gap:.4rem; } .lab-tool-button span { display:none; } .lab-tool-button { padding:0 .7rem; } .labareda-dashboard .media-project-list { gap:.65rem; } .lab-card-content { padding:.75rem; } .labareda-dashboard .is-list .media-project-preview { width:5rem; } .labareda-dashboard .is-list .lab-card-content { grid-template-columns:minmax(0,1fr) auto auto; } .labareda-dashboard .is-list .media-status-badge { grid-column:1; grid-row:2; } .labareda-dashboard .is-list .lab-card-open { grid-column:2; grid-row:2; } .labareda-dashboard .is-list .media-project-more { grid-column:3; grid-row:1 / span 2; } }
 @media (prefers-reduced-motion:reduce) { .labareda-dashboard *, .labareda-dashboard *::before, .labareda-dashboard *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 </style>
+<style>
+#project-version-picker{width:min(31rem,calc(100% - 2rem));max-height:85dvh;margin:auto;padding:0;background:#17181c;color:#f4f4f5;border:1px solid #35363d;border-radius:1.1rem;box-shadow:0 24px 80px #000a}
+#project-version-picker::backdrop{background:rgba(0,0,0,.72)}
+.version-picker-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;padding:1.35rem 1.5rem;border-bottom:1px solid #303138}
+.version-picker-header h2{font-size:1.05rem;font-weight:700}.version-picker-header p{margin-top:.3rem;color:#a6a7af;font-size:.8rem}
+.version-picker-close{width:2.2rem;height:2.2rem;border:0;border-radius:.55rem;background:transparent;color:#aaaab2}.version-picker-close:hover{background:#292a30;color:#fff}
+.version-picker-list{display:grid;gap:.55rem;padding:1.2rem 1.5rem 1.5rem}
+.version-picker-item{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.85rem 1rem;background:#222328;border:1px solid #383940;border-radius:.7rem;color:#f4f4f5;text-decoration:none}
+.version-picker-item:hover,.version-picker-item:focus-visible{background:#2d2528;border-color:#a34b50}.version-picker-item strong{display:block;font-size:.88rem}.version-picker-item small{display:block;margin-top:.3rem;color:#a6a7af;font-size:.73rem}.version-picker-item i{color:#bbbcc4}
+.version-picker-message{color:#bbbcc4;font-size:.85rem}
+@media(max-width:480px){.version-picker-header,.version-picker-list{padding:1rem}}
+</style>
 {% endblock %}
 
 {% block media_header_icon %}
@@ -578,7 +595,7 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
         <div class="media-project-list" data-project-list>
         {% for project in projects %}
             <article class="media-project-card">
-                <a class="lab-card-link" href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}"></a>
+                <a class="lab-card-link" {% if project.has_versions and project.status != 'FINISHED' or project.has_versions and project.has_unfinished_versions %}data-version-picker="{% url 'external_media_project_versions' project.public_id %}?choices=1" data-project-name="{{ project.name }}" data-no-loading-overlay{% endif %} href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}"></a>
                 <div class="media-project-preview">
                     {% for asset in project.render_job.dashboard_thumbnails %}{% if forloop.first %}<img class="media-project-preview-image" src="{% url 'external_media_asset' project.render_job.public_id asset.pk %}?preview=1" alt="" loading="lazy">{% endif %}
                     {% empty %}{% if project.dashboard_media %}<img class="media-project-preview-image" src="{{ project.dashboard_media.0.thumbnail.url }}" alt="" loading="lazy">{% else %}<div class="lab-preview-empty"><i class="fas fa-film" aria-hidden="true"></i></div>{% endif %}{% endfor %}
@@ -586,11 +603,12 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
                 <div class="lab-card-content">
                     <div class="lab-card-info"><h3>{{ project.name }}</h3><p>{% if project.is_free %}Edição livre{% else %}{{ project.template_version.template.name }}{% endif %}</p></div>
                     <span class="media-status-badge {% if project.status == 'FINISHED' %}is-finished{% elif project.status == 'ERROR' %}is-error{% elif project.status == 'CANCELLED' or project.status == 'DRAFT' %}is-cancelled{% else %}is-processing{% endif %}">{{ project.get_status_display }}</span>
-                    <a class="lab-card-open" href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}">Abrir <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+                    <a class="lab-card-open" {% if project.has_versions and project.status != 'FINISHED' or project.has_versions and project.has_unfinished_versions %}data-version-picker="{% url 'external_media_project_versions' project.public_id %}?choices=1" data-project-name="{{ project.name }}" data-no-loading-overlay{% endif %} href="{% if project.status == 'AWAITING_REVIEW' %}{% url 'external_media_project_preview' project.public_id %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="Abrir projeto {{ project.name }}">Abrir <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
                     <details class="media-project-more">
                         <summary class="media-project-action" title="Mais ações" aria-label="Mais ações para {{ project.name }}"><i class="fas fa-ellipsis"></i></summary>
                         <div class="media-project-more__list">
                             <a href="{% url 'external_media_project_edit' project.public_id %}" class="media-project-more__item"><i class="fas fa-pen"></i>Editar projeto</a>
+                            {% if project.has_versions %}<a href="{% url 'external_media_project_versions' project.public_id %}" class="media-project-more__item"><i class="fas fa-code-branch"></i>Versões</a>{% endif %}
                             <form method="post" action="{% url 'external_media_project_duplicate' project.public_id %}">{% csrf_token %}<button type="submit" class="media-project-more__item"><i class="fas fa-clone"></i>Clonar projeto</button></form>
                             <button type="button" class="media-project-more__item is-danger" data-delete-project data-project-name="{{ project.name }}" data-project-status="{{ project.status }}" data-delete-url="{% url 'external_media_project_delete' project.public_id %}"><i class="fas fa-trash"></i>Excluir projeto</button>
                         </div>
@@ -603,6 +621,14 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
         </div>
     </div>
 </section>
+
+<dialog id="project-version-picker" aria-labelledby="project-version-picker-title">
+    <div class="version-picker-header">
+        <div><h2 id="project-version-picker-title">Escolha uma versão</h2><p id="project-version-picker-project"></p></div>
+        <form method="dialog"><button type="submit" aria-label="Fechar" class="version-picker-close"><i class="fas fa-xmark"></i></button></form>
+    </div>
+    <div id="project-version-picker-list" class="version-picker-list" aria-live="polite"></div>
+</dialog>
 
 <div id="create-project-dialog" class="media-confirm-overlay{% if create_mode == 'free' or create_mode == 'template' %} is-open{% endif %}" role="dialog" aria-modal="true" aria-labelledby="create-project-title" aria-hidden="{% if create_mode == 'free' or create_mode == 'template' %}false{% else %}true{% endif %}" data-initial-mode="{{ create_mode }}">
     <div class="media-confirm-dialog media-create-dialog">
@@ -667,6 +693,53 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
 </div>
 
 <script>
+    (() => {
+        const dialog = document.getElementById('project-version-picker');
+        const list = document.getElementById('project-version-picker-list');
+        const title = document.getElementById('project-version-picker-project');
+        let requestId = 0;
+        document.addEventListener('click', async event => {
+            const trigger = event.target.closest('[data-version-picker]');
+            if (!trigger || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            title.textContent = trigger.dataset.projectName;
+            list.replaceChildren();
+            const message = document.createElement('p');
+            message.className = 'version-picker-message';
+            message.textContent = 'Carregando versões…';
+            list.append(message);
+            dialog.showModal();
+            const current = ++requestId;
+            try {
+                const response = await fetch(trigger.dataset.versionPicker);
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                if (current !== requestId || !dialog.open) return;
+                list.replaceChildren();
+                for (const version of data.versions) {
+                    const link = document.createElement('a');
+                    link.className = 'version-picker-item';
+                    link.href = version.url;
+                    const info = document.createElement('span');
+                    const name = document.createElement('strong');
+                    name.textContent = version.name;
+                    const details = document.createElement('small');
+                    const resolution = version.width && version.height ? `${version.width} × ${version.height}` : 'Resolução automática';
+                    details.textContent = [version.original && version.name !== 'Original' ? 'Original' : null, resolution, version.status].filter(Boolean).join(' · ');
+                    const arrow = document.createElement('i');
+                    arrow.className = 'fas fa-arrow-right';
+                    arrow.setAttribute('aria-hidden', 'true');
+                    info.append(name, details);
+                    link.append(info, arrow);
+                    list.append(link);
+                }
+            } catch (_) {
+                if (current === requestId && dialog.open) message.textContent = 'Não foi possível carregar as versões. Feche e tente novamente.';
+            }
+        });
+        dialog.addEventListener('close', () => { requestId++; });
+    })();
+
     (function() {
         function setPreviewCrop(image) {
             image.classList.toggle(

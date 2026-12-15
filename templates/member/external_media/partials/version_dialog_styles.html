@@ -1,0 +1,27 @@
+<style>
+    #editor-versions{width:min(calc(100% - 2rem),31rem);max-height:min(85dvh,48rem);margin:auto;padding:0;overflow-y:auto;background:#17181c;color:#f4f4f5;border:1px solid #35363d;border-radius:1.1rem;box-shadow:0 24px 80px #000a}
+    #editor-versions::backdrop{background:rgba(0,0,0,.72)}
+    #editor-versions .versions-header{position:sticky;top:0;z-index:1;background:#17181c;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.35rem 1.5rem;border-bottom:1px solid #303138}
+    #editor-versions .versions-title{display:flex;align-items:center;gap:.75rem;font-size:1rem;font-weight:700}
+    #editor-versions .versions-title i{display:grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:.65rem;background:#352022;color:#f87171;font-size:.9rem}
+    #editor-versions .versions-close{display:grid;place-items:center;width:2.2rem;height:2.2rem;border:0;border-radius:.55rem;background:transparent;color:#aaaab2}
+    #editor-versions .versions-close:hover{background:#292a30;color:#fff}
+    #editor-versions .versions-body{padding:1.25rem 1.5rem 1.5rem}
+    #editor-versions .versions-form{display:grid;gap:1rem}
+    #editor-versions .versions-field{display:grid;gap:.45rem;color:#c6c6cd;font-size:.78rem;font-weight:600}
+    #editor-versions :is(select,input:not([type=checkbox])){width:100%;min-width:0;min-height:2.75rem;padding:.65rem .75rem;background:#101115;color:#f4f4f5;border:1px solid #3c3d45;border-radius:.55rem;font-size:.85rem;outline:none}
+    #editor-versions :is(select,input):focus-visible{border-color:#e05a5a;box-shadow:0 0 0 3px #c9090533}
+    #editor-versions select{appearance:none;-webkit-appearance:none;padding-right:2.75rem;background-image:linear-gradient(45deg,transparent 50%,#a8a9b1 50%),linear-gradient(135deg,#a8a9b1 50%,transparent 50%);background-position:calc(100% - 1.25rem) 50%,calc(100% - .95rem) 50%;background-size:.3rem .3rem;background-repeat:no-repeat;cursor:pointer}
+    #editor-versions input::placeholder{color:#777881}
+    #editor-version-adaptation:not([hidden]){display:grid;gap:1rem;padding:0;border:0}
+    #editor-version-size:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:.75rem;padding:0;border:0}
+    #editor-versions .versions-description{margin:0;color:#a6a7af;font-size:.74rem;font-weight:400;line-height:1.45}
+    #editor-versions .versions-check{display:flex;align-items:center;gap:.6rem;color:#d1d1d6;font-size:.8rem}
+    #editor-versions .versions-check input{accent-color:#c90905}
+    #editor-versions .versions-actions{position:sticky;bottom:0;z-index:1;display:flex;align-items:center;gap:.65rem;padding:1rem 1.5rem;background:#17181c;border-top:1px solid #303138}
+    #editor-versions .versions-actions .media-btn{flex:1;min-height:2.8rem;padding:.55rem .9rem;font-size:.9rem;line-height:1.2;white-space:nowrap}#editor-version-delete .media-btn{min-height:2.65rem;padding:.6rem .9rem;font-size:.8rem;font-weight:700;border-radius:.55rem}
+    #editor-versions .versions-actions .media-muted{background:#292a30;color:#e5e5e9;border:1px solid #414249}
+    #editor-version-delete .media-btn{background:transparent;border:0;color:#f08a8a;padding-left:0}
+    #editor-versions-error:empty{display:none}
+    @media(max-width:480px){#editor-versions .versions-header{padding:1rem 1.1rem}#editor-versions .versions-body{padding:1rem 1.1rem 1.2rem}#editor-versions .versions-actions{padding:.85rem 1.1rem}#editor-versions .versions-actions{flex-direction:column}#editor-versions .versions-actions .media-btn{width:100%;justify-content:center}}
+</style>

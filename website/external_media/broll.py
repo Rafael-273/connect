@@ -909,6 +909,13 @@ class BrollRenderService:
         starts_here = segment_start_ms <= item_start_ms
         ends_here = segment_end_ms >= item_end_ms
         chain = []
+        if mode == 'FULLSCREEN' and item.get('fit') == 'CONTAIN':
+            # Match the preview's object-fit before applying zoom, keyframes
+            # and transitions to the B-roll layer.
+            chain.extend([
+                f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos',
+                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black',
+            ])
         is_moving_image = (
             asset.media_type == ProjectBrollAsset.MediaType.IMAGE
             and mode == 'FULLSCREEN'

@@ -23,7 +23,7 @@ def enabled():
 VIDEO_OPERATIONS = {
     'take-analysis', 'project-run', 'project-render', 'project-preview', 'broll-preview', 'review-preview',
     'review-render', 'preview-artifact', 'timeline-thumbnail', 'timeline-review-proxy', 'legacy-prepare', 'legacy-render', 'mastering-analyze',
-    'mastering-render', 'premiere-export', 'stock-import', 'youtube-info', 'youtube-import',
+    'mastering-render', 'premiere-export', 'version-reframe', 'stock-import', 'youtube-info', 'youtube-import',
 }
 
 

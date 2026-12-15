@@ -129,3 +129,40 @@ class RenderedFramingTests(SimpleTestCase):
                 pixel = pixels[(row * 480 + 240) * 3:(row * 480 + 240) * 3 + 3]
                 self.assertEqual(max(range(3), key=lambda index: pixel[index]), expected_channel,
                                  f'wrong framing at {time}s, pixel={list(pixel)}')
+
+
+@skipUnless(shutil.which(settings.FFMPEG_BINARY), 'FFmpeg is required')
+class AdaptedFramingRenderTests(SimpleTestCase):
+    @override_settings(USE_S3=False)
+    def test_portrait_render_contains_source_without_changing_cut_duration(self):
+        from PIL import Image
+
+        with TemporaryDirectory(prefix='connect-format-render-') as tmp:
+            workdir = Path(tmp)
+            take = workdir / 'take.mp4'
+            subprocess.run([
+                settings.FFMPEG_BINARY, '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x180:r=30',
+                '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+                '-t', '2', '-c:v', 'libx264', '-c:a', 'aac', str(take),
+            ], check=True, capture_output=True)
+            assembly = VideoAssemblyService()
+            preset = SimpleNamespace(width=180, height=320)
+            outputs = {}
+            for framing in ('contain', 'cover'):
+                output = workdir / f'{framing}.mp4'
+                assembly.assemble(
+                    [AssemblySource(take, label='take')], output, preset, workdir,
+                    source_intervals=[{'source_index': 0, 'start_ms': 500, 'end_ms': 1500}],
+                    format_framing=framing,
+                )
+                self.assertEqual(assembly._video_dimensions(output), (180, 320))
+                self.assertAlmostEqual(assembly._duration_ms(output), 1000, delta=35)
+                frame = workdir / f'{framing}.png'
+                subprocess.run([
+                    settings.FFMPEG_BINARY, '-v', 'error', '-i', str(output), '-frames:v', '1', str(frame),
+                ], check=True, capture_output=True)
+                with Image.open(frame) as image:
+                    outputs[framing] = image.getpixel((90, 10)), image.getpixel((90, 160))
+            self.assertLess(outputs['contain'][0][0], 10)
+            self.assertGreater(outputs['contain'][1][0], 200)
+            self.assertGreater(outputs['cover'][0][0], 200)
