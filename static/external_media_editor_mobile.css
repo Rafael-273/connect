@@ -61,6 +61,7 @@
     .editor-mobile-sheet__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
     .editor-mobile-sheet__grid button{min-width:0;min-height:72px;border-color:#293b50;white-space:normal;text-align:center}
     .editor-mobile-sheet__grid button:focus-visible,.editor-mobile-actions button:focus-visible{outline:2px solid #8ec5ff;outline-offset:-2px}
+    .editor-timeline__canvas{margin-left:50%;margin-right:50%}
     .editor-timeline__scroller{flex:1;min-height:0;width:100%;overflow:auto;overscroll-behavior:contain;touch-action:none;border-radius:0}
     .editor-ruler{min-height:44px;touch-action:none}.editor-ruler,.editor-track{grid-template-columns:4.25rem 1fr;gap:.4rem}
     .editor-track,.editor-track--caption{min-height:54px}.editor-track__label,.editor-track--caption .editor-track__label{min-height:54px;padding:2px 4px;font-size:.58rem;gap:3px;white-space:normal;overflow-wrap:anywhere}

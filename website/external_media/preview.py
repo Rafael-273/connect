@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from datetime import timedelta
 import logging
@@ -22,7 +23,7 @@ from ..models.external_media import (
     ProjectBrollAsset,
     ProjectBlockMedia,
     ProjectSourceProxy,
-    SubtitleCue, SubtitleTrack,
+    SubtitleCue, SubtitleStyle, SubtitleTrack,
     TimelineMutation,
     TimelineRevision,
 )
@@ -33,6 +34,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
+from .caption_design import resolve_caption_style
 from .caption_visibility import editorial_captions_enabled
 from . import audio_effects, broll_keyframes, source_audio
 from .workspace import JobWorkspace
@@ -416,12 +418,13 @@ class ProjectProxyService:
                     from .services import RenderService
 
                     subtitle_output = workspace.file('output', 'timeline-review-subtitles.mp4')
+                    source_style = resolve_caption_style(job, revision, 'source')
+                    translated_style = resolve_caption_style(job, revision, 'translated')
                     RenderService(assembly.runner).render_tracks(
                         output, tracks, subtitle_output, preset,
-                        (job.translated_subtitle_style or job.subtitle_style)
-                        if len(tracks) == 1 and not tracks[0].is_source else job.subtitle_style,
-                        workspace.path, source_language=project_editor_settings(project).original_language,
-                        translated_style=job.translated_subtitle_style or job.subtitle_style,
+                        translated_style if len(tracks) == 1 and not tracks[0].is_source else source_style,
+                        workspace.path, source_language=job.original_language,
+                        translated_style=translated_style,
                     )
                     output = subtitle_output
                     rendered_layers.append('CAPTIONS')
@@ -568,7 +571,7 @@ class PreviewCompositionService:
         if not style:
             return {}
         return {
-            'font': style.font_name, 'font_weight': style.font_weight,
+            'style_id': style.pk, 'font': style.font_name, 'font_weight': style.font_weight,
             'font_em_scale': SubtitleService.preview_font_em_scale(style.font_name, style.font_weight),
             'font_size': style.font_size, 'color': style.primary_color,
             'primary_opacity': style.primary_opacity, 'alignment': style.alignment,
@@ -584,14 +587,15 @@ class PreviewCompositionService:
         }
 
     @classmethod
-    def caption_styles(cls, project):
+    def caption_styles(cls, project, timeline=None):
         job = project.render_job if project.render_job_id else None
         source = job.subtitle_style if job else None
         translated = job.translated_subtitle_style if job else None
         return {
             'source': cls.subtitle_style_payload(source),
             'translated': cls.subtitle_style_payload(translated or source),
-            'source_language': project_editor_settings(project).original_language,
+            **((timeline or {}).get('caption_design') or {}),
+            'source_language': job.original_language if job else project_editor_settings(project).original_language,
         }
 
     @classmethod
@@ -724,12 +728,7 @@ class PreviewCompositionService:
                     kwargs={'public_id': project.public_id, 'source_id': source['id']},
                 ) if proxy else None,
             }
-            if getattr(project, 'version_root_id', None) and not proxy:
-                # A version can open while its origin's proxy is still being
-                # prepared. The protected source route can stream the original.
-                asset['status'] = ProjectSourceProxy.Status.READY
-                asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
-            elif source.get('proxy_source_id'):
+            if source.get('proxy_source_id'):
                 asset['upload_preview'] = True
                 asset['status'] = ProjectSourceProxy.Status.READY
                 asset['url'] = reverse('external_media_project_preview_source', args=[
@@ -737,6 +736,10 @@ class PreviewCompositionService:
                 ]) if proxy else reverse('external_media_project_media_preview', args=[
                     project.public_id, source['source_reference'],
                 ])
+            elif getattr(project, 'version_root_id', None) and not proxy:
+                # Keep the original available while its proxy is being prepared.
+                asset['status'] = ProjectSourceProxy.Status.READY
+                asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
             assets.append(asset)
             marker_start = timeline_cursor
             for keep_start, keep_end in kept:
@@ -1957,6 +1960,59 @@ class TimelineRevisionService:
 
     @classmethod
     @transaction.atomic
+    def update_caption_design(cls, project, member, payload):
+        locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+        current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
+        track = SubtitleTrack.objects.filter(pk=payload['track_id'], job_id=locked.render_job_id).first()
+        if not track or not editorial_captions_enabled(locked.editor_settings, current.timeline):
+            raise ValueError('Faixa de legenda não encontrada.')
+        role = 'source' if track.language == locked.render_job.original_language else 'translated'
+        designs = deepcopy(current.timeline.get('caption_design') or {})
+        style_id = payload.get('style_id')
+        if style_id is not None:
+            style = SubtitleStyle.objects.filter(pk=style_id, is_active=True).first()
+            if style is None:
+                raise ValueError('Modelo de legenda indisponível.')
+            design = PreviewCompositionService.subtitle_style_payload(style)
+        else:
+            design = designs.get(role) or PreviewCompositionService.caption_styles(locked)[role]
+        changes = payload.get('design', {})
+        if not isinstance(changes, dict):
+            raise ValueError('Ajustes de legenda inválidos.')
+        bounds = {
+            'font_size': (8, 500), 'font_weight': (400, 900), 'alignment': (1, 9),
+            'margin_bottom': (0, current.timeline['sequence']['height'] // 2),
+            'outline_width': (0, 30), 'background_opacity': (0, 100),
+        }
+        for key, value in changes.items():
+            if key in bounds:
+                low, high = bounds[key]
+                if type(value) is not int or not low <= value <= high:
+                    raise ValueError('Ajuste de legenda fora dos limites.')
+                if key == 'font_weight' and value not in SubtitleStyle.FontWeight.values:
+                    raise ValueError('Peso de fonte inválido.')
+            elif key in {'color', 'outline_color', 'background_color'}:
+                if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+                    raise ValueError('Cor de legenda inválida.')
+            elif key != 'background_enabled' or type(value) is not bool:
+                raise ValueError('Ajuste de legenda inválido.')
+        previous = designs.get(role)
+        design = {**design, **changes}
+        design['font_em_scale'] = SubtitleService.preview_font_em_scale(design['font'], design['font_weight'])
+        if previous == design:
+            return current
+        designs[role] = design
+        revision = cls._create(
+            locked, current.source_manifest, current.edit_decision_set,
+            'Design da legenda ajustado', member, current, caption_design=designs,
+        )
+        session = cls.session(locked, member, revision)
+        cls._record(session, current, revision, 'UPDATE_CAPTION_DESIGN',
+                    {role: design}, {role: previous}, member)
+        return revision
+
+    @classmethod
+    @transaction.atomic
     def update_caption_visibility(cls, project, member, track_id, visible):
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
@@ -2445,7 +2501,7 @@ class TimelineRevisionService:
         overlays=None, brolls=None, music_override_track_id=None, music_tracks=None, music_volume=None, audio_mix=None,
         reuse_review_video=False, hidden_caption_track_ids=None, new_source_id=None, new_source_transcript=None,
         restored_cut=None, narration_clips=None, original_audio=None, original_audio_links=None, operation_id=None,
-        manual_captions=False,
+        manual_captions=False, caption_design=None,
     ):
         number = (project.timeline_revisions.aggregate(value=Max('revision'))['value'] or 0) + 1
         manual_captions = manual_captions or bool(parent and parent.timeline.get('manual_captions_enabled'))
@@ -2559,6 +2615,11 @@ class TimelineRevisionService:
                         depth[key] = 'behind'
             timeline['person_depth'] = depth
             decisions = {**decisions, 'person_depth': depth}
+        if caption_design is None and parent:
+            caption_design = parent.timeline.get('caption_design')
+        if caption_design:
+            timeline['caption_design'] = caption_design
+            timeline['caption_styles'].update(caption_design)
         revision = TimelineRevision.objects.create(
             project=project, revision=number, parent=parent, timeline=timeline,
             source_manifest=composition_manifest, edit_decision_set=decisions, reason=reason, created_by=member,

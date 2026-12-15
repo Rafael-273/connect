@@ -1,10 +1,12 @@
 """Adapt spatial values in an editable snapshot; its time coordinates stay intact."""
 from hashlib import sha256
 import json
+from types import SimpleNamespace
 
 
-from ..models.external_media import RenderPreset, SubtitleStyle
+from ..models.external_media import MediaTemplateVersion, RenderPreset, SubtitleStyle
 from .auto_reframe import AutoReframePlan, AutoReframeService, ReframeKeyframe
+from .caption_design import resolve_caption_style
 from .text_composition import is_graphic
 
 
@@ -71,7 +73,7 @@ def adapt_caption_style(style, source, width, height):
     values['font_size'] = max(4, values['font_size'])
     values['margin_bottom'] = max(round(style.margin_bottom * scale), round(height * margin))
     values['max_characters'] = min(style.max_characters, max(8, round(width * 1.45 / values['font_size'])))
-    if all(getattr(style, key) == value for key, value in values.items()):
+    if style.pk and all(getattr(style, key) == value for key, value in values.items()):
         return style
     digest = sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:12]
     return SubtitleStyle.objects.get_or_create(
@@ -111,47 +113,44 @@ def _safe_position(value, half_extent):
 
 
 def _adapt_overlays(items, source, width, height):
-    # Graphic units already follow the short side. Preserve type hierarchy and
-    # off-canvas motion, and reflow a box when the new canvas cannot fit it.
-    unit = min(width, height) / 1080
-    resize = min(width, height) / min(source['width'], source['height'])
-    width_ratio = source['width'] * resize / width
-    group_ids = {item['id'] for item in items if item.get('type') == 'TEXT_GROUP'}
+    # Map the composition as a whole so distances between independently
+    # animated texts remain proportional to their rendered sizes.
+    uniform = min(width / source['width'], height / source['height'])
+    factors = {
+        'x': source['width'] * uniform / width,
+        'y': source['height'] * uniform / height,
+    }
+    design_scale = uniform * min(source['width'], source['height']) / min(width, height)
     for item in items:
         position = item.get('position') or {}
         poses = [position, *item.get('keyframes', [])]
-        height_ratio = 0
+        for pose in [*poses, item.get('origin', {})]:
+            for axis, factor in factors.items():
+                if axis in pose:
+                    value = pose[axis]
+                    if value < 0:
+                        pose[axis] = value * factor
+                    elif value > 1:
+                        pose[axis] = 1 + (value - 1) * factor
+                    else:
+                        pose[axis] = .5 + (value - .5) * factor
         if is_graphic(item):
-            max_scale = max(float(pose.get('scale', position.get('scale', 1))) for pose in poses)
-            box = position.get('box_width', 720)
-            limit = .88 * width / (unit * max(.05, max_scale))
-            position['box_width'] = max(16, min(box, limit))
-            if item['type'] == 'TEXT' and box > limit:
-                item.setdefault('style', {})['wrap'] = True
-            extent = position['box_width'] * unit / width
-            height_ratio = position.get('box_height', 0) * unit / height
-            if item.get('parent_id') in group_ids or item['id'] in group_ids:
-                # Origins and child positions share the same coordinate space.
-                # Rebase that space together to retain the layout of the group.
-                factor = min(1, width_ratio)
-                for pose in [*poses, item.get('origin', {})]:
-                    if 'x' in pose and 0 <= pose['x'] <= 1:
-                        pose['x'] = .5 + (pose['x'] - .5) * factor
-                if item.get('parent_id') in group_ids:
-                    continue
+            if item.get('type') == 'TEXT_GROUP':
+                for side in ('box_width', 'box_height'):
+                    if side in position:
+                        position[side] *= design_scale
+            else:
+                position['scale'] = position.get('scale', 1) * design_scale
+                for point in item.get('keyframes', []):
+                    if 'scale' in point:
+                        point['scale'] *= design_scale
         else:
-            extent = min(.88, position.get('width', .24) * width_ratio)
-            position['width'] = extent
+            if 'width' in position:
+                position['width'] *= factors['x']
             style = item.get('style') or {}
             for key in ('font_size', 'padding', 'border_radius'):
                 if key in style:
-                    style[key] = max(0, round(style[key] * resize))
-        for pose in poses:
-            scale = float(pose.get('scale', position.get('scale', 1)))
-            if 'x' in pose:
-                pose['x'] = _safe_position(pose['x'], extent * scale / 2)
-            if 'y' in pose:
-                pose['y'] = _safe_position(pose['y'], height_ratio * scale / 2)
+                    style[key] = max(0, round(style[key] * uniform))
 
 
 def _adapt_brolls(items, source, width, height, framing):
@@ -167,6 +166,31 @@ def _adapt_brolls(items, source, width, height, framing):
             item['fit'] = 'CONTAIN' if framing == 'contain' else 'COVER'
             if framing == 'center':
                 item['transform'] = {'x': .5, 'y': .5, 'scale': 1}
+
+
+def target_caption_template(project, width, height):
+    """Choose a published matching format only when its caption style is unambiguous."""
+    candidates = MediaTemplateVersion.objects.filter(
+        status=MediaTemplateVersion.Status.PUBLISHED,
+        template__is_active=True,
+        subtitles_enabled=True,
+        preset__width=width,
+        preset__height=height,
+        subtitle_style__isnull=False,
+        subtitle_style__is_active=True,
+    ).select_related('template', 'subtitle_style', 'translated_subtitle_style').order_by('-version', '-pk')
+    source_template = project.template_version
+    if source_template:
+        same_category = [item for item in candidates if item.template.category == source_template.template.category]
+        if same_category:
+            candidates = same_category
+    by_template = {}
+    for item in candidates:
+        by_template.setdefault(item.template_id, item)
+    choices = list(by_template.values())
+    style_pairs = {(item.subtitle_style_id, item.translated_subtitle_style_id or item.subtitle_style_id)
+                   for item in choices}
+    return choices[0] if len(style_pairs) == 1 else None
 
 
 def adapt_snapshot(project, timeline, decisions, settings, *, dimensions):
@@ -208,7 +232,19 @@ def adapt_snapshot(project, timeline, decisions, settings, *, dimensions):
     if project.render_job_id:
         from .preview import PreviewCompositionService
         job = project.render_job
-        job.subtitle_style = adapt_caption_style(job.subtitle_style, source, width, height)
-        job.translated_subtitle_style = adapt_caption_style(job.translated_subtitle_style, source, width, height)
+        template = target_caption_template(project, width, height)
+        if template:
+            job.subtitle_style = template.subtitle_style
+            job.translated_subtitle_style = template.translated_subtitle_style or template.subtitle_style
+        else:
+            revision = SimpleNamespace(timeline=timeline)
+            source_style = resolve_caption_style(job, revision, 'source')
+            translated_style = (
+                resolve_caption_style(job, revision, 'translated')
+                if (timeline.get('caption_design') or {}).get('translated') else job.translated_subtitle_style
+            )
+            job.subtitle_style = adapt_caption_style(source_style, source, width, height)
+            job.translated_subtitle_style = adapt_caption_style(translated_style, source, width, height)
         job.save(update_fields=['subtitle_style', 'translated_subtitle_style', 'update_at'])
+        timeline.pop('caption_design', None)
         timeline['caption_styles'] = PreviewCompositionService.caption_styles(project)

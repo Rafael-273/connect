@@ -2461,53 +2461,16 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
                 for key in ('sequence', 'assets', 'clips', 'markers', 'video_splits_ms', 'video_tracks'):
                     if key in reference_timeline:
                         timeline[key] = deepcopy(reference_timeline[key])
-        # Version the browser source URL with the proxy update time.  The proxy
-        # can be regenerated in place after correcting orientation metadata;
-        # without this, an already open tab may keep decoding the old video
-        # bytes from its media cache.
-        ready_proxies = {
-            proxy.source_id: proxy
-            for proxy in project.source_proxies.filter(status=ProjectSourceProxy.Status.READY)
-            if proxy.proxy_file
-        }
-        assets = timeline.get('assets', [])
-        # B-roll assets have their own protected endpoint. They are not source
-        # takes and therefore never have a ProjectSourceProxy. Rewriting every
-        # timeline asset below used to clear their URL on a page reload, which
-        # made an otherwise valid B-roll silently disappear from the preview.
-        source_assets = [asset for asset in assets if not asset.get('asset_id')]
-        assets_have_proxies = bool(source_assets)
-        for asset in source_assets:
-            source_id = str(asset.get('id') or '')
-            # Trim ranges were introduced after the first source proxies.  A
-            # segment such as project-media-5-trecho-1 legitimately reuses the
-            # proxy for project-media-5 and seeks within it at playback.
-            base_source_id = re.sub(r'-trecho-\d+$', '', source_id)
-            proxy = ready_proxies.get(source_id) or ready_proxies.get(base_source_id)
-            if not proxy:
-                assets_have_proxies = False
-                if project.version_root_id:
-                    asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
-                    asset['status'] = ProjectSourceProxy.Status.READY
-                elif not asset.get('upload_preview'):
-                    asset['url'] = None
-                continue
-            version = int(proxy.update_at.timestamp() * 1000)
-            asset['url'] = (
-                reverse(
-                    'external_media_project_preview_source',
-                    kwargs={'public_id': project.public_id, 'source_id': proxy.source_id},
-                ) + f'?v={version}'
-            )
+        hydrate_preview_sources(project, revision, timeline)
         # Keep legacy revisions aligned with the final assembly frame rate.
         # RenderPreset has no fps field.
         timeline.setdefault('sequence', {})['fps'] = 30
         # Caption styling was added after some revision snapshots already existed.
         # Enrich those read-only snapshots with the exact styles frozen on the job.
         if project.render_job_id:
-            timeline['caption_styles'] = PreviewCompositionService.caption_styles(project)
+            timeline['caption_styles'] = PreviewCompositionService.caption_styles(project, timeline)
             for cue in timeline.get('captions', []):
-                cue['is_source'] = cue.get('language') == project.editor_settings.original_language
+                cue['is_source'] = cue.get('language') == timeline['caption_styles']['source_language']
         # Older snapshots and cached continuous proxies must not override the
         # current editable timeline or its individual source proxies.
         timeline['review_master_url'] = None
@@ -2519,6 +2482,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
         hydrate_person_cutouts(project, timeline)
         from ..external_media.stock.providers import configured
 
+        subtitle_styles = list(SubtitleStyle.objects.filter(is_active=True).order_by('name'))
         return render(request, 'member/external_media/preview.html', self.media_context(
             project=project, revision=revision, session=session, timeline=timeline,
             editor_versions=versions_for(project), version_formats=FORMATS, version_framing_choices=FRAMING_CHOICES,
@@ -2528,8 +2492,69 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
             person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
-            subtitle_styles=SubtitleStyle.objects.filter(is_active=True).order_by('name'),
+            subtitle_styles=subtitle_styles,
+            caption_design_presets=[
+                {'id': style.pk, 'name': style.name, **PreviewCompositionService.subtitle_style_payload(style)}
+                for style in subtitle_styles
+            ],
+            caption_alignment_choices=SubtitleStyle.Alignment.choices,
+            caption_weight_choices=SubtitleStyle.FontWeight.choices,
         ))
+
+
+def preview_source_ids(source_id, source):
+    # Inserted clips can share an upload proxy. Older trimmed clips use the base ID.
+    return (source_id, source.get('proxy_source_id'), re.sub(r'-trecho-\d+$', '', source_id))
+
+
+def preview_upload_reference(source):
+    if source.get('kind') not in {'upload', 'custom_upload', 'project_upload'}:
+        return None
+    reference = str(source.get('source_reference') or '')
+    if reference.isascii() and reference.isdecimal():
+        return int(reference)
+    return None
+
+
+def hydrate_preview_sources(project, revision, timeline):
+    """Resolve the same playback URLs on page load and after an edit."""
+    sources = {source['id']: source for source in revision.source_manifest.get('sources', [])}
+    proxies = {
+        proxy.source_id: proxy
+        for proxy in project.source_proxies.filter(status=ProjectSourceProxy.Status.READY)
+        .exclude(proxy_file='').order_by('-pk')
+    }
+    uploads = {
+        item.pk: item
+        for item in project.block_media.filter(
+            pk__in={preview_upload_reference(source) for source in sources.values()} - {None},
+            preview_status=ProjectBlockMedia.PreviewStatus.READY,
+        ).exclude(preview_file='')
+    }
+    for asset in timeline.get('assets') or []:
+        if asset.get('asset_id'):
+            continue  # B-roll has its own delivery endpoint.
+        source_id = str(asset.get('id') or '')
+        source = sources.get(source_id, {})
+        proxy = next((proxies[key] for key in preview_source_ids(source_id, source) if key in proxies), None)
+        upload = uploads.get(preview_upload_reference(source))
+        if proxy:
+            route, args = 'external_media_project_preview_source', [project.public_id, proxy.source_id]
+            media, thumbnail = proxy, True
+        elif upload and upload.file.name == source.get('storage_name'):
+            route, args = 'external_media_project_media_preview', [project.public_id, upload.pk]
+            media, thumbnail = upload, bool(upload.thumbnail)
+        else:
+            if project.version_root_id and source.get('storage_name'):
+                asset['url'] = reverse('external_media_project_preview_source', args=[project.public_id, source_id])
+                asset['status'] = ProjectSourceProxy.Status.READY
+                asset['has_preview_thumbnail'] = False
+            elif not asset.get('upload_preview'):
+                asset['url'] = None
+            continue
+        asset['url'] = reverse(route, args=args) + f'?v={int(media.update_at.timestamp() * 1000)}'
+        asset['status'] = ProjectSourceProxy.Status.READY
+        asset['has_preview_thumbnail'] = thumbnail
 
 
 class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
@@ -2537,25 +2562,29 @@ class ExternalMediaProjectPreviewSourceView(ExternalMediaRequiredMixin, View):
         proxies = ProjectSourceProxy.objects.filter(
             project__public_id=public_id,
             status=ProjectSourceProxy.Status.READY,
-        )
-        proxy = proxies.filter(source_id=source_id).first()
-        if not proxy:
-            # Older projects generated one proxy per uploaded take.  Their
-            # current timeline can contain multiple trim ranges for that same
-            # take, whose ids end with "-trecho-N".  They share the source
-            # media and therefore must share the base proxy as well.
-            base_source_id = re.sub(r'-trecho-\d+$', '', source_id)
-            if base_source_id != source_id:
-                proxy = proxies.filter(source_id=base_source_id).first()
+        ).exclude(proxy_file='')
+        proxy = proxies.filter(source_id=source_id).order_by('pk').first()
         if not proxy:
             project = get_object_or_404(
-                ExternalMediaProject.objects.select_related('current_timeline_revision'),
-                public_id=public_id, version_root__isnull=False,
+                ExternalMediaProject.objects.select_related('current_timeline_revision'), public_id=public_id,
             )
             revision = project.current_timeline_revision
             source = next((item for item in revision.source_manifest.get('sources', [])
-                           if item.get('id') == source_id), None) if revision else None
-            if not source or not source.get('storage_name') or request.GET.get('thumbnail') == '1':
+                           if item.get('id') == source_id), {}) if revision else {}
+            _, alias, base = preview_source_ids(source_id, source)
+            candidates = {
+                item.source_id: item
+                for item in proxies.filter(source_id__in={alias, base} - {None, source_id}).order_by('-pk')
+            }
+            proxy = candidates.get(alias) or candidates.get(base)
+        if not proxy:
+            upload_reference = preview_upload_reference(source)
+            if upload_reference and project.block_media.filter(
+                pk=upload_reference, file=source.get('storage_name'),
+                preview_status=ProjectBlockMedia.PreviewStatus.READY,
+            ).exclude(preview_file='').exists():
+                return ExternalMediaProjectMediaPreviewView().get(request, public_id, upload_reference)
+            if not project.version_root_id or not source.get('storage_name') or request.GET.get('thumbnail') == '1':
                 raise Http404('Proxy de preview não encontrado.')
             from ..external_media.media_input import StoredMediaFile
 
@@ -2797,34 +2826,8 @@ def preview_revision_response(project, member, revision, *, status=200, request=
     timeline = preview_timeline_with_music(project, revision.timeline)
     PreviewCompositionService.hydrate_legacy_caption_clock(project, timeline)
     if project.render_job_id:
-        timeline['caption_styles'] = PreviewCompositionService.caption_styles(project)
-    # The page GET replaces stored/original asset URLs with the normalized
-    # source proxies.  Mutations used to skip that step, so applying their JSON
-    # response could make an already open preview decode a different video than
-    # the one displayed after a reload (and consequently appear to jump its
-    # framing).  Keep the AJAX response on exactly the same protected, versioned
-    # sources as the initial page response.
-    ready_proxies = {
-        source_proxy.source_id: source_proxy
-        for source_proxy in project.source_proxies.filter(status=ProjectSourceProxy.Status.READY)
-        if source_proxy.proxy_file
-    }
-    for asset in (timeline.get('assets') or []):
-        # Assets with an asset_id are B-roll and use their own endpoint.
-        if asset.get('asset_id'):
-            continue
-        source_id = str(asset.get('id') or '')
-        base_source_id = re.sub(r'-trecho-\d+$', '', source_id)
-        source_proxy = ready_proxies.get(source_id) or ready_proxies.get(base_source_id)
-        if not source_proxy:
-            if not asset.get('upload_preview'):
-                asset['url'] = None
-            continue
-        version = int(source_proxy.update_at.timestamp() * 1000)
-        asset['url'] = reverse(
-            'external_media_project_preview_source',
-            kwargs={'public_id': project.public_id, 'source_id': source_proxy.source_id},
-        ) + f'?v={version}'
+        timeline['caption_styles'] = PreviewCompositionService.caption_styles(project, timeline)
+    hydrate_preview_sources(project, revision, timeline)
     timeline['review_master_url'] = None
     timeline['review_master_is_edited'] = False
     timeline['review_rendered_layers'] = []
@@ -3284,6 +3287,17 @@ class ExternalMediaProjectPreviewSubtitleView(ExternalMediaRequiredMixin, Previe
         except (ValueError, TypeError) as exc:
             return JsonResponse({'error': str(exc) or 'Os dados da legenda são inválidos.'}, status=400)
         return preview_revision_response(project, self.member, revision, request=request)
+
+
+class ExternalMediaProjectPreviewCaptionDesignView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):
+    def post(self, request, public_id):
+        project = get_object_or_404(ExternalMediaProject, public_id=public_id)
+        try:
+            payload = json.loads(request.body or '{}')
+            revision = TimelineRevisionService.update_caption_design(project, self.member, payload)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+        return preview_revision_response(project, self.member, revision)
 
 
 class ExternalMediaProjectPreviewCaptionVisibilityView(ExternalMediaRequiredMixin, PreviewMutationMixin, View):

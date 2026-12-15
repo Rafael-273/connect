@@ -3,6 +3,7 @@ import uuid
 from unittest.mock import patch
 from urllib.parse import urlparse
 
+from django.core.files.base import ContentFile
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
@@ -69,6 +70,53 @@ class ProjectVersionsTests(EditorFixture, TestCase):
         branch.refresh_from_db()
         self.assertEqual(branch.edition_name, 'Semana final')
         self.assertEqual(ExternalMediaProject.objects.count(), 2)
+
+    def test_adapted_manual_take_reuses_upload_preview_and_thumbnail(self):
+        upload = self.project.block_media.get()
+        upload.preview_file.save('proxy.mp4', ContentFile(b'lightweight-proxy'), save=False)
+        upload.thumbnail.save('thumbnail.jpg', ContentFile(b'jpeg-thumbnail'), save=False)
+        upload.preview_status = upload.PreviewStatus.READY
+        upload.save(update_fields=['preview_file', 'thumbnail', 'preview_status'])
+        TimelineRevisionService.insert_video(self.project, self.member, upload.pk, 1000, 2000)
+        branch = self.branch(action='adapt', format='reels', framing='preserve')
+        copied_upload = branch.block_media.get()
+        self.assertEqual(copied_upload.preview_file.name, upload.preview_file.name)
+        self.assertFalse(branch.source_proxies.exists())
+
+        page = self.client.get(reverse('external_media_project_preview', args=[branch.public_id]))
+        asset = next(item for item in page.context['timeline']['assets'] if '-manual-' in item['id'])
+        media_url = reverse('external_media_project_media_preview', args=[branch.public_id, copied_upload.pk])
+        self.assertEqual(urlparse(asset['url']).path, media_url)
+        self.assertTrue(asset['has_preview_thumbnail'])
+        alias_url = reverse('external_media_project_preview_source', args=[branch.public_id, asset['id']])
+        for url in (asset['url'], alias_url):
+            response = self.client.get(url, HTTP_RANGE='bytes=0-4')
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(b''.join(response.streaming_content), b'light')
+            response = self.client.get(url, {'thumbnail': '1'})
+            self.assertEqual(b''.join(response.streaming_content), b'jpeg-thumbnail')
+
+    def test_adapted_manual_take_resolves_the_copied_source_proxy(self):
+        upload = self.project.block_media.get()
+        proxy = ProjectSourceProxy.objects.create(
+            project=self.project, profile=ProxyProfile.objects.create(code='manual-qa', name='Proxy QA'),
+            source_id=f'project-media-{upload.pk}', source_storage_name=upload.file.name,
+            duration_ms=upload.duration_ms, status=ProjectSourceProxy.Status.READY,
+        )
+        proxy.proxy_file.save('proxy.mp4', ContentFile(b'lightweight-proxy'))
+        TimelineRevisionService.insert_video(self.project, self.member, upload.pk, 1000, 2000)
+        branch = self.branch(action='adapt', format='reels', framing='preserve')
+        page = self.client.get(reverse('external_media_project_preview', args=[branch.public_id]))
+        asset = next(item for item in page.context['timeline']['assets'] if '-manual-' in item['id'])
+        copied_proxy = branch.source_proxies.get()
+        self.assertEqual(copied_proxy.proxy_file.name, proxy.proxy_file.name)
+        self.assertEqual(urlparse(asset['url']).path, reverse(
+            'external_media_project_preview_source', args=[branch.public_id, copied_proxy.source_id],
+        ))
+        alias_url = reverse('external_media_project_preview_source', args=[branch.public_id, asset['id']])
+        response = self.client.get(alias_url, HTTP_RANGE='bytes=0-4')
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(b''.join(response.streaming_content), b'light')
 
     def test_branch_can_play_shared_original_while_proxy_is_unavailable(self):
         branch = self.branch()
@@ -178,7 +226,8 @@ class ProjectVersionsTests(EditorFixture, TestCase):
         self.assertEqual(sibling.version_origin, branch.public_id)
         self.assertTrue(sibling.block_media.exists())
 
-    def test_adapt_both_directions_and_custom_preserves_timeline_clocks(self):
+    @patch('website.external_media.format_adaptation.target_caption_template', return_value=None)
+    def test_adapt_both_directions_and_custom_preserves_timeline_clocks(self, caption_template):
         from website.external_media.format_adaptation import adapted_preset
 
         self.project.render_job.preset = adapted_preset(self.preset, 'Telão', 3840, 1200)
@@ -218,6 +267,58 @@ class ProjectVersionsTests(EditorFixture, TestCase):
             self.assertGreater(graphic['keyframes'][0]['x'], 1)
         self.assertGreaterEqual(vertical.render_job.subtitle_style.margin_bottom, 384)
         self.assertEqual(original.timeline['sequence']['width'], 3840)
+
+    def test_adaptation_preserves_relative_text_spacing(self):
+        from website.external_media.format_adaptation import _adapt_overlays
+
+        items = [
+            {'id': 'title', 'type': 'TEXT', 'graphic_version': 1,
+             'position': {'x': .5, 'y': .65, 'scale': 1, 'box_width': 500},
+             'style': {'font_size': 80}, 'keyframes': [{'time_ms': 100, 'y': .65}]},
+            {'id': 'subtitle', 'type': 'TEXT', 'graphic_version': 1,
+             'position': {'x': .5, 'y': .72, 'scale': 1, 'box_width': 500},
+             'style': {'font_size': 50}, 'keyframes': [{'time_ms': 100, 'y': .72}]},
+        ]
+        _adapt_overlays(items, {'width': 1080, 'height': 1920}, 3840, 1200)
+        pixel_gap = (items[1]['position']['y'] - items[0]['position']['y']) * 1200
+        original_gap = (.72 - .65) * 1920
+        self.assertAlmostEqual(pixel_gap, original_gap * 1200 / 1920)
+        self.assertAlmostEqual(items[1]['keyframes'][0]['y'] - items[0]['keyframes'][0]['y'],
+                               items[1]['position']['y'] - items[0]['position']['y'])
+        self.assertAlmostEqual(items[0]['position']['scale'], .5625)
+
+    def test_adaptation_uses_matching_published_caption_template(self):
+        from website.models.external_media import MediaTemplate, MediaTemplateVersion, RenderPreset, SubtitleStyle
+
+        preset = RenderPreset.objects.create(name='Telão QA', code='telao-qa', width=3840, height=1200)
+        style = SubtitleStyle.objects.create(name='Legenda telão QA', font_size=72)
+        translated = SubtitleStyle.objects.create(name='Legenda traduzida telão QA', font_size=60)
+        template = MediaTemplate.objects.create(name='Template telão QA', slug='telao-qa')
+        MediaTemplateVersion.objects.create(
+            template=template, version=1, status=MediaTemplateVersion.Status.PUBLISHED,
+            preset=preset, subtitle_style=style, translated_subtitle_style=translated,
+        )
+        branch = self.branch(action='adapt', format='screen', framing='preserve')
+        self.assertEqual(branch.render_job.subtitle_style, style)
+        self.assertEqual(branch.render_job.translated_subtitle_style, translated)
+        self.assertEqual(branch.current_timeline_revision.timeline['caption_styles']['source']['font_size'], 72)
+        self.assertEqual(self.project.render_job.subtitle_style, self.style)
+
+    def test_ambiguous_caption_templates_use_adapted_original_style(self):
+        from website.external_media.format_adaptation import target_caption_template
+        from website.models.external_media import MediaTemplate, MediaTemplateVersion, RenderPreset, SubtitleStyle
+
+        preset = RenderPreset.objects.create(name='Formato exclusivo QA', code='formato-exclusivo-qa', width=832, height=608)
+        for number in (1, 2):
+            style = SubtitleStyle.objects.create(name=f'Estilo exclusivo {number}')
+            template = MediaTemplate.objects.create(name=f'Template exclusivo {number}', slug=f'template-exclusivo-{number}')
+            MediaTemplateVersion.objects.create(
+                template=template, status=MediaTemplateVersion.Status.PUBLISHED,
+                preset=preset, subtitle_style=style,
+            )
+        self.assertIsNone(target_caption_template(self.project, 832, 608))
+        branch = self.branch(action='adapt', format='custom', width=832, height=608, framing='preserve')
+        self.assertTrue(branch.render_job.subtitle_style.name.startswith('Legenda adaptada'))
 
     def test_custom_format_validation_does_not_create_partial_version(self):
         response = self.client.post(self.url(), {

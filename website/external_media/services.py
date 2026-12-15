@@ -4992,10 +4992,14 @@ class ExternalMediaPipeline:
                 tracks = visible_caption_tracks(self._ordered_output_tracks(job), revision)
                 if not tracks:
                     raise ExternalMediaError('Nenhuma legenda foi encontrada para renderização.')
+                from .caption_design import resolve_caption_style
+
+                source_style = resolve_caption_style(job, revision, 'source')
+                translated_style = resolve_caption_style(job, revision, 'translated')
                 for track in tracks:
                     srt_path = workdir / f'legenda_{track.language}.srt'
                     vtt_path = workdir / f'legenda_{track.language}.vtt'
-                    style = self._style_for_track(job, track.language)
+                    style = source_style if track.language == job.original_language else translated_style
                     self.subtitles.write_srt(track, srt_path, style)
                     self.subtitles.write_vtt(track, vtt_path, style)
                     self.storage.save_asset(job, MediaAsset.Kind.SRT, track.language, srt_path, srt_path.name)
@@ -5006,10 +5010,10 @@ class ExternalMediaPipeline:
                     with timed_step('render_dual_subtitle_video', languages=languages):
                         self.renderer.render_tracks(
                             video_path, tracks[:2], video_output, job.preset,
-                            job.subtitle_style,
+                            source_style,
                             workdir,
                             job.original_language,
-                            job.translated_subtitle_style or job.subtitle_style,
+                            translated_style,
                         )
                     output_report = self.quality.validate_media(
                         video_output, expected_duration_ms=source_duration_ms,
@@ -5032,7 +5036,7 @@ class ExternalMediaPipeline:
                                 track,
                                 video_output,
                                 job.preset,
-                                self._style_for_track(job, track.language),
+                                source_style if track.language == job.original_language else translated_style,
                                 workdir,
                             )
                         output_report = self.quality.validate_media(
@@ -5088,12 +5092,6 @@ class ExternalMediaPipeline:
         tracks = list(job.subtitle_tracks.filter(language__in=job.output_languages).prefetch_related('cues'))
         language_order = {language: index for index, language in enumerate(job.output_languages)}
         return sorted(tracks, key=lambda track: language_order.get(track.language, 999))
-
-    @staticmethod
-    def _style_for_track(job, language):
-        if language == job.original_language:
-            return job.subtitle_style
-        return job.translated_subtitle_style or job.subtitle_style
 
     @staticmethod
     def _should_render_dual_subtitle_video(job, tracks):

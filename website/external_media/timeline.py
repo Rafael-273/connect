@@ -977,6 +977,7 @@ class InternalTimelineBuilder:
         }
 
     def _captions(self, project, package_root):
+        from .caption_design import resolve_caption_style
         from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
         revision = project.approved_timeline_revision or project.current_timeline_revision
         if not project.render_job_id or not editorial_captions_enabled(project_editor_settings(project), revision.timeline if revision else None):
@@ -997,7 +998,7 @@ class InternalTimelineBuilder:
                 ])
             relative = f'Captions/{track.language}.srt'
             (package_root / relative).write_text('\n'.join(srt_lines), encoding='utf-8')
-            style = project.render_job.subtitle_style if track.is_source else project.render_job.translated_subtitle_style
+            style = resolve_caption_style(project.render_job, revision, 'source' if track.is_source else 'translated')
             captions.append({
                 'language': track.language, 'is_source': track.is_source, 'path': f'./{relative}',
                 'style': self._subtitle_style(style), 'cues': cues,
@@ -1014,6 +1015,7 @@ class InternalTimelineBuilder:
         it for an exact visual result or hide it after importing the packaged SRT
         as native captions in Premiere.
         """
+        from .caption_design import resolve_caption_style
         from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
         revision = project.approved_timeline_revision or project.current_timeline_revision
         job = getattr(project, 'render_job', None)
@@ -1031,8 +1033,8 @@ class InternalTimelineBuilder:
         source_track = source_tracks[0] if source_tracks else tracks[0]
         translated_tracks = [track for track in tracks if track.pk != source_track.pk]
         source_language = job.original_language or source_track.language
-        source_style = (job.translated_subtitle_style or job.subtitle_style) if len(tracks) == 1 and not tracks[0].is_source else job.subtitle_style
-        translated_style = job.translated_subtitle_style or source_style
+        translated_style = resolve_caption_style(job, revision, 'translated')
+        source_style = translated_style if len(tracks) == 1 and not tracks[0].is_source else resolve_caption_style(job, revision, 'source')
         if not source_style:
             return None, None
 

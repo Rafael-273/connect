@@ -1,0 +1,37 @@
+<template id="caption-design-inspector">
+    <article class="preview-decision caption-design-inspector">
+        <strong class="block">Design das legendas</strong>
+        <p class="text-xs text-gray-400 mt-1" data-caption-design-scope></p>
+        <form class="space-y-3 mt-3">
+            <label class="block text-xs">Modelo
+                <select name="model" class="preview-input w-full mt-1">
+                    <option value="">Estilo atual</option>
+                    {% for style in subtitle_styles %}<option value="{{ style.pk }}">{{ style.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <div class="grid grid-cols-2 gap-2">
+                <label class="text-xs">Tamanho da fonte<input name="font_size" type="number" min="8" max="500" required class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Peso
+                    <select name="font_weight" class="preview-input w-full mt-1">
+                        {% for value, label in caption_weight_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label class="text-xs">Posição
+                    <select name="alignment" class="preview-input w-full mt-1">
+                        {% for value, label in caption_alignment_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label class="text-xs">Margem vertical (px)<input name="margin_bottom" type="number" min="0" required class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Cor do texto<input name="color" type="color" class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Cor do contorno<input name="outline_color" type="color" class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Espessura do contorno<input name="outline_width" type="number" min="0" max="30" required class="preview-input w-full mt-1"></label>
+                <label class="text-xs flex items-center gap-2"><input name="background_enabled" type="checkbox"> Mostrar fundo</label>
+                <label class="text-xs">Cor do fundo<input name="background_color" type="color" class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Opacidade do fundo (%)<input name="background_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
+            </div>
+            <button class="media-btn media-primary w-full" type="submit">Aplicar estilo</button>
+            <p class="text-xs text-gray-400" role="status"></p>
+        </form>
+    </article>
+</template>
+{{ caption_design_presets|json_script:"caption-design-presets" }}

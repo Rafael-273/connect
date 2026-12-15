@@ -60,6 +60,39 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_caption_design_survives_edits_and_is_used_in_approved_ass(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from website.external_media.caption_design import resolve_caption_style
+        from website.external_media.services import SubtitleService
+        from website.models.external_media import SubtitleStyle
+
+        model = SubtitleStyle.objects.create(name='Estilo para o editor', font_name='Arial', font_size=61)
+        response = self.client.post(
+            reverse('external_media_project_preview_caption_design', args=[self.project.public_id]),
+            json.dumps({'track_id': self.cue.track_id, 'style_id': model.pk,
+                        'design': {'color': '#EEAA44', 'alignment': 8}}),
+            content_type='application/json', HTTP_X_EDITOR_VERSION=str(self.base),
+            HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()
+        self.assertEqual(saved['timeline']['caption_styles']['source']['color'], '#EEAA44')
+        changed = self.post(self.cue, {'text': 'Trecho revisado'}, saved['editorial_version'])
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.assertEqual(changed.json()['timeline']['caption_styles']['source']['font_size'], 61)
+        approved = TimelineRevisionService.approve(self.project, self.member)
+        self.project.refresh_from_db()
+        style = resolve_caption_style(self.project.render_job, approved, 'source')
+        self.assertEqual(style.alignment, 8)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'legenda.ass'
+            SubtitleService().write_ass(self.cue.track, path, style)
+            self.assertIn('&H0044AAEE', path.read_text())
+        model.refresh_from_db()
+        self.assertNotEqual(model.primary_color, '#EEAA44')
+
     def test_mixer_is_available_in_finished_and_free_projects_without_music(self):
         self.project.status = ExternalMediaProject.Status.FINISHED
         self.project.save(update_fields=['status'])

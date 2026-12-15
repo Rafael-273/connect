@@ -51,7 +51,7 @@
                 pinch={zoom:getZoom(),distance:Math.max(1,distance()),center:middle,content:scroller.scrollLeft+offset,active:false};
                 pan=null;blocked=true;intercept(event);scroller.setPointerCapture(event.pointerId);return;
             }
-            const direct=event.target.closest('.editor-ruler,.editor-playhead,button:not([data-clip-key]),input');
+            const direct=event.target.closest('button:not([data-clip-key]),input');
             const holdTarget=canHold?.(event.target);
             if(direct)return;
             if(!isEditing()&&event.target.closest('[data-clip-key]')){

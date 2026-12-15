@@ -248,6 +248,12 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
     def test_mobile_real_media_preview(self):
         self.browser_check('editor_media.browser.cjs', {'FILADELFIA_QA_MOBILE': '1'})
 
+    def test_caption_design_panel_saves_on_desktop_and_mobile(self):
+        from website.models.external_media import SubtitleStyle
+
+        SubtitleStyle.objects.create(name='Modelo de legenda QA', font_size=61)
+        self.browser_check('editor_caption_design.browser.cjs')
+
     def test_caption_style_matches_output_canvas(self):
         import json
         from tempfile import TemporaryDirectory
