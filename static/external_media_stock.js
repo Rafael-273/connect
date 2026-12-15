@@ -273,9 +273,7 @@
             const content = document.createElement('div');
             content.className = showOverlay ? 'editor-stock-import-overlay__card' : 'editor-stock-import-status';
             if (showOverlay) {
-                const icon = document.createElement('span');
-                icon.className = 'editor-stock-import-overlay__spinner';
-                icon.setAttribute('aria-hidden', 'true');
+                const icon = document.querySelector('.lab-loading-flame').cloneNode(true);
                 const title = document.createElement('strong');
                 title.textContent = 'Preparando mídia';
                 content.append(icon, title);

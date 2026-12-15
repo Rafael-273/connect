@@ -766,7 +766,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         <p id="music-select-error" class="hidden mt-3 text-sm font-semibold text-red-400" role="alert"></p>
         <div class="music-youtube-overlay" data-audio-overlay hidden>
             <div class="editor-stock-import-overlay__card">
-                <span class="editor-stock-import-overlay__spinner" aria-hidden="true"></span>
+                {% include 'member/external_media/partials/loading_flame.html' %}
                 <strong>Preparando áudio</strong>
                 <p data-audio-stage role="status"></p>
                 <button type="button" class="media-btn media-muted" data-audio-dismiss>Continuar editando</button>
@@ -774,7 +774,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         </div>
         <div id="youtube-audio-overlay" class="music-youtube-overlay" hidden>
             <div class="editor-stock-import-overlay__card" role="status" aria-live="polite">
-                <span class="editor-stock-import-overlay__spinner" aria-hidden="true"></span>
+                {% include 'member/external_media/partials/loading_flame.html' %}
                 <strong id="youtube-audio-overlay-title">Preparando áudio</strong>
                 <p id="youtube-audio-overlay-status">Aguarde…</p>
                 <button type="button" class="media-btn media-muted" id="youtube-audio-overlay-dismiss">Continuar editando</button>
@@ -812,7 +812,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_s3_upload.js' %}"></script>
 <link rel="stylesheet" href="{% static 'external_media_stock.css' %}?v=7">
 <link rel="stylesheet" href="{% static 'external_media_audio_catalog.css' %}?v=1">
-<script src="{% static 'external_media_stock.js' %}?v=6"></script>
+<script src="{% static 'external_media_stock.js' %}?v=7"></script>
 <script src="{% static 'external_media_audio_catalog.js' %}?v=3"></script>
 <script src="{% static 'external_media_editor_media.js' %}?v=4"></script>
 <script src="{% static 'external_media_editor_precision.js' %}"></script>

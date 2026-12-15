@@ -509,6 +509,14 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
 @media (max-width:1100px) { .labareda-dashboard .media-project-list { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (max-width:750px) { .labareda-dashboard .media-project-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:480px) { .labareda-dashboard .media-project-list { grid-template-columns:minmax(0,1fr); } .lab-view-toggle { display:none; } .lab-card-info h3 { font-size:1.125rem; font-weight:700; line-height:1.3; } }
+@media (max-width:640px) {
+    #create-project-dialog { align-items:flex-end; padding:0; }
+    #create-project-dialog .media-create-dialog { width:100%; max-height:calc(100dvh - var(--safe-area-top, 0px) - .75rem); overflow-y:auto; overscroll-behavior:contain; border:1px solid #3b3c42; border-bottom:0; border-radius:1.25rem 1.25rem 0 0; }
+    #create-project-dialog .media-create-dialog::before { content:''; display:block; width:2.5rem; height:.25rem; margin:.7rem auto 0; border-radius:999px; background:#606168; }
+    #create-project-dialog .media-confirm-content { padding:1rem 1.25rem calc(1.25rem + var(--safe-area-bottom, 0px)); }
+    #create-project-dialog.is-open .media-create-dialog { animation:lab-sheet-in .25s ease-out; }
+    @keyframes lab-sheet-in { from { transform:translateY(100%); } to { transform:translateY(0); } }
+}
 @media (max-width:480px) { .lab-tabs { gap:1.25rem; } .lab-toolbar { gap:.4rem; } .lab-filter-form { gap:.4rem; } .lab-tool-button span { display:none; } .lab-tool-button { padding:0 .7rem; } .labareda-dashboard .media-project-list { gap:.65rem; } .lab-card-content { padding:.75rem; } .labareda-dashboard .is-list .media-project-preview { width:5rem; } .labareda-dashboard .is-list .lab-card-content { grid-template-columns:minmax(0,1fr) auto auto; } .labareda-dashboard .is-list .media-status-badge { grid-column:1; grid-row:2; } .labareda-dashboard .is-list .lab-card-open { grid-column:2; grid-row:2; } .labareda-dashboard .is-list .media-project-more { grid-column:3; grid-row:1 / span 2; } }
 @media (prefers-reduced-motion:reduce) { .labareda-dashboard *, .labareda-dashboard *::before, .labareda-dashboard *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 </style>
@@ -652,7 +660,7 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
 
 <div id="project-delete-loading" class="project-delete-loading" aria-hidden="true" role="status" aria-live="assertive">
     <div class="project-delete-loading__card">
-        <div class="project-delete-loading__spinner" aria-hidden="true"></div>
+        <div style="margin:0 auto 1rem">{% include 'member/external_media/partials/loading_flame.html' %}</div>
         <h2 class="text-xl font-black text-gray-900">Excluindo projeto…</h2>
         <p class="mt-2 text-sm leading-relaxed text-gray-600">Removendo vídeos, arquivos e exportações vinculados. Isso pode levar alguns instantes.</p>
     </div>
@@ -756,7 +764,10 @@ body.labareda-dashboard { height:100dvh; min-height:0; overflow:hidden; }
                 : 'Escolha o nome e o modelo para começar sua edição.';
             dialog.classList.add('is-open');
             dialog.setAttribute('aria-hidden', 'false');
-            if (focus) form.elements.name.focus();
+            if (focus) {
+                if (window.matchMedia('(max-width: 640px)').matches) dialog.querySelector('[data-close-project-dialog]').focus();
+                else form.elements.name.focus();
+            }
         }
         function closeDialog() {
             dialog.classList.remove('is-open');
