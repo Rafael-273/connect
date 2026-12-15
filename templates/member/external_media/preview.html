@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block html_class %}editor-page{% endblock %}
-{% block pwa_head_overrides %}<script>document.querySelector('meta[name="theme-color"]').content='#080809';</script>{% endblock %}
+{% block pwa_head_overrides %}<script>document.querySelector('meta[name="theme-color"]').content='#080809';</script><style>html.connect-app.editor-page, html.connect-app.editor-page body { background-color:#080809; } html.editor-page { color-scheme:dark; } html.editor-page * { scrollbar-color:#55565d #191a1e; scrollbar-width:thin; }</style>{% endblock %}
 
 {% block media_header_icon %}<a href="{% if project.is_free %}{% url 'external_media_dashboard' %}{% else %}{% url 'external_media_project_detail' project.public_id %}{% endif %}" aria-label="{% if project.is_free %}Voltar aos projetos{% else %}Voltar ao projeto{% endif %}"><span class="w-11 h-11 rounded-xl text-white flex items-center justify-center" style="background:#C90905"><i class="fas fa-arrow-left"></i></span></a>{% endblock %}
 

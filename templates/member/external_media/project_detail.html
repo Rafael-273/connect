@@ -1,7 +1,9 @@
 {% extends 'member/external_media/base.html' %}
 {% load static %}
 
-{% block body_class %}{% if project.status == 'DRAFT' %}labareda-project-detail{% endif %}{% endblock %}
+{% block body_class %}{% if project.status == 'DRAFT' %}labareda-project-detail{% else %}labareda-project-status{% endif %}{% endblock %}
+{% block html_class %}labareda-dark{% endblock %}
+{% block pwa_head_overrides %}<script>document.querySelector('meta[name="theme-color"]').content = '#101113';</script><style>html.connect-app.labareda-dark, html.connect-app.labareda-dark body { background-color:#101113; } html.labareda-dark { color-scheme:dark; } html.labareda-dark * { scrollbar-color:#55565d #191a1e; scrollbar-width:thin; }</style>{% endblock %}
 
 {% block media_header_icon %}
 <a href="{% url 'external_media_dashboard' %}" class="project-detail-header-icon{% if project_header_thumbnail and project.status != 'DRAFT' %} has-preview{% endif %}" aria-label="Voltar para projetos">
@@ -144,25 +146,63 @@
     .project-final__export-error:empty { display:none; }
     .project-final__export-retry { display:inline-flex; align-items:center; gap:.45rem; min-height:2.15rem; margin-top:.8rem; border:0; border-radius:.6rem; background:#c90905; padding:0 .75rem; color:#fff; font-size:.76rem; font-weight:900; transition:background .2s ease,transform .2s ease; }
     .project-final__export-retry:hover { background:#a90805; transform:translateY(-1px); }
-    .content-wrapper:has(#progress-card) { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; }
-    .media-shell:has(#progress-card) { flex:1; display:flex; flex-direction:column; }
-    .project-progress { flex:1; display:flex; flex-direction:column; overflow:hidden; border:0; background:transparent; box-shadow:none; }
-    .project-progress__summary { flex:1; display:flex; flex-direction:column; }
-    .project-progress__stage { position:relative; flex:1; display:grid; place-items:center; min-height:24rem; overflow:hidden; border-radius:1.5rem; background:radial-gradient(ellipse at center,#fff 12%,#fff9f8 70%,#f9eeec 100%); }
+    .labareda-project-status .media-shell {
+        display:grid;
+        gap:1rem;
+        padding-block:clamp(1rem, 4vw, 2.5rem);
+    }
+    .project-progress { display:grid; gap:1rem; min-width:0; }
+    .project-progress__stage { position:relative; display:grid; place-items:center; min-height:min(60dvh, 34rem); padding:3.5rem 2rem; text-align:center; overflow:hidden; }
     .project-progress__border { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-    .project-progress__border-track,.project-progress__border-fill { fill:none; stroke-width:5; vector-effect:non-scaling-stroke; }
-    .project-progress__border-track { stroke:#f0deda; }
-    .project-progress__border-fill { stroke:#d70d08; stroke-linecap:round; transition:stroke-dasharray .7s cubic-bezier(.2,.8,.2,1); }
-    .project-progress__center { position:relative; z-index:1; width:min(100%, 36rem); padding:3.5rem 2rem; text-align:center; }
-    .project-progress__title { margin:1rem 0 0; color:#182130; font-size:clamp(1.4rem, 2.8vw, 2rem); font-weight:800; line-height:1.2; }
-    .project-progress__hint { margin:.65rem auto 0; max-width:27rem; color:#7b8291; font-size:.9rem; line-height:1.6; }
-    .project-progress__eyebrow { display:inline-flex; align-items:center; gap:.45rem; color:#a41310; font-size:.72rem; font-weight:900; letter-spacing:.12em; text-transform:uppercase; }
-    .project-progress__live { width:.5rem; height:.5rem; border-radius:999px; background:#d90905; box-shadow:0 0 0 4px rgba(201,9,5,.12); animation:project-progress-pulse 1.8s ease-in-out infinite; }
-    .project-progress__percent { display:block; margin:1.5rem 0 .15rem; color:#c90905; font-size:clamp(3.5rem, 8vw, 6.5rem); font-weight:800; letter-spacing:-.07em; line-height:1; font-variant-numeric:tabular-nums; }
-    .project-progress__elapsed { display:inline-flex; align-items:center; gap:.4rem; margin-top:1.3rem; color:#8b8e98; font-size:.78rem; }
-    .project-progress__elapsed i { color:#c90905; font-size:.72rem; }
-    @media (max-width:640px) { .project-progress__stage { min-height:20rem; border-radius:1.1rem; } .project-progress__center { padding:2.5rem 1.4rem; } }
-    @media (prefers-reduced-motion:reduce) { .project-progress__live { animation:none; } .project-progress__border-fill { transition:none; } }
+    .project-progress__border-track, .project-progress__border-fill { fill:none; stroke-width:5; vector-effect:non-scaling-stroke; }
+    .project-progress__border-track { stroke:#3c3d43; }
+    .project-progress__border-fill { stroke:#e51c23; stroke-linecap:round; transition:stroke-dasharray .7s ease; }
+    .project-progress__center { position:relative; width:min(100%,36rem); }
+    .project-progress__flame { position:relative; width:3.5rem; height:3.5rem; margin:0 auto 1.25rem; }
+    .project-progress__flame .lab-entry__slice { position:absolute; inset:0; display:grid; place-items:center; border-radius:.8rem; background:#d10b12; color:#fff; font-size:1.6rem; }
+    .project-progress__flame .lab-entry__slice--top { clip-path:polygon(0 0,100% 0,100% 24%,0 45%); }
+    .project-progress__flame .lab-entry__slice--middle { clip-path:polygon(0 45%,100% 24%,100% 59%,0 80%); }
+    .project-progress__flame .lab-entry__slice--bottom { clip-path:polygon(0 80%,100% 59%,100% 100%,0 100%); }
+    @media (prefers-reduced-motion:no-preference) {
+        .project-progress__flame .lab-entry__slice--top { animation:lab-entry-slice-top 3s ease-in-out infinite; }
+        .project-progress__flame .lab-entry__slice--middle { animation:lab-entry-slice-middle 3s ease-in-out infinite; }
+        .project-progress__flame .lab-entry__slice--bottom { animation:lab-entry-slice-bottom 3s ease-in-out infinite; }
+    }
+    .project-progress__eyebrow {
+        display:inline-flex;
+        align-items:center;
+        gap:.45rem;
+        border:1px solid #524127;
+        border-radius:.5rem;
+        padding:.35rem .65rem;
+        background:#342a1a;
+        color:#e9ba6a;
+        font-size:.75rem;
+        font-weight:700;
+    }
+    [data-status="AWAITING_REVIEW"] .project-progress__eyebrow,
+    [data-status="CANCELLED"] .project-progress__eyebrow {
+        background:#2a2b30;
+        border-color:#414249;
+        color:#d4d4d8;
+    }
+    [data-status="ERROR"] .project-progress__eyebrow,
+    .project-progress__error { background:#392124; border-color:#5b2c31; color:#ffadb1; }
+    .project-progress__dot { width:.4rem; height:.4rem; border-radius:50%; background:currentColor; }
+    .project-progress__title { margin:.85rem 0 0; font-size:clamp(1.25rem, 3vw, 1.75rem); font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+    .project-progress__hint, .project-progress__elapsed { color:#a1a1aa; font-size:.875rem; }
+    .project-progress__hint { margin-top:.5rem; }
+    .project-progress__percent { display:block; margin:1.5rem 0 .15rem; color:#e51c23; font-size:clamp(3.5rem,8vw,6.5rem); font-weight:800; letter-spacing:-.07em; line-height:1; font-variant-numeric:tabular-nums; }
+    .project-progress__elapsed { display:inline-flex; align-items:center; gap:.45rem; margin-top:1.3rem; }
+    .project-progress__error { margin:1.25rem auto 0; padding:.85rem 1rem; border-width:1px; border-radius:.65rem; font-size:.875rem; overflow-wrap:anywhere; }
+    .project-retry { margin-top:1.5rem; }
+    .project-retry p { margin-top:.35rem; color:#a1a1aa; font-size:.875rem; }
+    .project-retry__actions { display:flex; justify-content:center; flex-wrap:wrap; gap:.65rem; margin-top:1rem; }
+    @media (max-width:480px) {
+        .project-retry__actions > form, .project-retry__actions .media-btn { width:100%; }
+    }
+    @media (max-width:640px) { .project-progress__stage { min-height:20rem; padding:2.5rem 1.4rem; } }
+    @media (prefers-reduced-motion:reduce) { .project-progress__border-fill { transition:none; } }
     .project-reprocess-modal { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; padding:1rem; background:rgba(15,23,42,.6); }
     .project-reprocess-modal.is-open { display:flex; }
     .project-reprocess-modal__card { width:min(100%,42rem); border-radius:1.25rem; background:#fff; padding:1.35rem; box-shadow:0 26px 80px rgba(15,23,42,.32); }
@@ -180,7 +220,6 @@
     .project-submit-overlay__title { display:block; font-size:.92rem; font-weight:900; }
     .project-submit-overlay__hint { display:block; margin-top:.15rem; color:#667085; font-size:.75rem; line-height:1.35; }
     body.project-submit-busy { overflow:hidden; }
-    @keyframes project-progress-pulse { 50% { opacity:.45; transform:scale(.8); } }
     @keyframes project-submit-spin { to { transform:rotate(360deg); } }
     @keyframes project-player-expand { from { opacity:.45; transform:scale(.96); } to { opacity:1; transform:scale(1); } }
     @keyframes project-final-reveal { from { opacity:0; transform:translateY(.7rem); } to { opacity:1; transform:translateY(0); } }
@@ -229,20 +268,20 @@
         .media-trim-footer-actions .media-btn { width:100%; }
     }
 
-    /* Labareda preparation screen: scoped so other project states and the editor keep their styles. */
-    body.labareda-project-detail, .labareda-project-detail .content-wrapper { background:#101113; color:#f5f5f5; }
+    /* Labareda theme for preparation and processing. */
+    body:is(.labareda-project-detail,.labareda-project-status), :is(.labareda-project-detail,.labareda-project-status) .content-wrapper { background:#101113; color:#f5f5f5; }
     body.labareda-project-detail { height:100dvh; min-height:0; overflow:hidden; }
     .labareda-project-detail .content-wrapper { display:flex; flex-direction:column; flex:1; min-height:0; }
-    .labareda-project-detail .content-wrapper > header { background:#101113; border-color:#2c2d31 !important; }
-    .labareda-project-detail .media-header-inner { padding-top:1rem; padding-bottom:1rem; }
-    .labareda-project-detail .project-detail-header-icon { border-radius:.65rem; background:#d10b12; }
-    .labareda-project-detail .project-detail-header-title, .labareda-project-detail .project-detail-header-title:hover { color:#f5f5f5; }
-    .labareda-project-detail .project-detail-header-title__meta { color:#a1a1aa; }
-    .labareda-project-detail .project-detail-header-title__meta i { color:#d10b12; }
+    :is(.labareda-project-detail,.labareda-project-status) .content-wrapper > header { background:#101113; border-color:#2c2d31 !important; }
+    :is(.labareda-project-detail,.labareda-project-status) .media-header-inner { padding-top:1rem; padding-bottom:1rem; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-icon { border-radius:.65rem; background:#d10b12; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-title, :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-title:hover { color:#f5f5f5; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-title__meta { color:#a1a1aa; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-title__meta i { color:#d10b12; }
     .labareda-project-detail .media-shell { display:flex; flex:1; flex-direction:column; min-height:0; padding-top:0; padding-bottom:0; }
     .labareda-project-detail .project-detail-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:1rem 2px; }
     .labareda-project-detail .project-detail-footer { flex:none; padding:1rem 0; background:#101113; border-top:1px solid #2c2d31; }
-    .labareda-project-detail .media-card { background:#191a1e; border:1px solid #2c2d31; border-radius:.75rem; box-shadow:none; }
+    :is(.labareda-project-detail,.labareda-project-status) .media-card { background:#191a1e; border:1px solid #2c2d31; border-radius:.75rem; box-shadow:none; }
     .labareda-project-detail .project-media-block.is-ready { border-color:#315343; }
     .labareda-project-detail .project-media-block__header, .labareda-project-detail .project-media-block.is-ready .project-media-block__header { background:#191a1e; border-color:#2c2d31; }
     @media (max-width:640px) {
@@ -266,13 +305,13 @@
     .labareda-project-detail .project-upload-input { background:#191a1e; color:#d4d4d8; border-color:#414249; }
     .labareda-project-detail .project-upload-input::file-selector-button { background:#d10b12; }
     .labareda-project-detail .project-upload-input::file-selector-button:hover { background:#e51c23; }
-    .labareda-project-detail .project-media-action, .labareda-project-detail .media-muted, .labareda-project-detail .media-secondary { background:#202125; color:#e4e4e7; border:1px solid #414249; }
-    .labareda-project-detail .project-media-action:hover, .labareda-project-detail .media-muted:hover, .labareda-project-detail .media-secondary:hover { background:#303137; border-color:#606168; color:#fff; }
-    .labareda-project-detail .media-primary { background:#d10b12; color:#fff; }
-    .labareda-project-detail .media-primary:hover { background:#e51c23; }
-    .labareda-project-detail .project-actions-menu__list { background:#202125; border-color:#414249; box-shadow:0 12px 30px #0008; }
-    .labareda-project-detail .project-actions-menu__item { color:#e4e4e7; }
-    .labareda-project-detail .project-actions-menu__item:hover { background:#303137; color:#fff; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-media-action, :is(.labareda-project-detail,.labareda-project-status) .media-muted, :is(.labareda-project-detail,.labareda-project-status) .media-secondary { background:#202125; color:#e4e4e7; border:1px solid #414249; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-media-action:hover, :is(.labareda-project-detail,.labareda-project-status) .media-muted:hover, :is(.labareda-project-detail,.labareda-project-status) .media-secondary:hover { background:#303137; border-color:#606168; color:#fff; }
+    :is(.labareda-project-detail,.labareda-project-status) .media-primary { background:#d10b12; color:#fff; }
+    :is(.labareda-project-detail,.labareda-project-status) .media-primary:hover { background:#e51c23; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-actions-menu__list { background:#202125; border-color:#414249; box-shadow:0 12px 30px #0008; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-actions-menu__item { color:#e4e4e7; }
+    :is(.labareda-project-detail,.labareda-project-status) .project-actions-menu__item:hover { background:#303137; color:#fff; }
     .labareda-project-detail .project-uploaded-media { background:#202125 !important; border-color:#3c3d43 !important; box-shadow:none; }
     .labareda-project-detail .project-media-default { background:#2e2223; border-color:#573539; color:#f1a3a6; }
     .labareda-project-detail .media-shell :is(.text-gray-900,.text-gray-800,.text-gray-700,.text-gray-600) { color:#e4e4e7; }
@@ -286,6 +325,29 @@
     .labareda-project-detail :is([data-custom-block-edit-modal],[data-custom-block-delete-modal],[data-media-trim-modal],[data-media-preview-modal]) > section { background:#202125; color:#f5f5f5; }
     .labareda-project-detail .media-trim-stat, .labareda-project-detail .media-trim-panel { background:#191a1e; border-color:#3c3d43; }
     .labareda-project-detail .media-trim-stat strong { color:#f5f5f5; }
+    .labareda-project-status :is(.project-reprocess-modal__card,.project-submit-overlay__card,.media-loading-overlay__card) {
+        background:#202125;
+        border:1px solid #414249;
+        color:#f5f5f5;
+    }
+    .labareda-project-status :is(.project-reprocess-modal__card .text-gray-500,.project-reprocess-option small,.project-submit-overlay__hint,.media-loading-overlay__hint) { color:#a1a1aa; }
+    .labareda-project-status .project-reprocess-option { border-color:#414249; }
+    .labareda-project-status .project-reprocess-option:hover { background:#303137; border-color:#606168; }
+    .labareda-project-status .project-reprocess-option strong { color:#f5f5f5; }
+    .labareda-project-status :is(.project-reprocess-option__icon,.project-submit-overlay__spinner,.media-loading-overlay__spinner) { background:#392124; color:#ffadb1; }
+    .labareda-project-status :is(a,button,summary):focus-visible { outline:2px solid #f3777b; outline-offset:3px; }
+    .labareda-project-status header:has(~ .media-shell .project-final) { background:#101113; border-color:#2c2d31 !important; }
+    .labareda-project-status .project-final { background:#191a1e; border-color:#2c2d31; }
+    .labareda-project-status .project-final__title { color:#f5f5f5; }
+    .labareda-project-status .project-final__eyebrow { color:#81d4a0; }
+    .labareda-project-status .project-final__eyebrow i { background:#81d4a0; box-shadow:0 0 0 4px #81d4a025; }
+    .labareda-project-status :is(.project-final__description,.project-final__resources-description,.project-final__exports-description,.project-final__export-step) { color:#a1a1aa; }
+    .labareda-project-status :is(.project-final__resources-summary,.project-final__exports-summary,.project-final__export-label) { color:#f5f5f5; }
+    .labareda-project-status :is(.project-final__resources,.project-final__exports) { border-color:#3b3c42; }
+    .labareda-project-status .project-final__export { background:#202125; border-color:#414249; }
+    .labareda-project-status .project-final__export.is-error { background:#392124; border-color:#5b2c31; }
+    .labareda-project-status :is(.project-final__export-error,.project-final__export-status,.project-final__exports-summary.is-error > span:last-child) { color:#ffadb1; }
+    .labareda-project-status .project-final__export-track { background:#3b3c42; }
     @media (prefers-reduced-motion:reduce) { .labareda-project-detail *, .labareda-project-detail *::before, .labareda-project-detail *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 </style>
 {% endblock %}
@@ -351,23 +413,40 @@
     </div>
 </section>
 {% else %}
-<section class="project-progress" id="progress-card" data-status-url="{% url 'external_media_project_status' project.public_id %}" data-terminal="{% if project.status == 'AWAITING_REVIEW' or project.status == 'FINISHED' or project.status == 'ERROR' or project.status == 'CANCELLED' %}1{% else %}0{% endif %}" data-elapsed="{{ project.stage_duration_seconds|default:0 }}">
-    <div class="project-progress__summary">
-        <div class="project-progress__stage" id="progress-indicator" role="progressbar" aria-label="Progresso do processamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ project.progress }}">
-            <svg class="project-progress__border" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-                <path class="project-progress__border-track" d="M500 3 H970 Q997 3 997 30 V570 Q997 597 970 597 H30 Q3 597 3 570 V30 Q3 3 30 3 Z" />
-                <path id="progress-bar" class="project-progress__border-fill" pathLength="100" stroke-dasharray="{{ project.progress }} 100" d="M500 3 H970 Q997 3 997 30 V570 Q997 597 970 597 H30 Q3 597 3 570 V30 Q3 3 30 3 Z" />
-            </svg>
-            <div class="project-progress__center">
-                <p class="project-progress__eyebrow"><i class="project-progress__live"></i><span id="status-label">{{ project.get_status_display }}</span></p>
-                <strong class="project-progress__percent" id="progress-value">{{ project.progress }}%</strong>
-                <h2 class="project-progress__title" id="current-step">{{ project.current_step|default:"Preparando seu processamento" }}</h2>
-                <p class="project-progress__hint">{% if project.status == 'FINISHED' %}Seu vídeo já está pronto para visualizar e baixar.{% elif project.status == 'ERROR' or project.status == 'CANCELLED' %}Confira os detalhes abaixo para continuar.{% else %}Você pode continuar navegando. Atualizaremos este status automaticamente.{% endif %}</p>
-                <p class="project-progress__elapsed"><i class="far fa-clock"></i>Tempo decorrido: <span id="duration-label">{{ project.stage_duration_label|default:"Agora" }}</span></p>
-            </div>
+<section class="project-progress" id="progress-card" data-status="{{ project.status }}" data-status-url="{% url 'external_media_project_status' project.public_id %}" data-terminal="{% if project.status == 'AWAITING_REVIEW' or project.status == 'FINISHED' or project.status == 'ERROR' or project.status == 'CANCELLED' %}1{% else %}0{% endif %}" data-elapsed="{{ project.stage_duration_seconds|default:0 }}">
+    <div class="media-card project-progress__stage" id="progress-indicator" role="progressbar" aria-label="Progresso do processamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ project.progress }}">
+        <svg class="project-progress__border" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+            <path class="project-progress__border-track" d="M500 3 H970 Q997 3 997 30 V570 Q997 597 970 597 H30 Q3 597 3 570 V30 Q3 3 30 3 Z" />
+            <path id="progress-bar" class="project-progress__border-fill" pathLength="100" stroke-dasharray="{{ project.progress }} 100" d="M500 3 H970 Q997 3 997 30 V570 Q997 597 970 597 H30 Q3 597 3 570 V30 Q3 3 30 3 Z" />
+        </svg>
+        <div class="project-progress__center">
+        {% if project.status != 'ERROR' and project.status != 'CANCELLED' and project.status != 'AWAITING_REVIEW' %}
+        <div class="project-progress__flame" aria-hidden="true"><span class="lab-entry__slice lab-entry__slice--top"><i class="fas fa-fire"></i></span><span class="lab-entry__slice lab-entry__slice--middle"><i class="fas fa-fire"></i></span><span class="lab-entry__slice lab-entry__slice--bottom"><i class="fas fa-fire"></i></span></div>
+        {% endif %}
+        <p class="project-progress__eyebrow"><i class="project-progress__dot" aria-hidden="true"></i><span id="status-label">{{ project.get_status_display }}</span></p>
+        <strong class="project-progress__percent" id="progress-value" aria-hidden="true">{{ project.progress }}%</strong>
+        <h2 class="project-progress__title" id="current-step">{{ project.current_step|default:"Preparando seu processamento" }}</h2>
+        {% if project.status != 'ERROR' and project.status != 'CANCELLED' and project.status != 'AWAITING_REVIEW' %}
+        <p class="project-progress__hint">Você pode continuar navegando. Atualizaremos este status automaticamente.</p>
+        {% endif %}
+        <p class="project-progress__elapsed"><i class="far fa-clock" aria-hidden="true"></i>Tempo decorrido: <span id="duration-label">{{ project.stage_duration_label|default:"Agora" }}</span></p>
+        {% if project.error_message %}<p class="project-progress__error">{{ project.error_message }}</p>{% endif %}
+{% if project.status == 'ERROR' %}
+{% if can_retry_render or not project.is_free and not project.has_manual_sequence %}
+<section class="project-retry">
+    <p>Você pode repetir o projeto inteiro ou, quando as legendas já estiverem prontas, repetir só a renderização final.</p>
+    <div class="project-retry__actions">
+        {% if not project.is_free and not project.has_manual_sequence %}<form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}<button class="media-btn media-secondary">Reprocessar projeto</button></form>{% endif %}
+        {% if can_retry_render %}
+        <form method="post" action="{% url 'external_media_project_render' project.public_id %}">{% csrf_token %}<button class="media-btn media-primary">Tentar só a renderização</button></form>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
+{% endif %}
+
         </div>
     </div>
-    {% if project.error_message %}<p class="mt-4 p-3 rounded-xl bg-red-50 text-red-700 text-sm">{{ project.error_message }}</p>{% endif %}
 </section>
 {% endif %}
 {% endif %}
@@ -1265,19 +1344,6 @@
 </script>
 {% endif %}
 
-{% if project.status == 'ERROR' %}
-<section class="media-card p-6 text-center mb-7">
-    <i class="fas fa-rotate text-4xl mb-3" style="color:#C90905"></i>
-    <h2 class="text-xl font-black">Tentar novamente</h2>
-    <p class="text-gray-500 mb-5">Você pode repetir o projeto inteiro ou, quando as legendas já estiverem prontas, repetir só a renderização final.</p>
-    <div class="flex flex-wrap justify-center gap-3">
-        {% if not project.is_free and not project.has_manual_sequence %}<form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}<button class="media-btn media-secondary">Reprocessar projeto</button></form>{% endif %}
-        {% if can_retry_render %}
-        <form method="post" action="{% url 'external_media_project_render' project.public_id %}">{% csrf_token %}<button class="media-btn media-primary">Tentar só a renderização</button></form>
-        {% endif %}
-    </div>
-</section>
-{% endif %}
 
 {% if project.render_job and project.status == 'FINISHED' %}
 <script>
@@ -1355,7 +1421,7 @@
             document.getElementById('current-step').textContent=userFacingStep(data.current_step);
             document.getElementById('progress-value').textContent=data.progress+'%';
             const progress=Math.max(0,Math.min(100,Number(data.progress)||0));
-            document.getElementById('progress-bar').setAttribute('stroke-dasharray',`${progress} 100`);
+            document.getElementById('progress-bar').setAttribute('stroke-dasharray', `${progress} 100`);
             document.getElementById('progress-indicator').setAttribute('aria-valuenow',progress);
             if(data.elapsed_seconds!==null&&data.elapsed_seconds!==undefined)elapsedSeconds=data.elapsed_seconds;
             refreshClocks();
