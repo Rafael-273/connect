@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import re
 import uuid
+from contextlib import closing
 from datetime import timedelta
 from pathlib import PurePosixPath
 
@@ -303,7 +304,9 @@ def index_render_file(source, source_path=None):
         context = source.file.storage.open(source.file.name, 'rb')
     elif hasattr(source_path, 'storage_name'):
         from django.core.files.storage import storages
-        context = storages['external_media'].open(source_path.storage_name, 'rb')
+        upload = S3DirectUpload(storages['external_media'])
+        response = upload.client.get_object(**upload.target(source_path.storage_name))
+        context = closing(response['Body'])
     else:
         context = source_path.open('rb')
     digest = hashlib.sha256()

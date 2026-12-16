@@ -263,6 +263,9 @@ class AdminProcessingProjectView(AdminProcessingCostsView):
             'processing_seconds': (sum(x['duration'] for x in stages.values() if x['duration'] is not None) if any(x['duration'] is not None for x in stages.values()) else None),
             'queue_seconds': sum(x['queue'] for x in stages.values() if x['queue'] is not None) if any(x['queue'] is not None for x in stages.values()) else None,
             'metrics': ProcessingMetric.objects.filter(project=project).values('phase', 'measurement_scope').annotate(count=Count('id'), total=Sum('duration_ms'), cpu=Sum('cpu_seconds'), peak=Max('peak_memory_bytes'), transferred=Sum('transferred_bytes')).order_by('phase'),
+            'enhancement_metrics': ProcessingMetric.objects.filter(
+                project=project, phase='video_enhancement',
+            ).select_related('run').order_by('-created_at')[:50],
             'unpriced_count': attempts.filter(estimated_usd__isnull=True).count(),
         })
 

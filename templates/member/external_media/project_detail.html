@@ -468,7 +468,7 @@
     <div class="project-retry__actions">
         {% if not project.is_free and not project.has_manual_sequence %}<form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}<button class="media-btn media-secondary">Reprocessar projeto</button></form>{% endif %}
         {% if can_retry_render %}
-        <form method="post" action="{% url 'external_media_project_render' project.public_id %}">{% csrf_token %}<button class="media-btn media-primary">Tentar só a renderização</button></form>
+        <form method="post" action="{% url 'external_media_project_render' project.public_id %}">{% csrf_token %}<button class="media-btn media-primary">{% if project.configuration.video_enhancement_intensity %}Tentar renderizar sem IA{% else %}Tentar só a renderização{% endif %}</button></form>
         {% endif %}
     </div>
 </section>

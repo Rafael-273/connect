@@ -2323,6 +2323,8 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
             project.final_render_outdated = False
             configuration = dict(project.configuration or {})
             configuration.pop('_reopened_for_review', None)
+            from website.external_media.video_enhancement import OPTION
+            configuration.pop(OPTION, None)
             configuration.pop('broll_decisions', None)
             project.configuration = configuration
             project.save(update_fields=[
@@ -2405,7 +2407,7 @@ class ExternalMediaProjectRenderView(ExternalMediaRequiredMixin, View):
                 reconcile_project_render(project_id)
 
     @classmethod
-    def _queue(cls, project, progress, step):
+    def _queue(cls, project, progress, step, *, intensity=0):
         project.status = ExternalMediaProject.Status.PENDING
         project.progress = progress
         project.current_step = step
@@ -2414,10 +2416,18 @@ class ExternalMediaProjectRenderView(ExternalMediaRequiredMixin, View):
         project.finished_at = None
         project.stage_started_at = timezone.now()
         project.celery_task_id = ''
-        project.save(update_fields=[
-            'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at',
-            'stage_started_at', 'celery_task_id', 'update_at',
-        ])
+        from website.external_media.video_enhancement import OPTION
+
+        fields = ['status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at',
+                  'stage_started_at', 'celery_task_id', 'update_at']
+        if intensity or OPTION in (project.configuration or {}):
+            project.configuration = dict(project.configuration or {})
+            if intensity:
+                project.configuration[OPTION] = intensity
+            else:
+                project.configuration.pop(OPTION, None)
+            fields.append('configuration')
+        project.save(update_fields=fields)
         cls._enqueue(project.pk)
 
     @staticmethod
@@ -2489,6 +2499,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             use_s3=settings.USE_S3, stock_media_enabled=bool(configured()),
             audio_effects_schema=audio_effects.EDITOR_SCHEMA,
             audio_effects_presets=self.member.editor_audio_presets,
+            video_enhancement_enabled=settings.EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_ENABLED,
             person_segmentation_enabled=settings.PERSON_SEGMENTATION_ENABLED,
             person_segmentation_max_ms=settings.PERSON_SEGMENTATION_MAX_MS,
             music_tracks=list(BackgroundMusicTrack.objects.exclude(audio_file='').values('id', 'name', 'category', 'tempo')),
@@ -3784,22 +3795,32 @@ class ExternalMediaProjectPreviewApproveView(ExternalMediaRequiredMixin, Preview
 
     def post(self, request, public_id):
         try:
-            return self._approve(public_id)
-        except RenderWorkflowError as exc:
+            from website.external_media.video_enhancement import requested_intensity
+
+            payload = json.loads(request.body) if request.content_type == 'application/json' else {}
+            if not isinstance(payload, dict):
+                raise ValueError('Opções de renderização inválidas.')
+            return self._approve(public_id, intensity=requested_intensity(payload))
+        except (RenderWorkflowError, ValueError) as exc:
             return JsonResponse({'error': str(exc)}, status=400)
 
     @transaction.atomic
-    def _approve(self, public_id):
+    def _approve(self, public_id, *, intensity=0):
         project = get_object_or_404(
             ExternalMediaProject.objects.select_for_update(), public_id=public_id,
         )
         if project.status not in self.eligible_statuses:
             return JsonResponse({'error': 'Este projeto não está aguardando revisão.'}, status=409)
+        current = project.current_timeline_revision
+        if intensity and current and not current.timeline.get('clips'):
+            return JsonResponse({'error': 'Adicione um clipe de vídeo para usar o aprimoramento com IA.'}, status=400)
         try:
             revision = TimelineRevisionService.approve(project, self.member)
         except ValueError as exc:
             return JsonResponse({'error': str(exc)}, status=400)
-        ExternalMediaProjectRenderView._queue(project, 68, 'Renderização aprovada e adicionada à fila')
+        ExternalMediaProjectRenderView._queue(
+            project, 68, 'Renderização aprovada e adicionada à fila', intensity=intensity,
+        )
         return JsonResponse({
             'approved_revision': revision.revision,
             'redirect_url': reverse('external_media_project_detail', kwargs={'public_id': project.public_id}),

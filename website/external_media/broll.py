@@ -497,7 +497,7 @@ class BrollRenderService:
         self.runner = runner or FFmpegRunner()
         self.storage = storage
 
-    def mix_audio(self, project, master, output, decisions, duration_ms):
+    def mix_audio(self, project, master, output, decisions, duration_ms, *, encode=None):
         """Mix only layers explicitly unmuted by the editor."""
         choices = [item for item in decisions if item.get('enabled', True) and item.get('audio_gain', 0) > 0
                    and item.get('end_ms', 0) > item.get('start_ms', 0)]
@@ -544,6 +544,8 @@ class BrollRenderService:
         )
         command.extend(FFmpegRunner.filter_graph_args(filters, Path(output).with_suffix('.filters')))
         command.extend(['-map', '0:v:0', '-map', '[mix]', '-t', str(duration), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', str(output)])
+        if encode:
+            return encode(command)
         self.runner.run(command)
         return output
 

@@ -66,3 +66,10 @@ COPY . /usr/src/platform/
 # The model is immutable and installed once per image build.
 ADD --checksum=sha256:191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite /opt/models/selfie_segmenter.tflite
 RUN python -m pip install --no-cache-dir --timeout 30 --retries 3 ai-edge-litert==1.4.0
+
+
+# FSRCNN x2 (Apache-2.0). Reuse OpenCV DNN, with super-resolution graph support.
+ADD --checksum=sha256:366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c https://raw.githubusercontent.com/Saafke/FSRCNN_Tensorflow/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d/models/FSRCNN_x2.pb /opt/models/FSRCNN_x2.pb
+ADD --checksum=sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 https://raw.githubusercontent.com/Saafke/FSRCNN_Tensorflow/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d/LICENSE /opt/models/FSRCNN-LICENSE
+RUN python -m pip uninstall -y opencv-python-headless && \
+    python -m pip install --no-cache-dir --timeout 30 --retries 3 opencv-contrib-python-headless==4.10.0.84

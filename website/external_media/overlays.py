@@ -359,7 +359,8 @@ class OverlayRenderService:
         self.write_graphic_movie(item, compositor, fps, first, stop, path)
         return ['-i', str(path)], 0, 0, first / fps, start, end
 
-    def apply(self, video_path, output_path, overlays, width, height, workdir, *, sequence=None):
+    def apply(self, video_path, output_path, overlays, width, height, workdir, *,
+              sequence=None, encode=None, preset=None):
         from .text_composition import is_graphic, roots
         from .text_raster import GraphicFrames
 
@@ -388,9 +389,13 @@ class OverlayRenderService:
                 fps = Fraction(30)
             compositor = GraphicFrames(overlays, width, height, sequence)
         with TemporaryDirectory(prefix='overlay-', dir=workdir) as directory:
-            return self._apply(video_path, output_path, root_layers, width, height, Path(directory), compositor, fps, sequence)
+            return self._apply(
+                video_path, output_path, root_layers, width, height, Path(directory), compositor, fps, sequence,
+                encode=encode, preset=preset,
+            )
 
-    def _apply(self, video_path, output_path, overlays, width, height, workdir, compositor, fps, sequence):
+    def _apply(self, video_path, output_path, overlays, width, height, workdir, compositor, fps, sequence, *,
+               encode=None, preset=None):
         from .text_composition import is_graphic
 
         command = [settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path)]
@@ -460,9 +465,18 @@ class OverlayRenderService:
             filters.append(f"{previous}{prepared}overlay=x='{x_expr}':y='{y_expr}':shortest=1:enable='between(t,{start},{end})'{output}")
             previous = output
         command.extend(FFmpegRunner.filter_graph_args(filters, Path(output_path).with_suffix('.filters')))
-        command.extend(['-map', previous, '-map', '0:a?', '-c:v', 'libx264'])
-        if settings.EXTERNAL_MEDIA_RENDER_PRESET:
+        codec = preset.video_codec if preset else 'libx264'
+        command.extend(['-map', previous, '-map', '0:a?', '-c:v', codec])
+        if codec == 'libx264' and settings.EXTERNAL_MEDIA_RENDER_PRESET:
             command.extend(['-preset', settings.EXTERNAL_MEDIA_RENDER_PRESET])
-        command.extend(['-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-shortest', str(output_path)])
+        command.extend([
+            '-crf', str(preset.video_crf) if preset else '20', '-pix_fmt', 'yuv420p',
+            '-c:a', 'copy', '-shortest',
+        ])
+        if preset:
+            command.extend(map(str, preset.extra_ffmpeg_args))
+        command.append(str(output_path))
+        if encode:
+            return encode(command)
         self.runner.run(command)
         return output_path

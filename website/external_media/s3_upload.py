@@ -1,4 +1,5 @@
 """Bounded direct-to-S3 uploads. File bytes never pass through Django."""
+import logging
 import math
 import time
 import uuid
@@ -8,6 +9,7 @@ MIB = 1024 * 1024
 MULTIPART_THRESHOLD = 100 * MIB
 PART_SIZE = 64 * MIB
 SESSION_SECONDS = 24 * 3600
+logger = logging.getLogger(__name__)
 
 
 class UploadError(ValueError):
@@ -120,3 +122,83 @@ class S3DirectUpload:
         except Exception as error:
             if getattr(error, 'response', {}).get('Error', {}).get('Code') != 'NoSuchUpload':
                 raise
+
+
+class S3MultipartUploadWriter:
+    """Write a non-seekable output to S3 with one bounded multipart buffer."""
+
+    PART_SIZE = 8 * 1024 * 1024  # S3 requires every non-final part to be >= 5 MiB.
+
+    def __init__(self, storage, name, *, content_type='application/zip'):
+        self.name = str(name).lstrip('/')
+        upload = S3DirectUpload(storage)
+        self.target = upload.target(self.name)
+        self.client = upload.client
+        response = self.client.create_multipart_upload(
+            **self.target, ContentType=content_type,
+        )
+        self.upload_id = response['UploadId']
+        self.parts = []
+        self.buffer = bytearray()
+        self.position = 0
+        self.closed = False
+
+    def writable(self):
+        return True
+
+    def seekable(self):
+        return False
+
+    def tell(self):
+        return self.position
+
+    def flush(self):
+        return None
+
+    def write(self, data):
+        if self.closed:
+            raise ValueError('I/O operation on closed multipart upload.')
+        data = bytes(data)
+        self.buffer.extend(data)
+        self.position += len(data)
+        while len(self.buffer) >= self.PART_SIZE:
+            self._upload_part(bytes(self.buffer[:self.PART_SIZE]))
+            del self.buffer[:self.PART_SIZE]
+        return len(data)
+
+    def _upload_part(self, data):
+        number = len(self.parts) + 1
+        response = self.client.upload_part(
+            **self.target, UploadId=self.upload_id,
+            PartNumber=number, Body=data,
+        )
+        self.parts.append({'PartNumber': number, 'ETag': response['ETag']})
+
+    def complete(self):
+        if self.closed:
+            return self.name
+        try:
+            if self.buffer:
+                self._upload_part(bytes(self.buffer))
+                self.buffer.clear()
+            self.client.complete_multipart_upload(
+                **self.target, UploadId=self.upload_id,
+                MultipartUpload={'Parts': self.parts},
+            )
+            self.closed = True
+            return self.name
+        except Exception:
+            self.abort()
+            raise
+
+    def abort(self):
+        if self.closed:
+            return
+        try:
+            self.client.abort_multipart_upload(
+                **self.target, UploadId=self.upload_id,
+            )
+        except Exception:
+            logger.exception('s3_multipart_abort_failed name=%s', self.name)
+        finally:
+            self.closed = True

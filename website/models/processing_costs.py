@@ -154,6 +154,7 @@ class ProcessingMetric(models.Model):
     peak_memory_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     transferred_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     measurement_scope = models.CharField(max_length=32, default='wall')
+    details = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=16, default='ok')
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import bisect
 import inspect
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -131,35 +131,57 @@ def hard_delete_track_cues(track):
         cue.delete(force_policy=HARD_DELETE)
 
 
-def replace_file_safely(instance, field_name, source_path, filename, update_fields=()):
+def copy_s3_video(source_name, storage, destination_name):
+    from .s3_upload import S3DirectUpload
+    from boto3.s3.transfer import TransferConfig
+
+    source = S3DirectUpload(storages['external_media'])
+    target = S3DirectUpload(storage)
+    target.client.copy(
+        source.target(source_name), **target.target(destination_name),
+        Config=TransferConfig(max_concurrency=2), ExtraArgs={'ContentType': 'video/mp4'},
+    )
+
+
+def replace_file_safely(instance, field_name, source_path, filename, update_fields=(), *, server_side=False):
     """Persist a versioned replacement before deleting the previous storage object."""
     field = getattr(instance, field_name)
     old_name = field.name
     storage = field.storage
     generated = Path(field.field.generate_filename(instance, filename))
     versioned = generated.with_name(f'{generated.stem}-{uuid.uuid4().hex[:12]}{generated.suffix}')
-    # A no-op audio stage may deliberately return the S3-backed source instead
-    # of writing a redundant local FFmpeg copy.  Stream that object directly
-    # into the destination storage rather than treating its signed URL as a
-    # filesystem path.
-    if isinstance(source_path, RemoteMediaSource):
-        source_context = storages['external_media'].open(source_path.storage_name, 'rb')
+    if server_side and isinstance(source_path, RemoteMediaSource):
+        new_name = str(versioned)
+        copy_s3_video(source_path.storage_name, storage, new_name)
     else:
-        source_context = Path(source_path).open('rb')
-    with source_context as source:
-        new_name = storage.save(str(versioned), File(source))
+        # A no-op audio stage may deliberately return the S3-backed source instead
+        # of writing a redundant local FFmpeg copy.  Stream that object directly
+        # into the destination storage rather than treating its signed URL as a
+        # filesystem path.
+        if isinstance(source_path, RemoteMediaSource):
+            source_context = storages['external_media'].open(source_path.storage_name, 'rb')
+        else:
+            source_context = Path(source_path).open('rb')
+        with source_context as source:
+            new_name = storage.save(str(versioned), File(source))
     setattr(instance, field_name, new_name)
     fields = list(dict.fromkeys([field_name, *update_fields]))
     try:
-        instance.save(update_fields=fields or None)
+        instance.save(update_fields=fields if instance.pk else None)
     except Exception:
         storage.delete(new_name)
         setattr(instance, field_name, old_name)
         raise
     if old_name and old_name != new_name:
         from website.services.content_deliveries import is_retained_file
-        if not is_retained_file(old_name):
-            storage.delete(old_name)
+        def delete_replaced_file():
+            if not is_retained_file(old_name):
+                storage.delete(old_name)
+
+        if server_side:
+            transaction.on_commit(delete_replaced_file, robust=True)
+        else:
+            delete_replaced_file()
     return new_name
 
 
@@ -1393,6 +1415,7 @@ class RenderService:
         workdir,
         source_language='pt',
         translated_style=None,
+        *, stream_target=None,
     ):
         metadata = self.probe_video(video_path)
         width, height = self.ass_play_res(preset, metadata)
@@ -1430,6 +1453,11 @@ class RenderService:
         ])
         command.extend(str(arg) for arg in preset.extra_ffmpeg_args)
         command.append(str(output_path))
+
+        if stream_target:
+            from .video_stream_output import encode_mp4
+            storage, name = stream_target
+            return encode_mp4(command, storage=storage, name=name)
         try:
             self.runner.run(command)
         except ExternalMediaError:
@@ -1557,22 +1585,45 @@ class StorageService:
             if not retain_temporary:
                 self.delete_temporary(temporary_name)
 
+    @contextmanager
+    def streamed_video(self, namespace, render):
+        """Register the completed private upload for cleanup even when validation fails."""
+        storage = storages['external_media']
+        name = f'external_media/tmp/{namespace}/{uuid.uuid4().hex}.mp4'
+        size = render(storage, name)
+        try:
+            reference = StoredMediaFile(storage=storage, name=name, size=size)
+            yield self.input(reference).get_ffmpeg_input()
+        finally:
+            self.delete_temporary(name)
+
     @transaction.atomic
     def save_asset(self, job, kind, language, source_path, filename):
         asset = MediaAsset.objects.select_for_update().filter(job=job, kind=kind, language=language).first()
         if not asset:
             asset = MediaAsset(job=job, kind=kind, language=language)
         asset.content_file = None
-        asset.file_size = source_path.stat().st_size
-        if asset.pk:
+        if isinstance(source_path, RemoteMediaSource):
+            asset.file_size = source_path.size_bytes or asset.file.storage.size(source_path.storage_name)
+            replace_file_safely(
+                asset, 'file', source_path, filename, ('file_size', 'content_file', 'update_at'), server_side=True,
+            )
+        elif asset.pk:
+            asset.file_size = source_path.stat().st_size
             replace_file_safely(asset, 'file', source_path, filename, ('file_size', 'update_at'))
         else:
+            asset.file_size = source_path.stat().st_size
             with source_path.open('rb') as source:
                 asset.file.save(filename, File(source), save=False)
             asset.save()
         if kind == MediaAsset.Kind.VIDEO:
             from website.services.content_deliveries import index_render_file
-            index_render_file(asset, source_path)
+            try:
+                index_render_file(asset, source_path)
+            except Exception:
+                if isinstance(source_path, RemoteMediaSource):
+                    asset.file.storage.delete(asset.file.name)
+                raise
         return asset
 
     @transaction.atomic
@@ -3303,7 +3354,11 @@ class ExternalMediaProjectPipeline:
             raise ExternalMediaError(
                 'A revisão atual difere da revisão aprovada. Aprove novamente antes de renderizar.'
             )
+        from .video_enhancement import OPTION
+        intensity = (project.configuration or {}).get(OPTION, 0)
         try:
+            if intensity and not settings.EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_ENABLED:
+                raise ExternalMediaError('O aprimoramento com IA está indisponível. Você pode tentar sem IA.')
             # Automatic pipelines enter rendering directly, while approved or
             # retried renders already started their clock when queued.
             if project.current_step not in {
@@ -3335,7 +3390,7 @@ class ExternalMediaProjectPipeline:
                     protected_ranges, subtitle_report.metrics.get('protected_subtitle_overlaps'),
                 )
             subtitle_report.require_ok()
-            if project.approved_timeline_revision_id or (project.configuration or {}).get('proxy_pipeline'):
+            if intensity or project.approved_timeline_revision_id or (project.configuration or {}).get('proxy_pipeline'):
                 with JobWorkspace(
                     project.public_id,
                     'project-final',
@@ -3345,11 +3400,21 @@ class ExternalMediaProjectPipeline:
                     ),
                 ) as workspace:
                     with timed_step('prepare_final_master', project=project.public_id):
-                        self._prepare_final_master(project, workspace.path)
+                        if intensity:
+                            with ExitStack() as enhancement_workspace:
+                                self._prepare_final_master(
+                                    project, workspace.path, intensity=intensity, enhancement_workspace=enhancement_workspace,
+                                    has_caption_video=bool(visible_tracks),
+                                )
+                        else:
+                            self._prepare_final_master(project, workspace.path)
             self._update(project, ExternalMediaProject.Status.PROCESSING, 91, 'Finalizando seu vídeo')
             if visible_tracks:
                 with timed_step('render_outputs', project=project.public_id):
-                    ExternalMediaPipeline().render_outputs(project.render_job_id, revision=revision)
+                    stream_options = {'stream_video': True, 'project_progress': lambda label: self._update(
+                        project, ExternalMediaProject.Status.PROCESSING, 96, label,
+                    )} if intensity and settings.USE_S3 else {}
+                    ExternalMediaPipeline().render_outputs(project.render_job_id, revision=revision, **stream_options)
             else:
                 with JobWorkspace(
                     project.public_id,
@@ -3362,12 +3427,17 @@ class ExternalMediaProjectPipeline:
                     ) else {}
                     self.quality.validate_media(source, deep_audio=True, **silent_mix).require_ok()
                     ExternalMediaPipeline._remove_stale_video_assets(project.render_job, project.render_job.original_language)
-                    self.storage.save_asset_from_field(
-                        project.render_job, MediaAsset.Kind.VIDEO,
-                        project.render_job.original_language,
-                        project.render_job.original_video,
-                        'video_final.mp4',
-                    )
+                    if intensity and isinstance(source, RemoteMediaSource):
+                        self._update(project, ExternalMediaProject.Status.PROCESSING, 97, 'Enviando vídeo ao armazenamento')
+                        self.storage.save_asset(
+                            project.render_job, MediaAsset.Kind.VIDEO, project.render_job.original_language,
+                            source, 'video_final.mp4',
+                        )
+                    else:
+                        self.storage.save_asset_from_field(
+                            project.render_job, MediaAsset.Kind.VIDEO, project.render_job.original_language,
+                            project.render_job.original_video, 'video_final.mp4',
+                        )
                     ExternalMediaPipeline().create_dashboard_thumbnail(
                         project.render_job,
                         source,
@@ -3766,7 +3836,9 @@ class ExternalMediaProjectPipeline:
             )
         return assembled, music_path, source_intervals, preflight_report
 
-    def _prepare_final_master(self, project, workdir):
+    def _prepare_final_master(
+        self, project, workdir, *, intensity=0, enhancement_workspace=None, has_caption_video=False,
+    ):
         revision = project.approved_timeline_revision or project.current_timeline_revision
         from .person_composition import require_masks_for_export
         cutout_masks = require_masks_for_export(project, revision)
@@ -3974,6 +4046,18 @@ class ExternalMediaProjectPipeline:
                         items, canvas_width, canvas_height, duration_ms=expected_duration_ms,
                     ))
 
+        def stream_visual_output(command):
+            from .video_stream_output import encode_mp4
+
+            self._update(project, ExternalMediaProject.Status.PROCESSING, 89, 'Codificando vídeo final')
+            return enhancement_workspace.enter_context(self.storage.streamed_video(
+                f'project-{project.public_id}-composition', lambda storage, name: encode_mp4(
+                    command, storage=storage, name=name, finish_upload=lambda: self._update(
+                        project, ExternalMediaProject.Status.PROCESSING, 89, 'Enviando vídeo ao armazenamento',
+                    ),
+                ),
+            ))
+
         def compose_overlays(path, items, suffix=""):
             if not items:
                 return path
@@ -3983,12 +4067,18 @@ class ExternalMediaProjectPipeline:
             metadata = RenderService(self.assembly.runner).probe_video(path)
             canvas_width = version.preset.width or metadata.width or 1920
             canvas_height = version.preset.height or metadata.height or 1080
+            output_options = {}
+            if intensity and settings.USE_S3:
+                output_options['encode'] = stream_visual_output
+            if intensity and not suffix and not has_caption_video:
+                output_options['preset'] = version.preset
             with timed_step('render_timeline_overlays', count=len(items)):
                 return apply_visual_pass(path, f'project-{project.public_id}-overlays', lambda input_path:
                     OverlayRenderService(self.assembly.runner).apply(
                         input_path, workdir / f'project_master_overlays{suffix}.mp4',
                         items, canvas_width, canvas_height, workdir,
                         sequence=(revision.timeline or {}).get('sequence') if revision else None,
+                        **output_options,
                     ))
 
         def compose_depth(original, composition, rear_brolls, rear_overlays):
@@ -4024,6 +4114,36 @@ class ExternalMediaProjectPipeline:
                     for name in temp_names:
                         self.storage.delete_temporary(name)
 
+        def enhance_content(path, *, final_encode=False):
+            from .video_enhancement import enhance_video
+
+            destination = workdir / 'project_master_enhanced.mp4'
+
+            def progress(label, fraction):
+                self._update(project, ExternalMediaProject.Status.PROCESSING, 88 + int(fraction), label)
+
+            def render(processing_input, storage=None, name=None):
+                return enhance_video(
+                    self.assembly.runner, processing_input, destination, intensity, expected_duration_ms, progress,
+                    storage=storage, name=name, preset=version.preset if final_encode else None,
+                    protected_ranges=self._protected_ranges_ms(project, combined_plan),
+                )
+
+            if not settings.USE_S3:
+                render(path)
+                return destination
+            namespace = f'project-{project.public_id}-enhancement'
+            for name in getattr(path, 'retained_temporary_names', ()):
+                enhancement_workspace.callback(self.storage.delete_temporary, name)
+            with self.storage.staged_processing_input(path, namespace) as processing_input:
+                result = enhancement_workspace.enter_context(self.storage.streamed_video(
+                    namespace, lambda storage, name: render(processing_input, storage, name),
+                ))
+            return result
+
+        # Depth needs the clean foreground before adding any rear graphics.
+        if intensity and cutout_masks:
+            final_path = enhance_content(final_path)
         if cutout_masks:
             from .person_composition import placements, restore_foreground, split_depth
             timeline = revision.timeline
@@ -4034,12 +4154,19 @@ class ExternalMediaProjectPipeline:
                 rear_overlays, overlays = split_depth(timeline, 'overlay', overlays)
                 if rear_brolls or rear_overlays:
                     final_path = compose_depth(final_path, composition, rear_brolls, rear_overlays)
-        final_path = compose_overlays(compose_brolls(final_path, brolls), overlays)
+        final_path = compose_brolls(final_path, brolls)
+        if intensity and not cutout_masks:
+            final_path = enhance_content(
+                final_path, final_encode=not overlays and not has_caption_video,
+            )
+        final_path = compose_overlays(final_path, overlays)
         all_brolls = list((revision.timeline if revision else {}).get('brolls') or [])
         if any(item.get('enabled', True) and item.get('audio_gain', 0) > 0 for item in all_brolls):
+            output_options = {'encode': stream_visual_output} if intensity and settings.USE_S3 else {}
             final_path = apply_visual_pass(final_path, f'project-{project.public_id}-broll-audio', lambda input_path:
                 BrollRenderService(self.assembly.runner, self.storage).mix_audio(
-                    project, input_path, workdir / 'project_master_broll_audio.mp4', all_brolls, expected_duration_ms,
+                    project, input_path, workdir / 'project_master_broll_audio.mp4',
+                    all_brolls, expected_duration_ms, **output_options,
                 ))
         silent_mix = {'allow_silence': True} if (
             getattr(project, 'is_free', False) or (revision and 'source_audio_clips' in revision.timeline)
@@ -4085,8 +4212,9 @@ class ExternalMediaProjectPipeline:
             self._persist_canonical_state(project, job.pk, self._source_manifest)
         retained_temporary_names = getattr(final_path, 'retained_temporary_names', ())
         try:
+            replacement_options = {'server_side': True} if intensity and settings.USE_S3 else {}
             replace_file_safely(
-                job, 'original_video', final_path, 'project_source.mp4', ('update_at',),
+                job, 'original_video', final_path, 'project_source.mp4', ('update_at',), **replacement_options,
             )
         finally:
             for temporary_name in retained_temporary_names:
@@ -4968,7 +5096,7 @@ class ExternalMediaPipeline:
         self.prepare_subtitle_tracks(job_id)
         self.render_outputs(job_id)
 
-    def render_outputs(self, job_id, revision=None):
+    def render_outputs(self, job_id, revision=None, *, stream_video=False, project_progress=None):
         job = self._get_job(job_id)
         try:
             if not job.processing_project_id:
@@ -5005,49 +5133,74 @@ class ExternalMediaPipeline:
                     self.subtitles.write_vtt(track, vtt_path, style)
                     self.storage.save_asset(job, MediaAsset.Kind.SRT, track.language, srt_path, srt_path.name)
                     self.storage.save_asset(job, MediaAsset.Kind.VTT, track.language, vtt_path, vtt_path.name)
+
+                def save_streamed_video(selected, output, language, style, translated=None):
+                    project_progress('Codificando vídeo final')
+                    with self.storage.streamed_video(
+                        f'job-{job.public_id}-subtitle',
+                        lambda storage, name: self.renderer.render_tracks(
+                            video_path, selected, output, job.preset, style, workdir,
+                            job.original_language, translated, stream_target=(storage, name),
+                        ),
+                    ) as result:
+                        self.quality.validate_media(result, expected_duration_ms=source_duration_ms).require_ok()
+                        project_progress('Enviando vídeo ao armazenamento')
+                        self.storage.save_asset(job, MediaAsset.Kind.VIDEO, language, result, output.name)
+                        if len(tracks) == 1 or len(selected) > 1:
+                            self._remove_stale_video_assets(job, keep_language=language)
+
                 if self._should_render_dual_subtitle_video(job, tracks):
                     languages = '_'.join(track.language for track in tracks[:2])
                     video_output = workdir / f'video_{languages}.mp4'
                     with timed_step('render_dual_subtitle_video', languages=languages):
-                        self.renderer.render_tracks(
-                            video_path, tracks[:2], video_output, job.preset,
-                            source_style,
-                            workdir,
-                            job.original_language,
-                            translated_style,
-                        )
-                    output_report = self.quality.validate_media(
-                        video_output, expected_duration_ms=source_duration_ms,
-                    )
-                    output_report.require_ok()
-                    self._remove_stale_video_assets(job, keep_language=job.original_language)
-                    self.storage.save_asset(
-                        job, MediaAsset.Kind.VIDEO, job.original_language, video_output, video_output.name,
-                    )
-                    video_output.unlink(missing_ok=True)
+                        if stream_video:
+                            save_streamed_video(tracks[:2], video_output, job.original_language, source_style, translated_style)
+                        else:
+                            self.renderer.render_tracks(
+                                video_path, tracks[:2], video_output, job.preset,
+                                source_style,
+                                workdir,
+                                job.original_language,
+                                translated_style,
+                            )
+                            output_report = self.quality.validate_media(
+                                video_output, expected_duration_ms=source_duration_ms,
+                            )
+                            output_report.require_ok()
+                            self._remove_stale_video_assets(job, keep_language=job.original_language)
+                            self.storage.save_asset(
+                                job, MediaAsset.Kind.VIDEO, job.original_language, video_output, video_output.name,
+                            )
+                            video_output.unlink(missing_ok=True)
                     self._update(job, ExternalMediaJob.Status.RENDERING, 99, 'Vídeo bilingue concluído')
                 else:
-                    if revision and len(tracks) == 1:
+                    if revision and len(tracks) == 1 and not stream_video:
                         self._remove_stale_video_assets(job, tracks[0].language)
                     for index, track in enumerate(tracks):
                         video_output = workdir / f'video_{track.language}.mp4'
                         with timed_step('render_language_video', language=track.language):
-                            self.renderer.render(
-                                video_path,
-                                track,
-                                video_output,
-                                job.preset,
-                                source_style if track.language == job.original_language else translated_style,
-                                workdir,
-                            )
-                        output_report = self.quality.validate_media(
-                            video_output, expected_duration_ms=source_duration_ms,
-                        )
-                        output_report.require_ok()
-                        self.storage.save_asset(
-                            job, MediaAsset.Kind.VIDEO, track.language, video_output, video_output.name,
-                        )
-                        video_output.unlink(missing_ok=True)
+                            if stream_video:
+                                save_streamed_video(
+                                    [track], video_output, track.language,
+                                    source_style if track.language == job.original_language else translated_style,
+                                )
+                            else:
+                                self.renderer.render(
+                                    video_path,
+                                    track,
+                                    video_output,
+                                    job.preset,
+                                    source_style if track.language == job.original_language else translated_style,
+                                    workdir,
+                                )
+                                output_report = self.quality.validate_media(
+                                    video_output, expected_duration_ms=source_duration_ms,
+                                )
+                                output_report.require_ok()
+                                self.storage.save_asset(
+                                    job, MediaAsset.Kind.VIDEO, track.language, video_output, video_output.name,
+                                )
+                                video_output.unlink(missing_ok=True)
                         self._update(
                             job,
                             ExternalMediaJob.Status.RENDERING,

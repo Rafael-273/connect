@@ -350,6 +350,25 @@ class FreeProjectTests(ExternalMediaFixtureMixin, TestCase):
                              'Escolha um idioma diferente do áudio para a tradução.')
 
     def test_ffmpeg_keeps_approved_order_cuts_broll_captions_and_audio(self):
+        self._assert_final_video_preserves_edits({})
+
+    @override_settings(EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_ENABLED=True)
+    def test_ffmpeg_keeps_approved_composition_with_enhancement(self):
+        from website.external_media.video_enhancement import OPTION
+
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model.pb'
+            model.touch()
+            with (
+                override_settings(EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_MODEL=str(model)),
+                patch('website.external_media.video_enhancement.LumaEnhancer') as enhancer,
+            ):
+                enhancer.return_value.apply.side_effect = lambda frame: frame
+                self._assert_final_video_preserves_edits({OPTION: 30})
+        self.assertEqual(enhancer.call_args.args[3], 30)
+        self.assertEqual(enhancer.return_value.apply.call_count, 90)
+
+    def _assert_final_video_preserves_edits(self, render_options):
         if not shutil.which(settings.FFMPEG_BINARY) or not shutil.which(settings.FFPROBE_BINARY):
             self.skipTest('FFmpeg e FFprobe são necessários para validar os quadros exportados.')
         self.open_project(captions=True)
@@ -401,7 +420,7 @@ class FreeProjectTests(ExternalMediaFixtureMixin, TestCase):
             ]})
             self.assertEqual(response.status_code, 200, response.content)
             with patch('website.views.external_media.ExternalMediaProjectRenderView._enqueue'):
-                approved = self.edit('approve', {})
+                approved = self.edit('approve', render_options)
             self.assertEqual(approved.status_code, 200, approved.content)
             ExternalMediaProjectPipeline().render(self.project.pk)
 

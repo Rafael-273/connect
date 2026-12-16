@@ -35,7 +35,7 @@
     </div>
 </div>
 </div>
-<button type="button" class="media-btn media-primary" id="approve-preview"><i class="fas fa-check"></i><span class="editor-approve-desktop hidden sm:inline">Aprovar edição</span><span class="editor-approve-desktop sm:hidden">Aprovar</span><span class="editor-approve-mobile">Exportar</span></button>
+<button type="button" class="media-btn media-primary" id="approve-preview"><i class="fas fa-check"></i><span class="editor-approve-desktop hidden sm:inline">Exportar</span><span class="editor-approve-desktop sm:hidden">Exportar</span><span class="editor-approve-mobile">Exportar</span></button>
 {% endblock %}
 
 {% block head %}
@@ -54,9 +54,37 @@
     #delete-broll-modal .delete-broll-actions{display:flex;gap:.65rem;margin-top:1.5rem}
     #delete-broll-modal .delete-broll-actions .media-btn{flex:1;min-height:2.8rem;white-space:nowrap}
     @media(max-width:600px){#delete-broll-modal .delete-broll-actions{flex-direction:column}}
-    #approve-modal .preview-modal__card{width:min(100%,34rem)}
-    #approve-modal .approve-actions{display:flex;gap:.65rem;margin-top:1.5rem}
-    #approve-modal .approve-actions .media-btn{flex:1;min-height:2.8rem;padding:.55rem .9rem;font-size:.9rem;line-height:1.2;white-space:nowrap}
+    #approve-modal .preview-modal__card{width:min(100%,32rem);max-height:calc(100dvh - 2rem);overflow-y:auto;padding:1.6rem;background:#15161a;color:#f4f4f5;border:1px solid #34363d;border-radius:1.2rem;box-shadow:0 28px 90px rgba(0,0,0,.55)}
+    #approve-modal .approve-heading{display:flex;align-items:center;gap:.85rem}
+    #approve-modal .approve-icon{display:grid;place-items:center;flex:none;width:2.75rem;height:2.75rem;border-radius:.85rem;background:#c90905;color:white}
+    #approve-modal .approve-heading h2{margin:0;font-size:1.2rem;font-weight:750;letter-spacing:-.025em}
+    #approve-modal .approve-description{margin:.85rem 0 0;color:#a4a8b3;font-size:.84rem;line-height:1.5}
+    #export-enhancement{margin-top:1.25rem;padding:1rem;border:1px solid #383b43;border-radius:.9rem;background:#1d1f24}
+    #export-enhancement:has(#export-enhancement-enabled:checked){border-color:#70403f}
+    #export-enhancement .enhancement-header{display:flex;align-items:flex-start;gap:.8rem;cursor:pointer}
+    #export-enhancement .enhancement-icon{display:grid;place-items:center;flex:none;width:2.25rem;height:2.25rem;border-radius:.7rem;background:#3a2528;color:#f07d78;font-size:.85rem}
+    #export-enhancement .enhancement-copy{flex:1;min-width:0}
+    #export-enhancement .enhancement-title{display:block;color:#f3f3f4;font-size:.88rem;font-weight:700;line-height:1.35}
+    #export-enhancement-description{margin:.25rem 0 0;color:#a6a9b3;font-size:.75rem;line-height:1.45}
+    #export-enhancement-enabled{appearance:none;flex:none;position:relative;width:2.5rem;height:1.4rem;margin:.15rem 0 0;border:1px solid #5b5e67;border-radius:999px;background:#41434b;cursor:pointer;transition:background .15s,border-color .15s}
+    #export-enhancement-enabled::before{content:'';position:absolute;top:2px;left:2px;width:1rem;height:1rem;border-radius:50%;background:#e8e8ea;transition:transform .15s}
+    #export-enhancement-enabled:checked{background:#d41a16;border-color:#d41a16}
+    #export-enhancement-enabled:checked::before{transform:translateX(1.05rem);background:#fff}
+    #export-enhancement-options{margin-top:1rem;padding-top:1rem;border-top:1px solid #393b42}
+    #export-enhancement-options[hidden]{display:none}
+    #export-enhancement .enhancement-label{display:block;color:#c9cbd1;font-size:.75rem;font-weight:650}
+    #export-enhancement-preset{display:block;width:100%;min-height:2.65rem;margin-top:.45rem;padding:.55rem .75rem;border:1px solid #484b54;border-radius:.55rem;background:#25272d;color:#f5f5f6;font-size:.82rem;color-scheme:dark}
+    #export-enhancement .intensity-heading{display:flex;align-items:center;justify-content:space-between;margin-top:1rem}
+    #export-enhancement-value{color:#ffaaa4;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums}
+    #export-enhancement-intensity{display:block;width:100%;height:1.6rem;margin:.35rem 0 0;accent-color:#e23a33;cursor:pointer}
+    #export-enhancement .enhancement-scale{display:flex;justify-content:space-between;color:#858994;font-size:.68rem}
+    #export-enhancement .enhancement-note{display:flex;align-items:flex-start;gap:.5rem;margin:.9rem 0 0;color:#a6a9b3;font-size:.72rem;line-height:1.45}
+    #export-enhancement .enhancement-note i{margin-top:.12rem;color:#d5a572}
+    #export-enhancement :is(input,select):focus-visible,#approve-modal button:focus-visible{outline:2px solid #f37a74;outline-offset:3px}
+    #approve-modal .approve-actions{display:flex;gap:.65rem;margin-top:1.3rem}
+    #approve-modal .approve-actions .media-btn{flex:1;min-height:2.8rem;padding:.55rem .9rem;font-size:.82rem;line-height:1.2;white-space:nowrap}
+    #approve-modal .approve-actions .media-muted{background:#292b31;color:#e1e2e6;border:1px solid #484b54}
+    #approve-modal .approve-actions .media-muted:hover{background:#34363e}
     #reprocess-modal .preview-modal__card{position:relative}
     #reprocess-modal .reprocess-close{position:absolute;top:1rem;right:1rem;display:grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:.65rem;color:#aab4c3;font-size:1.25rem}
     #reprocess-modal .reprocess-close:hover{background:#252d3a;color:#fff}
@@ -758,7 +786,41 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 </div>
 
 <div class="preview-modal" id="approve-modal" role="dialog" aria-modal="true" aria-labelledby="approve-title">
-    <div class="preview-modal__card"><span class="w-11 h-11 rounded-xl grid place-items-center text-white" style="background:#C90905"><i class="fas fa-check"></i></span><h2 class="text-xl font-black mt-4" id="approve-title">Aprovar esta edição?</h2><p class="text-sm text-gray-500 mt-2">A versão atual será usada como base para a renderização final em qualidade máxima.</p><div class="approve-actions"><button class="media-btn media-muted" id="cancel-approve">Continuar revisando</button><button class="media-btn media-primary" id="confirm-approve">Aprovar e renderizar</button></div></div>
+    <div class="preview-modal__card">
+        <div class="approve-heading">
+            <span class="approve-icon" aria-hidden="true"><i class="fas fa-check"></i></span>
+            <h2 id="approve-title">Aprovar esta edição?</h2>
+        </div>
+        <p class="approve-description">A versão atual será usada como base para a renderização final em qualidade máxima.</p>
+        {% if video_enhancement_enabled %}
+        <div id="export-enhancement">
+            <label class="enhancement-header" for="export-enhancement-enabled">
+                <span class="enhancement-icon" aria-hidden="true"><i class="fas fa-wand-magic-sparkles"></i></span>
+                <span class="enhancement-copy">
+                    <span class="enhancement-title">Melhorar qualidade com IA</span>
+                    <span id="export-enhancement-description">Aprimora a nitidez e reduz imperfeições, preservando as características naturais do vídeo.</span>
+                </span>
+                <input type="checkbox" id="export-enhancement-enabled" role="switch" aria-describedby="export-enhancement-description" aria-controls="export-enhancement-options">
+            </label>
+            <div id="export-enhancement-options" hidden>
+                <label class="enhancement-label" for="export-enhancement-preset">Predefinição</label>
+                <select id="export-enhancement-preset">
+                    <option value="15">Suave (15%)</option>
+                    <option value="30" selected>Natural (30%)</option>
+                    <option value="50">Moderado (50%)</option>
+                    <option value="custom">Personalizado</option>
+                </select>
+                <div class="intensity-heading">
+                    <label class="enhancement-label" for="export-enhancement-intensity">Intensidade</label>
+                    <output id="export-enhancement-value" for="export-enhancement-intensity">30%</output>
+                </div>
+                <input type="range" id="export-enhancement-intensity" min="0" max="100" step="1" value="30" aria-valuetext="30%">
+                <div class="enhancement-scale" aria-hidden="true"><span>0%</span><span>100%</span></div>
+                <p class="enhancement-note"><i class="far fa-clock" aria-hidden="true"></i><span>O aprimoramento com IA pode aumentar significativamente o tempo de renderização.</span></p>
+            </div>
+        </div>
+        {% endif %}
+        <div class="approve-actions"><button class="media-btn media-muted" id="cancel-approve">Continuar revisando</button><button class="media-btn media-primary" id="confirm-approve">Aprovar e renderizar</button></div></div>
 </div>
 <div class="preview-modal" id="subtitle-edit-modal" role="dialog" aria-modal="true" aria-labelledby="subtitle-edit-title">
     <div class="preview-modal__card"><div class="flex items-start justify-between gap-4"><div><span class="preview-pill" id="subtitle-edit-language"></span><h2 class="text-xl font-black mt-3" id="subtitle-edit-title">Editar legenda</h2><p class="text-sm text-gray-500 mt-1" id="subtitle-edit-time"></p></div><button type="button" class="media-btn media-muted !px-3" id="cancel-subtitle-edit" aria-label="Fechar"><i class="fas fa-xmark"></i></button></div><textarea id="subtitle-edit-input" rows="4" class="mt-5 w-full rounded-xl border border-gray-300 px-3 py-3 leading-relaxed" aria-label="Texto da legenda"></textarea><div class="flex justify-end gap-2 mt-5"><button type="button" class="media-btn media-muted" id="cancel-subtitle-edit-footer">Cancelar</button><button type="button" class="media-btn media-primary" id="save-subtitle-edit"><i class="fas fa-floppy-disk"></i>Salvar edição</button></div></div>
@@ -5319,6 +5381,28 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.getElementById('add-timeline-element').onclick=addBrollAtPlayhead;
     document.getElementById('add-timeline-text').onclick=addOverlayAtPlayhead;
     const modal=document.getElementById('approve-modal');
+    const enhancementEnabled=document.getElementById('export-enhancement-enabled');
+    const enhancementOptions=document.getElementById('export-enhancement-options');
+    const enhancementPreset=document.getElementById('export-enhancement-preset');
+    const enhancementIntensity=document.getElementById('export-enhancement-intensity');
+    const enhancementValue=document.getElementById('export-enhancement-value');
+    const showEnhancementIntensity=()=>{
+        const percentage=enhancementIntensity.value+'%';
+        enhancementValue.value=percentage;
+        enhancementIntensity.setAttribute('aria-valuetext',percentage);
+    };
+    if(enhancementEnabled){
+        enhancementEnabled.onchange=()=>{enhancementOptions.hidden=!enhancementEnabled.checked};
+        enhancementPreset.onchange=()=>{
+            if(enhancementPreset.value==='custom')enhancementIntensity.focus();
+            else enhancementIntensity.value=enhancementPreset.value;
+            showEnhancementIntensity();
+        };
+        enhancementIntensity.oninput=()=>{
+            enhancementPreset.value='custom';
+            showEnhancementIntensity();
+        };
+    }
     document.getElementById('approve-preview').onclick=()=>modal.classList.add('is-open');
     document.getElementById('cancel-approve').onclick=()=>modal.classList.remove('is-open');
     document.getElementById('confirm-approve').onclick=async event=>{
@@ -5329,7 +5413,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 if(editorPersistence.journal&&await new ConnectEditorJournal(editorPersistence.journal.scope).hasPending()){
                     throw new Error('Há alterações pendentes em outra aba. Sincronize antes de renderizar.');
                 }
-                const [data]=await Promise.all([api('{% url "external_media_project_preview_approve" project.public_id %}',{},{dropValidation:true}),editorPersistence.flush()]);
+                const exportOptions=enhancementEnabled?.checked
+                    ? {video_enhancement_intensity:Number(enhancementIntensity.value)} : {};
+                const [data]=await Promise.all([api('{% url "external_media_project_preview_approve" project.public_id %}',exportOptions,{dropValidation:true}),editorPersistence.flush()]);
                 location.href=data.redirect_url;
             });
         }catch(error){

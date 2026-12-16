@@ -128,3 +128,71 @@ O aceite operacional é: todos os jobs finalizam, `input_mode=S3_STREAM`, nenhum
 URL assinada aparece nos logs e `local_temp_peak_usage` permanece bem menor que
 o tamanho dos originais. O teste real depende dos objetos e credenciais de
 produção e não deve ser substituído apenas pelos testes automatizados.
+
+## Aprimoramento de vídeo com IA
+
+A aprovação no editor pode solicitar o aprimoramento em CPU na renderização
+final. O controle começa desligado. Os níveis Suave, Natural e Moderado usam
+15%, 30% e 50%. Em caso de falha, o projeto interrompe a exportação e oferece
+uma nova tentativa sem IA.
+
+A imagem do Workflow instala os pesos pré-treinados do
+[FSRCNN x2, Apache 2.0](https://github.com/Saafke/FSRCNN_Tensorflow/tree/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d)
+com código e pesos fixados. O
+[Real-ESRGAN general x4v3](https://github.com/xinntao/Real-ESRGAN/blob/master/docs/model_zoo.md)
+foi avaliado pela arquitetura. O custo esperado da rede RGB mais profunda e
+da saída ×4 favoreceu testar primeiro a rede ×2 de luminância com OpenCV DNN.
+Essa escolha ainda depende da avaliação visual e de desempenho no Render.
+O modelo recebe uma imagem de até 480 pixels no lado maior e devolve uma
+correção limitada de luminância. A mistura preserva as componentes de cor
+e detalhes da imagem em resolução original. A correção é espacial, o que evita
+introduzir rastros por média entre quadros em movimento ou em lados opostos
+de um corte. Quadros de blocos marcados como «Manter intacto» passam pelo pipe
+sem inferência.
+
+O aprimoramento recebe o vídeo já montado e o áudio preparado. Em composições
+com recorte de pessoa, ele roda antes de inserir as camadas de profundidade.
+Nas demais, ele roda após a composição dos B-rolls e antes de textos, logotipos
+e legendas. O FFmpeg entrega um quadro por vez pelo pipe e copia os pacotes de
+áudio. Com S3, o pipeline usa MP4 fragmentado, upload multipart e cópia interna
+do objeto para publicar. A montagem e alguns estágios existentes ainda usam
+um arquivo temporário completo por passagem. A credencial do Workflow precisa
+de `s3:AbortMultipartUpload` para descartar uploads interrompidos. Use a
+regra de ciclo de vida `AbortIncompleteMultipartUpload` no prefixo temporário
+para cobrir encerramentos forçados do container.
+
+Aplique a migração de métricas no deploy. O recurso fica disponível por padrão
+no app Django e no Workflow e pode ser desabilitado com
+`EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_ENABLED=FALSE`.
+O limite padrão é de duas fases de IA simultâneas por banco PostgreSQL,
+configurável no Workflow por `EXTERNAL_MEDIA_VIDEO_ENHANCEMENT_SLOTS`.
+Se as vagas continuarem ocupadas após a espera, o projeto exibe o erro e pode
+ser renderizado novamente. O painel de custos do projeto mostra modelo,
+intensidade, quadros, quadros por segundo, duração de inferência, duração da
+etapa, CPU e pico histórico do processo Python. Use a tentativa do Workflow
+para obter o tempo total, os recursos da instância e o custo de cada execução.
+
+### Medição local inicial
+
+Amostras sintéticas comprimidas de 5 s a 30 fps, com FFmpeg, modelo real em CPU
+e destino multipart simulado. A coluna de referência mede uma codificação
+equivalente, isolada do restante do projeto.
+
+| Resolução | Codificação de referência | Suave | Natural | Moderado |
+| --- | ---: | ---: | ---: | ---: |
+| 720p | 0,67 s | 8,97 s | 8,90 s | 8,88 s |
+| 1080p | 1,40 s | 11,31 s | 14,12 s | 16,89 s |
+
+As seis saídas preservaram os 150 quadros, as dimensões e os pacotes AAC.
+O contêiner fragmentado pode reportar até cerca de um quadro a mais na
+duração agregada devido ao preenchimento AAC. O teste também verifica que
+a reprodução útil do áudio e a faixa de vídeo começam nos mesmos tempos
+da origem. Os picos históricos observados no processo Python ficaram entre
+381 e 523 MB. Os valores locais incluem variação de carga do host.
+
+Antes de liberar o recurso, faça o mesmo comparativo no Workflow 4c-8g com
+vídeos de 5 a 10 segundos de fala, pregação, louvor, pouca luz, compressão
+e movimento. Compare 0%, 15%, 30% e 50% com as mesmas configurações de
+exportação em 720p e 1080p. Verifique áudio, cor, movimento, cortes, textura
+de pele e legibilidade dos gráficos, além de CPU, RAM, disco e custo por
+minuto de vídeo. Aumente a duração progressivamente após essa validação.
