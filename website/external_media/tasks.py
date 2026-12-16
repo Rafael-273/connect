@@ -63,7 +63,7 @@ def enqueue_source_analysis(media_id):
         return
     enabled = (
         item.project.editor_settings.subtitles_enabled if item.project.is_free
-        else settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED and not item.editor_only
+        else (item.editor_only and item.project.editor_settings.subtitles_enabled) or (settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED and not item.editor_only)
     )
     if not enabled:
         ProjectBlockMedia.objects.filter(pk=media_id).update(take_analysis_status='unavailable')
@@ -86,6 +86,7 @@ def recover_source_analysis():
     from django.db.models import Q
 
     eligible = Q(project__template_version__isnull=True, project__configuration__automatic_captions=True)
+    eligible |= Q(project__template_version__subtitles_enabled=True, editor_only=True)
     if settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED:
         eligible |= Q(project__status='DRAFT', project__template_version__isnull=False, editor_only=False)
     cutoff = timezone.now() - timedelta(hours=2)

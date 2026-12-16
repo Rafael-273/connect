@@ -179,11 +179,12 @@ def analyze_source(media_id):
     if not item:
         return
     free = item.project.is_free
-    if not free and item.project.status != 'DRAFT':
+    editor_captions = item.editor_only and item.project.editor_settings.subtitles_enabled
+    if not free and item.project.status != 'DRAFT' and not editor_captions:
         return
     if free and not item.project.editor_settings.subtitles_enabled:
         return
-    if not free and not settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED:
+    if not free and not editor_captions and not settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED:
         ProjectBlockMedia.objects.filter(pk=media_id).update(take_analysis_status='unavailable')
         return
     version = item.project.editor_settings
@@ -193,7 +194,7 @@ def analyze_source(media_id):
     claimed = False
     try:
         # Original upload keys are immutable in the existing storage contract.
-        target = version.output_languages[-1] if free and version.translated_subtitles_enabled else None
+        target = version.output_languages[-1] if (free or editor_captions) and version.translated_subtitles_enabled else None
         if (item.take_analysis and item.take_analysis.status == 'ready'
                 and item.take_analysis.language == language and item.take_analysis.version == 1
                 and (not target or target in item.take_analysis.translations)):
@@ -213,7 +214,7 @@ def analyze_source(media_id):
                     digest.update(block)
             cache, _ = SourceTakeAnalysis.objects.get_or_create(project_id=item.project_id, sha256=digest.hexdigest(), language=language)
             current = ProjectBlockMedia.objects.filter(pk=media_id, file=item.file.name)
-            if not free:
+            if not free and not editor_captions:
                 current = current.filter(project__status='DRAFT')
             if not current.update(take_analysis=cache, take_analysis_status='running'):
                 return
@@ -221,7 +222,7 @@ def analyze_source(media_id):
                 current.update(duration_ms=cache.duration_ms)
             now = timezone.now()
             claimable = SourceTakeAnalysis.objects.filter(pk=cache.pk)
-            if not free or not target:
+            if not (free or editor_captions) or not target:
                 claimable = claimable.exclude(status='ready')
             claimed = bool(claimable.filter(
                 Q(lease_until__isnull=True) | Q(lease_until__lt=now),
@@ -232,13 +233,13 @@ def analyze_source(media_id):
                     apply_automatic_suggestions(cache)
                 return
             cache.refresh_from_db()
-            if free and target and target in cache.translations:
+            if (free or editor_captions) and target and target in cache.translations:
                 SourceTakeAnalysis.objects.filter(pk=cache.pk, lease=token).update(status='ready', lease=None, lease_until=None)
                 return
             owned = SourceTakeAnalysis.objects.filter(pk=cache.pk, lease=token)
             if not cache.transcript_ready:
                 chunks = AudioExtractor().extract(source, workspace.path) if (
-                    not free or VideoAssemblyService()._has_audio(source)
+                    (not free and not editor_captions) or VideoAssemblyService()._has_audio(source)
                 ) else []
                 transcription = TranscriptionService() if chunks else None
                 for index, chunk in enumerate(chunks):
@@ -262,7 +263,7 @@ def analyze_source(media_id):
                 if not owned.update(transcript=transcript, transcript_ready=True, duration_ms=duration):
                     return
                 cache.transcript, cache.duration_ms = transcript, duration
-            if free:
+            if free or editor_captions:
                 translations = dict(cache.translations or {})
                 if target and target not in translations:
                     words = [TranscriptionSegment(**value) for value in cache.transcript]

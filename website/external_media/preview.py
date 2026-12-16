@@ -1394,15 +1394,15 @@ class TimelineRevisionService:
         })
         decisions = {**deepcopy(current.edit_decision_set), 'video_order': order}
         transcript = None
-        if locked.is_free and locked.editor_settings.subtitles_enabled:
+        if locked.editor_settings.subtitles_enabled and (locked.is_free or item.editor_only):
             cache = item.take_analysis
             target = locked.editor_settings.output_languages[-1]
             translated = locked.editor_settings.translated_subtitles_enabled
             if cache and cache.transcript_ready and (not translated or target in cache.translations):
                 transcript = {'words': cache.transcript, 'translated': cache.translations.get(target, [])}
-            elif translated and item.take_analysis_status in {'error', 'unavailable'}:
-                raise ValueError('A tradução deste vídeo não está disponível. Tente novamente mais tarde.')
-            elif item.take_analysis_status not in {'error', 'unavailable', 'ready'} or translated:
+            elif item.take_analysis_status in {'error', 'unavailable'}:
+                raise ValueError('As legendas deste vídeo não estão disponíveis. Tente novamente mais tarde.')
+            else:
                 raise ValueError('A transcrição e a tradução do vídeo ainda estão sendo preparadas.')
         revision = cls._create(
             locked, manifest, decisions, 'Vídeo inserido', member, current,

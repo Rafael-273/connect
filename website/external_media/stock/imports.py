@@ -345,7 +345,7 @@ def run_import(job_id, attempt=1):
         if job.video_id:
             if job.video.preview_status != ProjectBlockMedia.PreviewStatus.READY or not job.video.preview_file:
                 create_project_preview.run(job.video_id)
-            if job.project.is_free and job.project.editor_settings.subtitles_enabled:
+            if job.project.editor_settings.subtitles_enabled:
                 from ..take_suggestions import analyze_source
                 progress(job, 'captions', 80)
                 try:

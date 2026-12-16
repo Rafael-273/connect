@@ -146,6 +146,23 @@ class SourceAnalysisIntegrationTests(ExternalMediaFixtureMixin, TestCase):
     def make_media(self, block, content=b'same-source'):
         return ProjectBlockMedia.objects.create(project=self.project, block=block, original_filename='take.mp4', file=SimpleUploadedFile('take.mp4', content), file_size=len(content))
 
+    @override_settings(EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED=False)
+    def test_editor_take_in_template_transcribes_with_captions_enabled(self):
+        self.project.status = ExternalMediaProject.Status.AWAITING_REVIEW
+        self.project.save(update_fields=['status'])
+        version = self.project.template_version
+        version.subtitles_enabled = True
+        version.translated_subtitles_enabled = False
+        version.save(update_fields=['subtitles_enabled', 'translated_subtitles_enabled'])
+        self.item.editor_only = True
+        self.item.save(update_fields=['editor_only'])
+        with patch('website.external_media.services.VideoAssemblyService._has_audio', return_value=True):
+            analyze_source(self.item.pk)
+        self.item.refresh_from_db()
+        self.assertTrue(self.item.take_analysis.transcript_ready)
+        self.assertEqual(self.item.take_analysis.transcript[0]['text'], 'Venha')
+        self.ai.return_value.generate_text.assert_not_called()
+
     def test_same_source_in_different_blocks_and_reprocessing_transcribe_once(self):
         second = self.make_media(self.blocks[1])
         analyze_source(self.item.pk)

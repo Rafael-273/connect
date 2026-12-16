@@ -3054,7 +3054,7 @@ class ExternalMediaProjectPreviewMediaView(ExternalMediaRequiredMixin, PreviewMu
         items = project.block_media.filter(camera_role=ProjectBlockMedia.CameraRole.PRIMARY).select_related(
             'take_analysis',
         ).order_by('pk')
-        captions = project.is_free and project.editor_settings.subtitles_enabled
+        captions = project.editor_settings.subtitles_enabled
         proxy_durations = dict(project.source_proxies.filter(
             status=ProjectSourceProxy.Status.READY, source_id__startswith='project-media-',
         ).exclude(proxy_file='').values_list('source_id', 'duration_ms'))
@@ -3080,7 +3080,7 @@ class ExternalMediaProjectPreviewMediaView(ExternalMediaRequiredMixin, PreviewMu
                 'captions': (
                     'ready' if item.take_analysis and item.take_analysis.transcript_ready and (not project.editor_settings.translated_subtitles_enabled or project.editor_settings.output_languages[-1] in item.take_analysis.translations)
                     else item.take_analysis_status
-                ) if captions else None,
+                ) if captions and (project.is_free or item.editor_only) else None,
             })
         return JsonResponse({'items': results})
 

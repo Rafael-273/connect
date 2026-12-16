@@ -122,8 +122,72 @@ function timelineHarness(){
     const apply=template.slice(template.indexOf('    function applyTimeline(data,'),template.indexOf('    function resolveCaptionAliases()'));
     const context=vm.createContext({});
     vm.runInContext(`let timeline={sequence:{duration_ms:10000},captions:[],music:null},appliedEditorialVersion=5,deferredTimeline=null,activePreviewRevision=5,selectedSegment=null,inspectorSelection=null,bladePoints=[],activeClip=null,globalMs=0,multicamEditor=null;const editorPersistence={busy:false};const video={paused:true};const isPreviewPlaying=()=>!video.paused,syncAVSelection=()=>{};const sourcePlayer={target:null,waitingForPreload:null};let loading=false,seekCalls=[];const resolveCaptionAliases=()=>{},normalizeMusicLayers=()=>{},videoSegments=()=>[],clipAt=()=>null,configureMusic=()=>{},renderReviewProxyStatus=()=>{},renderList=()=>{},seek=(...args)=>seekCalls.push(args),renderPosition=()=>{},scheduleRevisionProxyPoll=()=>{},updateEditControls=()=>{},updateHistoryControls=()=>{},requestTimelineRender=()=>{},invalidatePreviewIndexes=()=>{};const document={getElementById:()=>({textContent:''})};${apply}`,context);
+    context.EditorHistory = EditorPersistence.History;
+    vm.runInContext('const confirmedHistory=new EditorHistory(5,5,timeline),localUndo=[],localRedo=[];',context);
     return context;
 }
+
+test('confirmed undo and redo display saved captions before either reply arrives', async () => {
+    const history = new EditorPersistence.History(10,1,{sequence:{duration_ms:1000},captions:[]});
+    const saved = {sequence:{duration_ms:1000},captions:[{id:42}]};
+    history.confirm({base:10},{editorial_version:11,revision:2,timeline:saved});
+    saved.captions[0].id = 'pending-caption';
+    const start = template.indexOf("    document.querySelectorAll('[data-history]').forEach(btn=>btn.onclick=");
+    const handler = template.slice(start,template.indexOf('    // The ruler',start));
+    const undo = {dataset:{history:'undo'}}, redo = {dataset:{history:'redo'}};
+    const replies = [deferred(),deferred()], operations = [];
+    const persistence = new EditorPersistence({version:11,send:(operation,version)=>{
+        operations.push([operation.projection.history,version]);
+        return replies[operations.length-1].promise;
+    },onConfirm:(operation,data)=>history.confirm(operation,data)});
+    const context = vm.createContext({
+        history,undo,redo,structuredClone,editorPersistence:persistence,
+        api:(url,body,operation)=>persistence.enqueue(url,body,null,operation),
+    });
+    vm.runInContext(`
+        let timeline={sequence:{duration_ms:1000},captions:[{id:42}]},globalMs=0;
+        const localUndo=history.entries('undo'),localRedo=history.entries('redo');
+        const document={querySelectorAll:()=>[undo,redo]};
+        const editorBarrierActive=false,historyFallbackPending=false;
+        const normalizeMusicLayers=()=>{},syncAVSelection=()=>{};
+        const clearInspectorSelection=()=>{},refreshLocalTimeline=()=>{},configureMusic=()=>{};
+        const seek=()=>{},isPreviewPlaying=()=>false,applyTimeline=()=>{};
+        const updateHistoryControls=state=>{undo.disabled=!state.can_undo;redo.disabled=!state.can_redo};
+        ${handler}
+    `,context);
+    const undoRequest = undo.onclick();
+    assert.equal(vm.runInContext('timeline.captions.length',context),0);
+    const redoRequest = redo.onclick();
+    assert.equal(vm.runInContext('timeline.captions[0].id',context),42);
+    assert.deepEqual(operations,[['undo',11]]);
+    replies[0].resolve({revision:1,editorial_version:12,timeline:{captions:[]}});
+    await undoRequest;
+    await tick();
+    assert.deepEqual(operations,[['undo',11],['redo',12]]);
+    replies[1].resolve({revision:2,editorial_version:13,timeline:{captions:[{id:42}]}});
+    await Promise.all([undoRequest,redoRequest]);
+    assert.equal(history.current.timeline.captions[0].id,42);
+});
+
+test('confirmed history retains 30 steps and learns missing states from history replies', () => {
+    const history = new EditorPersistence.History(1,1,{captions:[]});
+    for(let revision=2;revision<=32;revision++){
+        history.confirm({base:revision-1},{
+            editorial_version:revision,revision,
+            timeline:revision===31 ? undefined : {captions:[{id:revision}]},
+        });
+    }
+    assert.equal(history.entries('undo').length,30);
+    assert.equal(history.entries('undo')[0].before.captions[0].id,2);
+    assert.equal(history.entries('undo').at(-1).before,undefined);
+    history.confirm({base:32,projection:{history:'undo'}},{
+        editorial_version:33,revision:31,timeline:{captions:[{id:31}]},
+    });
+    assert.equal(history.entries('undo').at(-1).before.captions[0].id,30);
+    assert.equal(history.entries('redo').at(-1).after.captions[0].id,32);
+    history.confirm({base:33},{editorial_version:34,revision:33,timeline:{captions:[]}});
+    assert.equal(history.entries('redo').length,0);
+});
 
 test('actual applyTimeline accepts undo to an older revision with a newer state version',()=>{
     const context=timelineHarness();

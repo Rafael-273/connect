@@ -1,7 +1,66 @@
 /* One ordered persistence stream for the existing, framework-free editor. */
 (function (root) {
     'use strict';
+    class EditorHistory {
+        static limit = 30;
+
+        constructor(version, revision, timeline) {
+            this.undo = [];
+            this.redo = [];
+            this.reset(version, revision, timeline);
+        }
+
+        reset(version, revision, timeline) {
+            this.version = Number(version);
+            this.current = {revision:Number(revision), timeline:structuredClone(timeline)};
+            this.undo.length = 0;
+            this.redo.length = 0;
+        }
+
+        confirm(operation, data) {
+            const version = Number(data.editorial_version);
+            const revision = Number(data.revision);
+            if (!Number.isFinite(version) || version <= this.version) return;
+            if (operation.base !== this.version || version !== this.version + 1 ||
+                !revision || revision === this.current.revision) {
+                this.reset(version, revision, data.timeline);
+                return;
+            }
+            const direction = operation.projection?.history;
+            if (direction) {
+                const source = this[direction];
+                const destination = direction === 'undo' ? this.redo : this.undo;
+                const expected = source.pop();
+                if (expected && expected.revision !== revision) {
+                    this.reset(version, revision, data.timeline);
+                    return;
+                }
+                destination.push(this.current);
+                destination.splice(0, Math.max(0, destination.length - EditorHistory.limit));
+            } else {
+                this.undo.push(this.current);
+                if (this.undo.length > EditorHistory.limit) this.undo.shift();
+                this.redo.length = 0;
+            }
+            this.version = version;
+            this.current = {revision, timeline:structuredClone(data.timeline)};
+            if (data.history?.can_undo === false) this.undo.length = 0;
+            if (data.history?.can_redo === false) this.redo.length = 0;
+        }
+
+        entries(direction) {
+            const stack = this[direction];
+            return stack.map((state, index) => {
+                const adjacent = (stack[index + 1] || this.current).timeline;
+                return direction === 'undo'
+                    ? {before:state.timeline, after:adjacent}
+                    : {before:adjacent, after:state.timeline};
+            });
+        }
+    }
+
     class EditorPersistence {
+        static History = EditorHistory;
         static operationId() {
             if (root.crypto.randomUUID) return root.crypto.randomUUID();
             // getRandomValues also works on HTTP LAN development hosts, where
