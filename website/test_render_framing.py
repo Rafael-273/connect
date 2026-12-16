@@ -134,6 +134,38 @@ class RenderedFramingTests(SimpleTestCase):
 @skipUnless(shutil.which(settings.FFMPEG_BINARY), 'FFmpeg is required')
 class AdaptedFramingRenderTests(SimpleTestCase):
     @override_settings(USE_S3=False)
+    def test_quarter_turn_fits_the_complete_source_in_the_new_format(self):
+        from PIL import Image
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'landscape.mp4'
+            subprocess.run([
+                settings.FFMPEG_BINARY, '-v', 'error', '-f', 'lavfi', '-i',
+                'color=c=green:s=320x180:r=30:d=1,drawbox=x=0:y=0:w=48:h=180:color=red:t=fill,'
+                'drawbox=x=272:y=0:w=48:h=180:color=blue:t=fill',
+                '-f', 'lavfi', '-i', 'anullsrc', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(source),
+            ], check=True, capture_output=True, timeout=20)
+            for rotation, pixels in ((90, ((90, 14), (90, 304))), (0, ((12, 160), (168, 160)))):
+                output = root / f'rotation-{rotation}.mp4'
+                VideoAssemblyService().assemble(
+                    [AssemblySource(source, label='take')], output,
+                    SimpleNamespace(width=180, height=320), root,
+                    source_intervals=[{'source_index': 0, 'start_ms': 100, 'end_ms': 800,
+                                       'manual_transform': {'rotation': rotation, 'fit': 'contain'}}],
+                    format_framing='cover',
+                )
+                frame = output.with_suffix('.png')
+                subprocess.run([
+                    settings.FFMPEG_BINARY, '-v', 'error', '-i', str(output), '-frames:v', '1', str(frame),
+                ], check=True, capture_output=True, timeout=15)
+                with Image.open(frame) as image:
+                    self.assertEqual(image.size, (180, 320))
+                    red, blue = [image.getpixel(pixel) for pixel in pixels]
+                    self.assertGreater(red[0], 200)
+                    self.assertGreater(blue[2], 200)
+
+    @override_settings(USE_S3=False)
     def test_portrait_render_contains_source_without_changing_cut_duration(self):
         from PIL import Image
 

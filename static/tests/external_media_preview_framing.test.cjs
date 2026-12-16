@@ -1,12 +1,21 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {decisionAt,playback}=require('../external_media_preview_framing.js');
+const {decisionAt,playback,manualGeometry}=require('../external_media_preview_framing.js');
 const auto={id:'auto',type:'reframe',source_id:'take',plan_reference:{plan:{crop_width:300,crop_height:500}},metadata:{}};
 const left={asset_id:'take',source_in_ms:1000,source_out_ms:6000,master_in_ms:12000,master_out_ms:17000};
 const right={asset_id:'take',source_in_ms:6000,source_out_ms:11000,master_in_ms:17000,master_out_ms:22000};
 const asset={url:'/raw-take/'};
 const timeline=operations=>({framing_master_url:'/normalized-master/',decisions:[auto,...operations]});
 const scoped=(metadata={},enabled=true)=>({type:'reframe',source_id:'take',enabled,plan_reference:auto.plan_reference,metadata:{segment_start_ms:12000,segment_end_ms:17000,...metadata}});
+
+test('a quarter turn fits the full landscape source to a portrait preview',()=>{
+ const {scale,x,y,rotation}=manualGeometry({rotation:90,fit:'contain',x:1,y:-1},320,180,180,320,'cover');
+ assert.ok(Math.abs(scale-320/180)<1e-8);
+ assert.ok(Math.abs(x)<1e-8 && Math.abs(y)<1e-8);
+ assert.equal(rotation,90);
+ const unrotated=manualGeometry({rotation:0,fit:'contain'},320,180,180,320,'cover');
+ assert.equal(unrotated.scale,1);
+});
 
 test('a manual blade take uses raw media while the next take retains the baked automatic framing',()=>{
  const data=timeline([scoped({manual_transform:{scale:1.4,x:.3,y:0}})]);

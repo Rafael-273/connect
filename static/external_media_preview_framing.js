@@ -87,7 +87,25 @@
         return {url: timeline.framing_master_url, inMs: clip.master_in_ms, outMs: clip.master_out_ms, automatic: true};
     }
 
-    const api = {decisionAt, playback, sourcePlan, sourceTransform};
+    function manualGeometry(transform, sourceWidth, sourceHeight, width, height, defaultFit) {
+        if (!(sourceWidth && sourceHeight && width && height)) return null;
+        const rotation = Number(transform.rotation || 0);
+        const angle = rotation * Math.PI / 180;
+        const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+        const rotatedWidth = sourceWidth * cos + sourceHeight * sin;
+        const rotatedHeight = sourceWidth * sin + sourceHeight * cos;
+        const fit = transform.fit || defaultFit;
+        const fitted = (fit === 'contain' ? Math.min : Math.max)(width / rotatedWidth, height / rotatedHeight);
+        const zoom = fitted * Number(transform.scale || 1);
+        const naturalContain = Math.min(width / sourceWidth, height / sourceHeight);
+        return {
+            rotation, scale: zoom / naturalContain,
+            x: Number(transform.x || 0) * Math.max(0, rotatedWidth * zoom - width) / 2,
+            y: Number(transform.y || 0) * Math.max(0, rotatedHeight * zoom - height) / 2,
+        };
+    }
+
+    const api = {decisionAt, playback, sourcePlan, sourceTransform, manualGeometry};
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.ConnectPreviewFraming = api;
 })(typeof window === 'undefined' ? globalThis : window);

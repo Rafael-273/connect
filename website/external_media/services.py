@@ -2009,7 +2009,7 @@ class VideoAssemblyService:
         if manual_source_indexes:
             source_intervals = [
                 {**interval, 'framing_width': width, 'framing_height': height,
-                 'fit_contain': format_framing == 'contain' and not interval.get('manual_transform')}
+                 'fit_contain': format_framing == 'contain'}
                 if int(interval['source_index']) in manual_source_indexes else dict(interval)
                 for interval in source_intervals
             ]
@@ -2539,7 +2539,7 @@ class VideoAssemblyService:
                         int(framing_width), int(framing_height),
                     )
                     transform_filter = 'setpts=PTS-STARTPTS,' + ','.join(filters) + ',setsar=1,format=yuv420p,'
-                elif isinstance(interval, dict) and interval.get('fit_contain'):
+                elif isinstance(interval, dict) and interval.get('fit_contain') and not transform:
                     dimensions = f'{int(framing_width)}:{int(framing_height)}'
                     transform_filter = (
                         f'scale={dimensions}:force_original_aspect_ratio=decrease:flags=lanczos,'
@@ -2562,14 +2562,15 @@ class VideoAssemblyService:
                     crop_width = str(target_width) if framing_width else 'iw'
                     crop_height = str(target_height) if framing_height else 'ih'
                     rotation = min(180.0, max(-180.0, float(transform.get('rotation') or 0)))
-                    if rotation:
-                        # Rotate the entire centered cover before panning. The
-                        # expanded canvas retains the edges exposed by rotation.
+                    if rotation or transform.get('fit') or interval.get('fit_contain'):
+                        # Apply rotation before fitting to preserve the full source.
                         angle = f'{rotation:.5f}*PI/180'
+                        fit = transform.get('fit') or ('contain' if interval.get('fit_contain') else 'cover')
+                        aspect = 'decrease' if fit == 'contain' else 'increase'
+                        rotate = f'rotate={angle}:ow=ceil(rotw({angle})/2)*2:oh=ceil(roth({angle})/2)*2:c=black,' if rotation else ''
                         transform_filter = (
-                            f'crop={crop_width}:{crop_height}:(iw-ow)/2:(ih-oh)/2,'
-                            f'scale=trunc({target_width}*{scale:.5f}/2)*2:trunc({target_height}*{scale:.5f}/2)*2:flags=lanczos,'
-                            f'rotate={angle}:ow=ceil(rotw({angle})/2)*2:oh=ceil(roth({angle})/2)*2:c=black,'
+                            f'{rotate}scale={target_width * scale:.6f}:{target_height * scale:.6f}:'
+                            f'force_original_aspect_ratio={aspect}:force_divisible_by=2:flags=lanczos,'
                             f'pad=max(iw\\,{target_width}):max(ih\\,{target_height}):(ow-iw)/2:(oh-ih)/2:color=black,'
                             f'crop={target_width}:{target_height}:(iw-ow)/2-({x:.5f})*(iw-ow)/2:'
                             f'(ih-oh)/2-({y:.5f})*(ih-oh)/2,setsar=1,format=yuv420p,'
@@ -4327,7 +4328,7 @@ class ExternalMediaProjectPipeline:
                     else None
                 )
                 if not transform and (selected is None or selected.get('enabled', True)):
-                    transform = next(({key: effect[key] for key in ('scale', 'x', 'y', 'rotation') if key in effect}
+                    transform = next(({key: effect[key] for key in ('scale', 'x', 'y', 'rotation', 'fit') if key in effect}
                                       for effect in clip.get('effects') or [] if effect.get('type') == 'transform'), None)
                 automatic_plan = (selected or {}).get('plan_reference') if selected and selected.get('enabled', True) and not transform else None
                 if selected and selected.get('enabled', True) and not transform and not automatic_plan:

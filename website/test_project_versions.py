@@ -268,6 +268,27 @@ class ProjectVersionsTests(EditorFixture, TestCase):
         self.assertGreaterEqual(vertical.render_job.subtitle_style.margin_bottom, 384)
         self.assertEqual(original.timeline['sequence']['width'], 3840)
 
+    def test_adapted_take_can_rotate_back_with_full_source_framing(self):
+        original = self.project.current_timeline_revision
+        source_id = original.timeline['clips'][0]['asset_id']
+        TimelineRevisionService.update_transform(self.project, self.member, f'reframe-source-{source_id}', {
+            'rotation': 90, 'scale': 1.3, 'x': .3,
+        })
+        branch = self.branch(action='adapt', format='reels', framing='preserve')
+        current = branch.current_timeline_revision
+        clip = current.timeline['clips'][0]
+        self.assertEqual(clip['effects'][0]['rotation'], 90)
+        decision = next(item for item in current.edit_decision_set['operations'] if item['type'] == 'reframe')
+        updated = TimelineRevisionService.update_transform(branch, self.member, decision['id'], {
+            'rotation': 0, 'scale': 1, 'x': 0, 'y': 0, 'fit': 'contain',
+            'segment_start_ms': clip['master_in_ms'], 'segment_end_ms': clip['master_out_ms'],
+        })
+        self.assertEqual(updated.timeline['clips'][0]['effects'], [
+            {'type': 'transform', 'rotation': 0, 'scale': 1, 'x': 0, 'y': 0, 'fit': 'contain'},
+        ])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.current_timeline_revision.timeline['clips'][0]['effects'][0]['rotation'], 90)
+
     def test_adaptation_preserves_relative_text_spacing(self):
         from website.external_media.format_adaptation import _adapt_overlays
 

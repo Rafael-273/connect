@@ -858,7 +858,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_person_cutout_inspector.js' %}"></script>
 {% endif %}
 <script src="{% static 'external_media_broll_framing.js' %}"></script>
-<script src="{% static 'external_media_preview_framing.js' %}"></script>
+<script src="{% static 'external_media_preview_framing.js' %}?v=2"></script>
 <script src="{% static 'external_media_timeline_selection.js' %}"></script>
 <script src="{% static 'external_media_narration.js' %}"></script>
 <script>
@@ -1771,7 +1771,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const masterPosition=activeClip?.master_in_ms!==undefined
             ? Number(activeClip.master_in_ms)+Math.max(0,globalMs-Number(activeClip.timeline_in_ms||0))
             : Number(editedToMaster(globalMs));
-        const reframe=reframeDecisionAt(activeClip?.asset_id,masterPosition);
+        const reframe=reframeDecisionAt(activeClip?.asset_id,masterPosition,true);
         const transform=reframe?.enabled===false?null:(reframe?.metadata?.manual_transform||activeClip?.effects?.find(item=>item.type==='transform'));
         // Object position exposes the complete source area that already sits
         // outside the output aspect ratio; translate handles the additional
@@ -1781,16 +1781,19 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const versionFraming=timeline.sequence.format_framing;
         const versionContain=Boolean(activeClip&&versionFraming&&!transform&&!autoTransform&&!automatic.automatic&&
             (versionFraming==='contain'||activeClip.skip_extra_processing));
-        if(versionFraming)video.style.objectFit=versionContain?'contain':'';
+        const fullSourceTransform=transform&&(transform.rotation||transform.fit||versionFraming==='contain')
+            ?ConnectPreviewFraming.manualGeometry(transform,video.videoWidth,video.videoHeight,
+                previewStage.clientWidth,previewStage.clientHeight,versionFraming==='contain'?'contain':'cover')
+            :null;
+        const displayContained=Boolean(fullSourceTransform||versionContain);
+        video.style.objectFit=displayContained?'contain':'';
         if(autoTransform){video.style.objectPosition=`${autoTransform.positionX}% ${autoTransform.positionY}%`;video.style.transform=`translate(${autoTransform.xPercent}%, ${autoTransform.yPercent}%) scale(${autoTransform.scale})`}else if(useReviewMaster()||automatic.automatic){video.style.objectPosition='50% 50%';video.style.transform=''}else if(transform){
-            const scale=Number(transform.scale||1),x=Number(transform.x||0),y=Number(transform.y||0),rotation=Number(transform.rotation||0);
-            if(rotation){
-                const width=previewStage.clientWidth,height=previewStage.clientHeight,angle=rotation*Math.PI/180;
-                const rotatedWidth=(Math.abs(Math.cos(angle))*width+Math.abs(Math.sin(angle))*height)*scale;
-                const rotatedHeight=(Math.abs(Math.sin(angle))*width+Math.abs(Math.cos(angle))*height)*scale;
+            if(fullSourceTransform){
+                const {x,y,rotation,scale}=fullSourceTransform;
                 video.style.objectPosition='50% 50%';
-                video.style.transform=`translate(${x*Math.max(0,rotatedWidth-width)/2}px, ${y*Math.max(0,rotatedHeight-height)/2}px) rotate(${rotation}deg) scale(${scale})`;
+                video.style.transform=`translate(${x}px, ${y}px) rotate(${rotation}deg) scale(${scale})`;
             }else{
+                const scale=Number(transform.scale||1),x=Number(transform.x||0),y=Number(transform.y||0);
                 const shift=Math.max(0,(scale-1)*50);
                 video.style.objectPosition=`${50-x*50}% ${50-y*50}%`;
                 video.style.transform=`translate(${x*shift}%, ${y*shift}%) scale(${scale})`;
@@ -1814,7 +1817,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const mask=nearby&&nearby.find(item=>item.start_ms<=sourceMs&&sourceMs<item.end_ms);
             const nextMask=!video.paused&&nearby&&nearby.find(item=>item.url!==mask?.url&&item.start_ms>sourceMs
                 &&item.start_ms<=sourceMs+500&&item.start_ms<activeClip.source_out_ms);
-            const contained=versionFraming?versionContain:Boolean(nearby?.length&&activeClip?.skip_extra_processing&&!transform&&!autoTransform);
+            const contained=displayContained||Boolean(!versionFraming&&nearby?.length&&activeClip?.skip_extra_processing&&!transform&&!autoTransform);
             video.style.objectFit=contained?'contain':'';
             personPreview.render(mask,video,sourceMs,video.playbackRate,contained,
                 Number(timeline.sequence.width||1920)/Number(timeline.sequence.height||1080),nextMask);
@@ -2101,7 +2104,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             return {kind:'overlay',id:item.id,item,values:{x:.5,y:.5,scale:1,rotation:0,...item.position},keyframes:item.keyframes};
         }
         const broll=selectedBroll();if(broll)return {kind:'broll',id:broll.id,item:broll,values:{x:Number(broll.transform?.x??(broll.display_mode==='OVERLAY'?.82:.5)),y:Number(broll.transform?.y??(broll.display_mode==='OVERLAY'?.78:.5)),scale:Number(broll.transform?.scale??(broll.display_mode==='OVERLAY'?.28:1)),framing_version:Number(broll.transform?.framing_version||1)}};
-        const reframe=selectedReframeDecision();if(reframe){const current=reframe.metadata?.manual_transform||{scale:1,x:0,y:0};return {kind:'video',id:reframe.id,item:reframe,values:{x:Number(current.x||0),y:Number(current.y||0),scale:Number(current.scale||1),rotation:Number(current.rotation||0)}}}
+        const reframe=selectedReframeDecision();if(reframe){const current=reframe.metadata?.manual_transform||{scale:1,x:0,y:0};return {kind:'video',id:reframe.id,item:reframe,values:{x:Number(current.x||0),y:Number(current.y||0),scale:Number(current.scale||1),rotation:Number(current.rotation||0),...(current.fit?{fit:current.fit}:{})}}}
         return null;
     }
     function syncFramingControls(){
@@ -2111,6 +2114,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const value=Number(values[input.dataset.transform]);
             if(Number(input.value)!==value)input.value=String(value);
         });
+        list.querySelectorAll('[data-framing-fit]').forEach(field=>{field.value=values.fit||''});
+        list.querySelectorAll('[data-rotation-output]').forEach(output=>{output.textContent=`${Math.round(values.rotation)}°`});
     }
     function applyDirectTransform(target,values){
         if(target.kind==='video'&&inspectorSelection?.cameraSegmentId){
@@ -2358,6 +2363,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     function bindVideoEvents(playerVideo){
         if(sourceEventBound.has(playerVideo))return;
         sourceEventBound.add(playerVideo);
+        playerVideo.addEventListener('loadedmetadata',()=>{if(playerVideo===video)requestPreviewRender()});
         playerVideo.addEventListener('timeupdate',()=>{
             if(!playbackClock||playerVideo.paused)syncPlaybackPosition(playerVideo);
             if(playerVideo!==video||loading||draggingTimelineNeedle)return;
@@ -4131,7 +4137,63 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const reframeDecisions=inspectorSelection
             ? (isVideoSelection ? [selectedReframeDecision()].filter(Boolean) : [])
             : timeline.decisions.filter(item=>item.type==='reframe'&&flagged.has(item.id));
-        reframeDecisions.forEach(item=>{const current=item.metadata?.manual_transform||{scale:1,x:0,y:0},isOriginal=item.enabled===false,card=document.createElement('article');card.className='preview-decision';card.innerHTML=`<div class="flex items-center justify-between"><div><span class="preview-pill">Enquadramento</span><strong class="block mt-2">${isOriginal?'Enquadramento original':'Ajuste fino'}</strong></div><i class="fas fa-crop-simple text-red-600"></i></div>${isOriginal?'<p class="text-xs text-gray-400 mt-2">Sem o zoom automático para este take. Ajuste manualmente ou restaure a IA.</p>':''}<label class="block text-xs font-bold text-gray-500 mt-3">Zoom <input class="preview-range mt-1" data-transform="scale" type="range" min="1" max="2" step=".01" value="${current.scale}"></label><label class="block text-xs font-bold text-gray-500 mt-2">Horizontal <input class="preview-range mt-1" data-transform="x" type="range" min="-1" max="1" step=".01" value="${current.x}"></label><label class="block text-xs font-bold text-gray-500 mt-2">Vertical <input class="preview-range mt-1" data-transform="y" type="range" min="-1" max="1" step=".01" value="${current.y}"></label><label class="block text-xs font-bold text-gray-500 mt-2">Rotação (°) <input class="preview-range mt-1" data-transform="rotation" type="range" min="-180" max="180" step="1" value="${current.rotation??0}"><output data-rotation-output>${current.rotation??0}°</output></label><div class="flex gap-2 mt-3"><button type="button" class="media-btn media-muted !py-2 flex-1" data-reframe-original ${isOriginal?'disabled':''}>Voltar ao original</button><button type="button" class="media-btn media-muted !py-2 flex-1" data-reframe-auto ${isOriginal?'':'disabled'}>Restaurar IA</button></div><small class="text-gray-400 block mt-2" data-saved>Salvo</small>`;const queueTransformSave=event=>{if(event.target.dataset.transform==='rotation')card.querySelector('[data-rotation-output]').textContent=`${event.target.value}°`;const latest=selectedReframeDecision()||item,values={scale:1,x:0,y:0,...latest.metadata?.manual_transform,[event.target.dataset.transform]:Number(event.target.value)},scope=focusSelectedTakeForTransform();applyDirectTransform({kind:'video',item,values},values);card.querySelector('[data-saved]').textContent='Salvando…';const version=(card._transformSaveVersion||0)+1;card._transformSaveVersion=version;editorPersistence.schedule(`transform:${item.id}:${scope.segment_start_ms}:${scope.segment_end_ms}`,()=>saveTransform(item.id,values,card,version,scope),220)};card.querySelectorAll('[data-transform]').forEach(input=>{input.oninput=queueTransformSave;input.onchange=queueTransformSave});card.querySelector('[data-reframe-original]').onclick=()=>saveTransform(item.id,{restore_original:true},card,null,focusSelectedTakeForTransform());card.querySelector('[data-reframe-auto]').onclick=()=>saveTransform(item.id,{restore_auto:true},card,null,focusSelectedTakeForTransform());list.append(card)});
+        reframeDecisions.forEach(item=>{
+            const current={scale:1,x:0,y:0,rotation:0,...item.metadata?.manual_transform},isOriginal=item.enabled===false;
+            const card=document.createElement('article');
+            card.className='preview-decision';
+            card.innerHTML=`
+                <div class="flex items-center justify-between">
+                    <div><span class="preview-pill">Enquadramento</span><strong class="block mt-2">${isOriginal?'Enquadramento original':'Ajuste fino'}</strong></div>
+                    <i class="fas fa-crop-simple text-red-600" aria-hidden="true"></i>
+                </div>
+                ${selectedCameraSegment?'':`
+                    <label class="block text-xs font-bold text-gray-500 mt-3">Ajuste ao quadro
+                        <select class="preview-input w-full mt-1" data-framing-fit>
+                            <option value="">Usar o formato da versão</option>
+                            <option value="contain">Ajustar sem cortar</option>
+                            <option value="cover">Preencher quadro</option>
+                        </select>
+                    </label>
+                    <div class="grid grid-cols-2 gap-2 mt-3">
+                        <button type="button" class="media-btn media-muted !py-2" data-reframe-quarter-turn>Girar 90°</button>
+                        <button type="button" class="media-btn media-muted !py-2" data-reframe-full-frame>Ver quadro inteiro</button>
+                    </div>
+                `}
+                <label class="block text-xs font-bold text-gray-500 mt-3">Zoom <input class="preview-range mt-1" data-transform="scale" type="range" min="1" max="2" step=".01" value="${current.scale}"></label>
+                <label class="block text-xs font-bold text-gray-500 mt-2">Horizontal <input class="preview-range mt-1" data-transform="x" type="range" min="-1" max="1" step=".01" value="${current.x}"></label>
+                <label class="block text-xs font-bold text-gray-500 mt-2">Vertical <input class="preview-range mt-1" data-transform="y" type="range" min="-1" max="1" step=".01" value="${current.y}"></label>
+                <label class="block text-xs font-bold text-gray-500 mt-2">Rotação (°) <input class="preview-range mt-1" data-transform="rotation" type="range" min="-180" max="180" step="1" value="${current.rotation}"><output data-rotation-output>${Math.round(current.rotation)}°</output></label>
+                <div class="flex gap-2 mt-3">
+                    <button type="button" class="media-btn media-muted !py-2 flex-1" data-reframe-original ${isOriginal?'disabled':''}>Voltar ao original</button>
+                    <button type="button" class="media-btn media-muted !py-2 flex-1" data-reframe-auto ${isOriginal?'':'disabled'}>Restaurar IA</button>
+                </div>
+                <small class="text-gray-400 block mt-2" data-saved>Salvo</small>`;
+            const queueFramingChange=patch=>{
+                const latest=selectedReframeDecision()||item;
+                const values={scale:1,x:0,y:0,...latest.metadata?.manual_transform,...patch};
+                const scope=focusSelectedTakeForTransform();
+                applyDirectTransform({kind:'video',item,values},values);
+                card.querySelector('[data-saved]').textContent='Salvando…';
+                const version=(card._transformSaveVersion||0)+1;
+                card._transformSaveVersion=version;
+                editorPersistence.schedule(`transform:${item.id}:${scope.segment_start_ms}:${scope.segment_end_ms}`,()=>saveTransform(item.id,values,card,version,scope),220);
+            };
+            const queueTransformSave=event=>queueFramingChange({[event.target.dataset.transform]:Number(event.target.value)});
+            card.querySelectorAll('[data-transform]').forEach(input=>{input.oninput=queueTransformSave;input.onchange=queueTransformSave});
+            const fit=card.querySelector('[data-framing-fit]');
+            if(fit){
+                fit.value=current.fit||'';
+                fit.onchange=()=>queueFramingChange({fit:fit.value});
+                card.querySelector('[data-reframe-quarter-turn]').onclick=()=>{
+                    const rotation=Number((selectedReframeDecision()||item).metadata?.manual_transform?.rotation||0);
+                    queueFramingChange({rotation:((rotation+270)%360)-180});
+                };
+                card.querySelector('[data-reframe-full-frame]').onclick=()=>queueFramingChange({fit:'contain',scale:1,x:0,y:0});
+            }
+            card.querySelector('[data-reframe-original]').onclick=()=>saveTransform(item.id,{restore_original:true},card,null,focusSelectedTakeForTransform());
+            card.querySelector('[data-reframe-auto]').onclick=()=>saveTransform(item.id,{restore_auto:true},card,null,focusSelectedTakeForTransform());
+            list.append(card);
+        });
         if(isVideoSelection){const sourceId=String(inspectorSelection.id),defaults={brightness:0,contrast:100,saturation:100,temperature:0,red:0,yellow:0,green:0,cyan:0,blue:0,magenta:0},current={...defaults,...([...timeline.decisions||[]].reverse().find(item=>item.type==='color_adjustment'&&item.enabled!==false&&String(item.source_id)===sourceId)?.metadata?.adjustment||{})},card=document.createElement('article'),basic=[['Brilho','brightness',-100,100],['Contraste','contrast',0,200],['Saturação','saturation',0,200],['Temperatura','temperature',-100,100]],mixer=[['Vermelho','red'],['Amarelo','yellow'],['Verde','green'],['Ciano','cyan'],['Azul','blue'],['Magenta','magenta']];card.className='preview-decision';const slider=([label,key,min=-100,max=100])=>`<label class="block text-xs font-bold text-gray-500 mt-3">${label}<input data-color="${key}" class="preview-range mt-1" type="range" min="${min}" max="${max}" step="1" value="${current[key]}"></label>`;card.innerHTML=`<div class="flex items-center justify-between"><div><span class="preview-pill">Cor</span><strong class="block mt-2">Correção básica</strong><small class="text-gray-500 block mt-1">Aplicada somente neste take e no render final.</small></div><i class="fas fa-sliders text-amber-400"></i></div>${basic.map(slider).join('')}<div class="mt-5 pt-4 border-t border-slate-700"><strong class="text-sm">Misturador de cores</strong><small class="block text-xs text-gray-400 mt-1">Ajuste a presença de cada família de cor.</small>${mixer.map(slider).join('')}</div><div class="flex justify-between items-center mt-3"><button type="button" class="text-xs font-bold text-gray-400" data-reset-color>Restaurar cor</button><small class="text-gray-400" data-color-saved>Salvo</small></div>`;const valuesFromCard=()=>Object.fromEntries([...card.querySelectorAll('[data-color]')].map(field=>[field.dataset.color,Number(field.value)]));const preview=values=>{let decision=[...timeline.decisions].reverse().find(item=>item.type==='color_adjustment'&&String(item.source_id)===sourceId);if(!decision){decision={id:`local-color-${sourceId}`,type:'color_adjustment',source_id:sourceId,metadata:{}};timeline.decisions.push(decision)}decision.metadata={...decision.metadata,adjustment:{...defaults,...values}};for(const sourceClip of timeline.clips.filter(item=>String(item.asset_id)===sourceId))sourceClip.color_adjustment={...defaults,...values};const wasUsingMaster=useReviewMaster(),clip=(timeline.clips||[]).find(item=>String(item.asset_id)===sourceId&&globalMs>=item.timeline_in_ms&&globalMs<item.timeline_out_ms);if(clip){clip.color_adjustment={...defaults,...values};activeClip=clip;if(wasUsingMaster){timeline.review_master_url=null;seek(globalMs,!video.paused)}else requestPreviewRender()}else requestPreviewRender()};const save=()=>{const values=valuesFromCard(),saved=card.querySelector('[data-color-saved]');preview(values);saved.textContent='Salvando…';editorPersistence.schedule(`color:${sourceId}`,async()=>{try{applyTimeline(await api(`{% url 'external_media_project_preview' project.public_id %}colors/${sourceId}/`,values),false,true);saved.textContent='Salvo'}catch(error){saved.textContent=error.message}},220)};card.querySelectorAll('[data-color]').forEach(input=>input.oninput=save);card.querySelector('[data-reset-color]').onclick=async()=>{preview(defaults);try{applyTimeline(await api(`{% url 'external_media_project_preview' project.public_id %}colors/${sourceId}/`,{reset:true}),true,true)}catch(error){alert(error.message)}};list.append(card)}
         const colorSaved=list.querySelector('[data-color-saved]'),colorCard=colorSaved?.closest('.preview-decision');
         if(colorCard&&!colorCard.dataset.colorClipboard){colorCard.dataset.colorClipboard='true';const actions=document.createElement('div');actions.className='grid grid-cols-2 gap-2 mt-3';actions.innerHTML=`<button type="button" class="media-btn media-muted !py-2" data-copy-color><i class="fas fa-copy"></i> Copiar cor</button><button type="button" class="media-btn media-muted !py-2" data-paste-color ${colorSettingsClipboard?'':'disabled'}><i class="fas fa-paste"></i> Colar cor</button>`;colorSaved.closest('div').before(actions);const copy=actions.querySelector('[data-copy-color]'),paste=actions.querySelector('[data-paste-color]');copy.onclick=()=>{colorSettingsClipboard=Object.fromEntries([...colorCard.querySelectorAll('[data-color]')].map(field=>[field.dataset.color,Number(field.value)]));try{sessionStorage.setItem(COLOR_CLIPBOARD_KEY,JSON.stringify(colorSettingsClipboard))}catch(_){}paste.disabled=false;copy.innerHTML='<i class="fas fa-check"></i> Cor copiada'};paste.onclick=()=>{if(!colorSettingsClipboard)return;colorCard.querySelectorAll('[data-color]').forEach(field=>{if(Object.hasOwn(colorSettingsClipboard,field.dataset.color))field.value=colorSettingsClipboard[field.dataset.color]});const first=colorCard.querySelector('[data-color]');first?.dispatchEvent(new Event('input',{bubbles:true}));paste.innerHTML='<i class="fas fa-check"></i> Cor colada'}}
@@ -5491,7 +5553,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.getElementById('cancel-music-select').onclick=closeMusicSelector;musicSelectModal.addEventListener('click',event=>{if(event.target===musicSelectModal)closeMusicSelector()});
     document.addEventListener('dblclick',event=>{if(event.target.closest('.editor-track--music'))openMusicSelector()});
     let reframeSettingsClipboard=null;
-    function enhanceReframeClipboard(){list.querySelectorAll('[data-reframe-original]').forEach(original=>{const card=original.closest('article');if(!card||card.dataset.reframeClipboard)return;card.dataset.reframeClipboard='true';const actions=document.createElement('div');actions.className='flex gap-2 mt-2';actions.innerHTML=`<button type="button" class="media-btn media-muted !py-2 flex-1" data-copy-reframe><i class="fas fa-copy"></i> Copiar ajuste</button><button type="button" class="media-btn media-muted !py-2 flex-1" data-paste-reframe ${reframeSettingsClipboard?'':'disabled'}><i class="fas fa-paste"></i> Colar ajuste</button>`;const saved=card.querySelector('[data-saved]');saved?.before(actions);const copy=actions.querySelector('[data-copy-reframe]'),paste=actions.querySelector('[data-paste-reframe]');copy.onclick=()=>{reframeSettingsClipboard=Object.fromEntries([...card.querySelectorAll('[data-transform]')].map(field=>[field.dataset.transform,Number(field.value)]));list.querySelectorAll('[data-paste-reframe]').forEach(button=>button.disabled=false);copy.innerHTML='<i class="fas fa-check"></i> Copiado'};paste.onclick=async()=>{if(!reframeSettingsClipboard)return;const decision=selectedReframeDecision();if(!decision)return;const values={...reframeSettingsClipboard};try{paste.disabled=true;applyDirectTransform({kind:'video',item:decision,values},values);card.querySelector('[data-saved]').textContent='Salvando…';await saveTransform(decision.id,values,card);renderList()}finally{paste.disabled=false}}})}
+    function enhanceReframeClipboard(){list.querySelectorAll('[data-reframe-original]').forEach(original=>{const card=original.closest('article');if(!card||card.dataset.reframeClipboard)return;card.dataset.reframeClipboard='true';const actions=document.createElement('div');actions.className='flex gap-2 mt-2';actions.innerHTML=`<button type="button" class="media-btn media-muted !py-2 flex-1" data-copy-reframe><i class="fas fa-copy"></i> Copiar ajuste</button><button type="button" class="media-btn media-muted !py-2 flex-1" data-paste-reframe ${reframeSettingsClipboard?'':'disabled'}><i class="fas fa-paste"></i> Colar ajuste</button>`;const saved=card.querySelector('[data-saved]');saved?.before(actions);const copy=actions.querySelector('[data-copy-reframe]'),paste=actions.querySelector('[data-paste-reframe]');copy.onclick=()=>{reframeSettingsClipboard=Object.fromEntries([...card.querySelectorAll('[data-transform]')].map(field=>[field.dataset.transform,Number(field.value)]));const fit=card.querySelector('[data-framing-fit]');if(fit)reframeSettingsClipboard.fit=fit.value;list.querySelectorAll('[data-paste-reframe]').forEach(button=>button.disabled=false);copy.innerHTML='<i class="fas fa-check"></i> Copiado'};paste.onclick=async()=>{if(!reframeSettingsClipboard)return;const decision=selectedReframeDecision();if(!decision)return;const values={...reframeSettingsClipboard};try{paste.disabled=true;applyDirectTransform({kind:'video',item:decision,values},values);card.querySelector('[data-saved]').textContent='Salvando…';await saveTransform(decision.id,values,card);renderList()}finally{paste.disabled=false}}})}
     new MutationObserver(enhanceReframeClipboard).observe(list,{childList:true,subtree:true});
     // Tracks are revision data, not media metadata. Draw them before the
     // first source request so a slow proxy never leaves the editor showing

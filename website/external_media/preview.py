@@ -1722,6 +1722,11 @@ class TimelineRevisionService:
             transform['rotation'] = min(180.0, max(-180.0, float(values.get('rotation') or 0)))
         elif previous and 'rotation' in previous:
             transform['rotation'] = previous['rotation']
+        fit = values.get('fit', (previous or {}).get('fit', ''))
+        if fit not in ('', 'contain', 'cover'):
+            raise ValueError('Escolha um modo de enquadramento válido.')
+        if fit:
+            transform['fit'] = fit
         if previous == transform and target.get('enabled', True):
             return current
         # Moving a slider is an explicit manual framing choice, including when
