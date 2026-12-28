@@ -809,8 +809,8 @@
 
 <div data-project-validation>
 {% if validation_errors %}
-<div id="project-validation-errors" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800" role="alert">
-    <strong class="block font-bold">Confira o que falta para gerar o vídeo:</strong>
+<div id="project-validation-errors" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800" role="note">
+    <strong class="block font-bold">Para gerar o vídeo final, conclua estas etapas</strong>
     <ul class="mt-2 list-disc pl-5 space-y-1">{% for error in validation_errors %}<li>{{ error }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
@@ -819,7 +819,7 @@
 <div class="project-detail-footer">
 <form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}{% if project.has_manual_sequence %}<label class="flex items-center gap-2 mb-3 text-sm"><input type="checkbox" name="reset_manual_sequence" value="1" required> Substituir a sequência manual pela montagem dos blocos</label>{% endif %}<button data-generate-video class="media-btn media-primary w-full" {% if validation_errors %}disabled aria-describedby="project-validation-errors" style="opacity:.5"{% endif %}><i class="fas fa-wand-magic-sparkles"></i>Gerar vídeo</button></form>
 </div>
-<script src="{% static 'external_media_s3_upload.js' %}?v=2"></script>
+<script src="{% static 'external_media_s3_upload.js' %}?v=3"></script>
 <script src="{% static 'external_media_take_suggestions.js' %}"></script>
 <script>
 (function(){
@@ -1031,14 +1031,42 @@
     document.querySelectorAll('.camera-upload-form').forEach((form) => {
         const fileInput = form.querySelector('[data-camera-upload-file]');
         const status = form.querySelector('[data-camera-upload-status]');
+        const panel = form.closest('details');
+        const block = form.closest('[data-project-block-id]').dataset.projectBlockId;
+        const key = `camera:{{ member.pk }}:{{ project.public_id }}:${block}`;
         let uploading = false;
 
         function setStatus(message, isError = false) {
-            if (!status) return;
             status.textContent = message;
-            status.classList.remove('hidden', 'text-red-700', 'text-red-600');
-            status.classList.add(isError ? 'text-red-600' : 'text-red-700');
+            status.classList.remove('hidden', 'text-red-700', 'text-red-600', 'text-sky-300');
+            status.classList.add(isError ? 'text-red-600' : 'text-sky-300');
         }
+
+        function remember(stage) {
+            try {
+                if (stage) sessionStorage.setItem(key, JSON.stringify({stage, time: Date.now()}));
+                else sessionStorage.removeItem(key);
+            } catch { /* The upload also works with storage disabled. */ }
+        }
+
+        let previous;
+        try { previous = JSON.parse(sessionStorage.getItem(key)); } catch {}
+        if (previous && Date.now() - previous.time < 86400000) {
+            remember(null);
+            panel.classList.remove('hidden');
+            panel.open = true;
+            const notices = {
+                selecting: 'A página foi recarregada antes de receber o vídeo. Salve o vídeo no app Arquivos e selecione essa cópia.',
+                preparing: 'A página foi recarregada durante a preparação da câmera. Confira os uploads pendentes antes de selecionar o vídeo novamente.',
+                sending: 'A página foi recarregada durante o envio. Confira os uploads pendentes e a lista de câmeras.',
+                saved: 'Câmera extra enviada com sucesso.',
+            };
+            setStatus(notices[previous.stage], previous.stage !== 'saved');
+            status.scrollIntoView({block: 'center'});
+        }
+        fileInput.addEventListener('click', () => remember('selecting'));
+        fileInput.addEventListener('cancel', () => remember(null));
+        form.addEventListener('submit', event => event.preventDefault());
 
         async function uploadToS3(file) {
             const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
@@ -1062,24 +1090,46 @@
                 throw new Error(presign.detail || 'Não foi possível iniciar o envio. Confira a conexão e entre novamente se necessário.');
             }
 
+            let started = false;
             await ConnectS3Upload.transfer(file, presign, {
-                csrfToken, onStatus: setStatus, onProgress: percent => setStatus(`Enviando ${percent}%`),
+                csrfToken, onStatus: setStatus,
+                onProgress: percent => {
+                    if (!started) {
+                        started = true;
+                        remember('sending');
+                    }
+                    setStatus(`Enviando câmera extra · ${percent}%`);
+                },
             });
         }
 
-        fileInput?.addEventListener('change', async () => {
+        fileInput.addEventListener('change', async () => {
+            if (uploading) return;
             const file = fileInput.files?.[0];
-            if (!file || uploading) return;
-            if (!form.dataset.presignUrl) {
-                form.requestSubmit();
+            if (!file?.size) {
+                remember(null);
+                setStatus('O navegador não recebeu o vídeo. Selecione uma cópia local pelo app Arquivos.', true);
                 return;
             }
+            remember('preparing');
             uploading = true;
+            setStatus('Preparando câmera extra…');
+            const localData = form.dataset.presignUrl ? null : new FormData(form);
             fileInput.disabled = true;
             try {
-                await uploadToS3(file);
+                if (localData) {
+                    const response = await ConnectS3Upload.withScreenOn(() => fetch(form.action, {
+                        method: 'POST', body: localData, headers: {'X-Requested-With': 'XMLHttpRequest'},
+                    }));
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok || !result.id) throw new Error(result.detail || 'Não foi possível salvar a câmera.');
+                } else {
+                    await uploadToS3(file);
+                }
+                remember('saved');
                 window.location.reload();
             } catch (error) {
+                remember(null);
                 setStatus(error.message || 'Não foi possível enviar a câmera.', true);
                 fileInput.value = '';
                 fileInput.disabled = false;

@@ -69,8 +69,9 @@ tratar apenas uploads incompletos, preservando objetos concluídos.
 Referência: [limpeza de multipart uploads incompletos](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html).
 
 Em **Uploads pendentes**, selecione novamente o mesmo arquivo no mesmo navegador
-e perfil, em até 24 horas. O Labareda verifica o conteúdo em fatias de 16 MiB e
-consulta o S3 para enviar apenas as partes faltantes. O navegador guarda os dados
+e perfil, em até 24 horas. O Labareda verifica cada parte em fatias de 2 MiB antes de enviá-la.
+Na retomada, consulta o S3 e compara o conteúdo de cada parte recebida com o
+arquivo selecionado antes de enviar as partes faltantes. O navegador guarda os dados
 da sessão e a impressão digital do arquivo, sem armazenar o vídeo. Se o armazenamento
 do navegador estiver indisponível, o upload funciona sem retomada persistente.
 

@@ -98,7 +98,7 @@ test('an interrupted resumable upload leaves its remote parts intact', async () 
  assert.equal(h.posts.some(p => p.body.action === 'abort'), false);
 });
 
-test('a new page can resume a saved upload, rejecting a different file with the same size', async () => {
+function browserFixture() {
  class Element {
   constructor() { this.children = []; this.attrs = {}; }
   append(...children) { this.children.push(...children); }
@@ -137,6 +137,41 @@ test('a new page can resume a saved upload, rejecting a different file with the 
   return {window, list, get requested() {return requested;}, get released() {return released;},
    get reloaded() {return reloaded;}};
  }
+ return {page, storage};
+}
+
+test('a 20 GiB extra camera starts sending after one part on mobile', async () => {
+ const {page, storage} = browserFixture();
+ const phone = page();
+ phone.window.matchMedia = () => ({matches:true});
+ let read = 0;
+ function videoSlice(size) {
+  return {
+   size,
+   slice(start, end = size) { return videoSlice(Math.min(size, end) - start); },
+   async arrayBuffer() {
+    assert.ok(size <= 2 * MiB);
+    read += size;
+    if (read > 65 * MiB) throw new Error('Too much input before the first PUT');
+    return new ArrayBuffer(size);
+   },
+  };
+ }
+ const video = videoSlice(20 * 1024 ** 3);
+ const presign = {...plan, expires_at: Date.now() / 1000 + 3600,
+  allocation: {...plan.allocation, camera_role:'SECONDARY', position:0, size:video.size,
+   multipart:{token:'camera'}}};
+ const h = setup({window:phone.window, outcome:() => 'network'});
+ await assert.rejects(h.api.transfer(video, presign), /Uploads pendentes/);
+ assert.equal(h.posts[0].body.part_number, 1);
+ assert.equal(h.posts[0].body.allocation.position, 0);
+ assert.equal(h.sent[0].blob.size, 64 * MiB);
+ assert.ok(read <= 65 * MiB);
+ assert.ok(JSON.parse(Object.values(storage)[0]).parts[1]);
+});
+
+test('a new page can resume a saved upload, rejecting a different file with the same size', async () => {
+ const {page, storage} = browserFixture();
  const original = new Blob(['abcdef']);
  const presign = {...plan, part_size: 2, expires_at: Date.now() / 1000 + 3600,
   allocation: {...plan.allocation, size: original.size, multipart: {token:'upload-token'}}};

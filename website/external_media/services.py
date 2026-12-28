@@ -1743,8 +1743,11 @@ class ProjectService:
                 )
             effective_count = count or (1 if has_default else 0)
             minimum = block.min_occurrences if block.is_required else 0
-            if effective_count < minimum:
-                errors.append(f'{block.name}: envie pelo menos {minimum} vídeo(s).')
+            if effective_count < minimum and (block.pk, None) not in pending_cameras:
+                if minimum == 1:
+                    errors.append(f'{block.name}: envie o vídeo principal. Você pode enviar câmeras extras antes dele.')
+                else:
+                    errors.append(f'{block.name}: envie pelo menos {minimum} vídeos principais.')
             if block.max_occurrences > 0 and count > block.max_occurrences:
                 errors.append(f'{block.name}: máximo de {block.max_occurrences} vídeo(s).')
         for overlay in overlays if overlays is not None else OverlayTimelineService.ensure_project_overlays(project):

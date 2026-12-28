@@ -38,7 +38,7 @@
         });
     }
 
-    async function upload(file, presign, {csrfToken='', onProgress=()=>{}, received=[], resumable=false}={}) {
+    async function upload(file, presign, {csrfToken='', onProgress=()=>{}, received=[], resumable=false, beforePart}={}) {
         const requests = new Set(), controller = new AbortController();
         if (presign.upload_mode !== 'multipart') {
             if (file.size > 5 * 1024 ** 3) throw error('Este arquivo precisa de envio em partes. Recarregue a página para usar o novo upload.', 400);
@@ -70,6 +70,7 @@
                 const start = (number - 1) * partSize;
                 // Blob.slice retains a bounded view; never read the 8 GB file into JS memory.
                 const blob = file.slice(start, Math.min(file.size, start + partSize));
+                if (beforePart) await beforePart(number, blob);
                 for (let attempt = 0; attempt < 3; attempt++) {
                     if (stopped) return;
                     try {
@@ -87,7 +88,8 @@
                 }
             }
         }
-        const workers = Array.from({length:Math.min(3,count)}, () => worker());
+        const mobile = root.matchMedia?.('(pointer: coarse)').matches;
+        const workers = Array.from({length: Math.min(mobile ? 1 : 3, count)}, () => worker());
         try { await Promise.all(workers); }
         catch (failure) {
             stopped = true;
@@ -164,10 +166,10 @@
         try { root.localStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
     }
 
-    async function fingerprint(file, onProgress) {
+    async function fingerprint(file, onProgress = () => {}, chunkSize = 16 * 1024 ** 2) {
         // Hash every byte in bounded chunks, then hash the ordered chunk digests.
         // A reselected file must match even if its name, dates and size collide.
-        const chunkSize = 16 * 1024 ** 2;
+
         const digests = new Uint8Array(32 * Math.ceil(file.size / chunkSize));
         let percent = -1;
         for (let start = 0, index = 0; start < file.size; start += chunkSize, index++) {
@@ -182,6 +184,23 @@
         }
         const result = await root.crypto.subtle.digest('SHA-256', digests);
         return Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    // Persist each digest before its PUT. After a reload, only reuse parts
+    // whose full contents were checked against the newly selected file.
+    function partRecorder(key, session) {
+        return async (number, blob) => {
+            const digest = await fingerprint(blob, undefined, 2 * 1024 ** 2);
+            session.parts[number] = digest;
+            root.localStorage.setItem(key, JSON.stringify(session));
+        };
+    }
+
+    async function fileSample(file) {
+        const length = 64 * 1024;
+        const first = await fingerprint(file.slice(0, length));
+        if (file.size <= length) return first;
+        return first + await fingerprint(file.slice(file.size - length));
     }
 
     async function withSession(key, operation) {
@@ -209,20 +228,25 @@
             const key = canResume ? sessionKey(presign) : null;
 
             async function send() {
+                let beforePart;
                 if (key) {
-                    onStatus('Verificando arquivo para permitir a retomada…');
+                    onStatus('Preparando a primeira parte…');
+                    const session = {presign, filename: file.name, size: file.size, parts: {}};
                     try {
-                        const digest = await fingerprint(file, percent => onStatus(`Verificando arquivo para retomada… ${percent}%`));
-                        root.localStorage.setItem(key, JSON.stringify({
-                            presign, digest, filename: file.name, size: file.size,
-                        }));
+                        session.sample = await fileSample(file);
+                    } catch {
+                        throw error('O navegador não conseguiu ler o vídeo. Selecione uma cópia local pelo app Arquivos.');
+                    }
+                    try {
+                        root.localStorage.setItem(key, JSON.stringify(session));
                         saved = true;
+                        beforePart = partRecorder(key, session);
                     } catch {
                         onStatus('Enviando sem retomada neste navegador…');
                     }
                 }
                 try {
-                    await upload(file, presign, {...options, resumable: saved});
+                    await upload(file, presign, {...options, resumable: saved, beforePart});
                     onStatus('Concluindo envio…');
                     const result = await complete(presign, csrfToken);
                     if (saved) forget(key);
@@ -271,7 +295,8 @@
             heading.textContent = 'Uploads pendentes';
             list.append(heading);
         }
-        for (const [key, {presign, digest, filename, size}] of sessions) {
+        for (const [key, session] of sessions) {
+            const {presign, digest, filename, size} = session;
             const row = root.document.createElement('div');
             const name = root.document.createElement('p');
             const resume = root.document.createElement('button');
@@ -313,14 +338,32 @@
                 if (!file) return;
                 return run(() => withScreenOn(async () => {
                     status.textContent = 'Conferindo o arquivo selecionado…';
-                    if (file.size !== size || await fingerprint(file, percent => {
-                        status.textContent = `Conferindo arquivo… ${percent}%`;
-                    }) !== digest) {
-                        throw error('Escolha o mesmo arquivo usado no início do envio.');
+                    const mismatch = error('Escolha o mesmo arquivo usado no início do envio.');
+                    if (file.size !== size) throw mismatch;
+                    if (session.parts) {
+                        if (await fileSample(file) !== session.sample) throw mismatch;
+                    } else {
+                        // Sessions started by older pages used a whole-file digest.
+                        const original = await fingerprint(file, percent => {
+                            status.textContent = `Conferindo arquivo… ${percent}%`;
+                        });
+                        if (original !== digest) throw mismatch;
                     }
                     const remote = await post(presign.multipart_url, {...auth, action: 'status'}, csrfToken);
                     if (!remote.completed) {
-                        await upload(file, presign, {csrfToken, received: remote.parts, resumable: true,
+                        let beforePart;
+                        if (session.parts) {
+                            for (const [index, number] of remote.parts.entries()) {
+                                status.textContent = `Conferindo parte ${index + 1} de ${remote.parts.length}…`;
+                                const start = (number - 1) * presign.part_size;
+                                const blob = file.slice(start, start + presign.part_size);
+                                if (await fingerprint(blob, undefined, 2 * 1024 ** 2) !== session.parts[number]) {
+                                    throw mismatch;
+                                }
+                            }
+                            beforePart = partRecorder(key, session);
+                        }
+                        await upload(file, presign, {csrfToken, received: remote.parts, resumable: true, beforePart,
                             onProgress: percent => { status.textContent = `Enviando ${percent}%`; },
                         });
                     }

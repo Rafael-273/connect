@@ -1429,6 +1429,9 @@ def _prepare_s3_upload(storage_key, size, content_type):
 
 
 def _s3_upload_response(project, allocation, upload, content_type, *, broll=False):
+    if allocation.get('camera_role') == ProjectBlockMedia.CameraRole.SECONDARY:
+        logger.info('camera_upload_prepared project=%s size=%s multipart=%s',
+                    project.public_id, allocation['size'], bool(upload.get('multipart')))
     allocation['storage_key'] = upload['storage_key']
     if upload.get('multipart'):
         allocation['multipart'] = upload['multipart']
@@ -1476,7 +1479,10 @@ class ExternalMediaProjectUploadMultipartView(ExternalMediaRequiredMixin, View):
         service = S3DirectUpload(get_external_media_storage())
         try:
             if action == 'part':
-                return JsonResponse({'upload_url': service.part_url(allocation, data.get('part_number'))})
+                url = service.part_url(allocation, data.get('part_number'))
+                if data.get('part_number') == 1 and allocation.get('camera_role') == ProjectBlockMedia.CameraRole.SECONDARY:
+                    logger.info('camera_upload_first_part_signed project=%s size=%s', public_id, allocation['size'])
+                return JsonResponse({'upload_url': url})
             if action == 'status':
                 return JsonResponse(service.status(allocation))
             if action == 'abort':
