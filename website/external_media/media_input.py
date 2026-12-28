@@ -23,10 +23,11 @@ logger = logging.getLogger(__name__)
 class RemoteMediaSource(str):
     """A subprocess-safe URL carrying non-secret observability metadata."""
 
-    def __new__(cls, value, *, storage_name='', size_bytes=0):
+    def __new__(cls, value, *, storage_name='', size_bytes=0, if_match=None):
         instance = super().__new__(cls, value)
         instance.storage_name = storage_name
         instance.size_bytes = max(0, int(size_bytes or 0))
+        instance.if_match = if_match
         return instance
 
     def __repr__(self):
@@ -103,7 +104,7 @@ class LocalMediaInput(MediaInput):
 class S3MediaInput(MediaInput):
     mode = 'S3_STREAM'
 
-    def get_ffmpeg_input(self, *, version_id=None):
+    def get_ffmpeg_input(self, *, version_id=None, if_match=None):
         storage = self.field_file.storage
         name = self.field_file.name
         expires = int(settings.EXTERNAL_MEDIA_S3_URL_EXPIRATION_SECONDS)
@@ -115,6 +116,10 @@ class S3MediaInput(MediaInput):
             params = {'Bucket': storage.bucket_name, 'Key': key}
             if version_id:
                 params['VersionId'] = version_id
+            if if_match:
+                if any(not 32 <= ord(char) <= 126 for char in if_match):
+                    raise ValueError('Invalid S3 ETag')
+                params['IfMatch'] = if_match
             url = storage.connection.meta.client.generate_presigned_url(
                 'get_object',
                 Params=params,
@@ -131,7 +136,7 @@ class S3MediaInput(MediaInput):
             self.size_bytes,
             expires,
         )
-        return RemoteMediaSource(url, storage_name=name, size_bytes=self.size_bytes)
+        return RemoteMediaSource(url, storage_name=name, size_bytes=self.size_bytes, if_match=if_match)
 
     def workspace_estimate(self, *, output_count=1, needs_proxy=False):
         # The original stays in S3. Only outputs and small analysis artifacts

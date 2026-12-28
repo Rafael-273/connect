@@ -20,7 +20,7 @@ from .exceptions import ExternalMediaError
 from .media_input import media_input_factory
 from .quality_control import MediaQualityService
 from .services import VideoAssemblyService
-from .workspace import DiskCapacityGuard, JobWorkspace
+from .workspace import DiskCapacityGuard, InsufficientWorkspaceCapacity, JobWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -138,16 +138,19 @@ class SharedSourceProxyService:
         version = identity.get('version')
         if version and version != 'null':
             return media.get_ffmpeg_input(version_id=version)
-        # Non-versioned objects are read once with an S3 If-Match condition.
-        # FFmpeg then operates on that immutable local snapshot, not repeated
-        # unconditioned range requests against a mutable key.
+        # Prefer a local snapshot when it fits. Otherwise bind every HTTP
+        # range request to the same ETag for both FFprobe and FFmpeg.
         size = int(identity['size'])
         limit_mb = int(getattr(settings, 'EXTERNAL_MEDIA_SHARED_PROXY_SNAPSHOT_MAX_MB',
                                settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB))
         limit = limit_mb * 1024 ** 2
         if size > limit:
-            raise ExternalMediaError('O vídeo sem versionamento excede o limite seguro de materialização local.')
-        DiskCapacityGuard.require_capacity(size, workspace.path)
+            return media.get_ffmpeg_input(if_match=identity['etag'])
+        try:
+            DiskCapacityGuard.require_capacity(size, workspace.path)
+        except InsufficientWorkspaceCapacity:
+            logger.info('shared_proxy_conditional_stream reason=insufficient_snapshot_disk bytes=%s', size)
+            return media.get_ffmpeg_input(if_match=identity['etag'])
         from website.processing_costs.instrumentation import measure, record
         with measure('download_request'):
             response = field.storage.connection.meta.client.get_object(

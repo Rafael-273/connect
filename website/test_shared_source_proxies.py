@@ -200,7 +200,7 @@ from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import Mock
 from django.db import close_old_connections, connection
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 
 class SharedProxyConcurrencyTests(EditorFixture, TransactionTestCase):
@@ -286,6 +286,37 @@ class SharedProxyStorageTests(SimpleTestCase):
                 result = SharedSourceProxyService._input(field, Mock(), identity, workspace)
             self.assertEqual(result.read_bytes(), b'content')
         client.get_object.assert_called_once_with(Bucket='bucket', Key='key', IfMatch='etag')
+
+    @override_settings(USE_S3=True)
+    def test_unversioned_s3_streams_conditionally_when_snapshot_does_not_fit(self):
+        from types import SimpleNamespace
+
+        from website.external_media.ffmpeg_runner import FFmpegRunner
+        from website.external_media.media_input import S3MediaInput
+        from website.external_media.workspace import InsufficientWorkspaceCapacity
+
+        client = Mock()
+        client.generate_presigned_url.return_value = 'https://bucket.s3.amazonaws.com/source.mov'
+        field = SimpleNamespace(
+            name='source.mov', size=12 * 1024 ** 3,
+            storage=SimpleNamespace(bucket_name='bucket', connection=SimpleNamespace(meta=SimpleNamespace(client=client))),
+        )
+        identity = {'bucket': 'bucket', 'key': 'source.mov', 'etag': '"original"', 'size': field.size}
+        with patch('website.external_media.source_proxies.DiskCapacityGuard.require_capacity',
+                   side_effect=InsufficientWorkspaceCapacity):
+            source = SharedSourceProxyService._input(field, S3MediaInput(field), identity, Mock())
+
+        client.get_object.assert_not_called()
+        self.assertEqual(
+            client.generate_presigned_url.call_args.kwargs['Params'],
+            {'Bucket': 'bucket', 'Key': 'source.mov', 'IfMatch': '"original"'},
+        )
+        header = ['-headers', 'If-Match: "original"\r\n']
+        for command, expected in [
+            (['ffmpeg', '-i', source, 'proxy.mp4'], ['ffmpeg', *header, '-i', source, 'proxy.mp4']),
+            (['ffprobe', '-show_streams', source], ['ffprobe', '-show_streams', *header, source]),
+        ]:
+            self.assertEqual(FFmpegRunner._conditional_input_args(command), expected)
 
 
 class SharedProxyLeaseTests(EditorFixture, TransactionTestCase):

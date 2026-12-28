@@ -77,6 +77,22 @@ class FFmpegRunner:
         """Keep remote-input metadata while preserving legacy local command strings."""
         return value if isinstance(value, RemoteMediaSource) else str(value)
 
+    @staticmethod
+    def _conditional_input_args(command):
+        result = []
+        is_probe = 'ffprobe' in Path(str(command[0])).name.lower()
+        for index, arg in enumerate(command):
+            if isinstance(arg, RemoteMediaSource) and arg.if_match:
+                header = ['-headers', f'If-Match: {arg.if_match}\r\n']
+                if result and result[-1] == '-i':
+                    result[-1:-1] = header
+                elif is_probe and index == len(command) - 1:
+                    result.extend(header)
+                else:
+                    raise ExternalMediaError('Não foi possível aplicar a condição de leitura do vídeo no S3.')
+            result.append(arg)
+        return result
+
     def run(self, command: list[str], *, timeout: int | None = None) -> str:
         return self.run_capture(command, timeout=timeout).stdout
 
@@ -94,6 +110,7 @@ class FFmpegRunner:
         tighter timeout so a malformed source fails fast with a clear error
         instead of silently consuming the whole task budget.
         """
+        command = self._conditional_input_args(command)
         started = time.perf_counter()
         remote_inputs = [
             item for item in command

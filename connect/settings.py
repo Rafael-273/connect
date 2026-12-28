@@ -433,6 +433,7 @@ if USE_S3:
             'file_overwrite': False,
             'default_acl': None,
             'querystring_auth': True,
+            'signature_version': 's3v4',
         },
     }
     
