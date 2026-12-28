@@ -331,7 +331,8 @@
     .labareda-project-detail .media-shell :is(.border-white,.border-gray-300,.border-green-100,.border-sky-100,.border-violet-100) { border-color:#3c3d43; }
     .labareda-project-detail .media-shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { background-color:#191a1e; color:#f5f5f5; border-color:#414249; }
     .labareda-project-detail .media-shell input::placeholder { color:#92929b; }
-    .labareda-project-detail #project-validation-errors { background:#392124; border-color:#5b2c31; color:#ffadb1; }
+    .labareda-project-detail #project-validation-errors { background:#202126; border-color:#414249; color:#d4d4d8; }
+    .camera-upload-form [hidden] { display:none; }
     .labareda-project-detail .media-shell :is(a,button,summary,input,select,textarea):focus-visible { outline:2px solid #f3777b; outline-offset:3px; }
     .labareda-project-detail :is([data-custom-block-edit-modal],[data-custom-block-delete-modal],[data-media-trim-modal],[data-media-preview-modal]) > section { background:#202125; color:#f5f5f5; }
     .labareda-project-detail .media-trim-stat, .labareda-project-detail .media-trim-panel { background:#191a1e; border-color:#3c3d43; }
@@ -536,9 +537,11 @@
         </div>
     </div>
     <div class="project-media-block__body">
+        <div data-camera-list>
         {% if direct_media %}<div class="space-y-2 mb-4">{% for media in direct_media %}
         <div class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm"><div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">{% if media.camera_role == 'SECONDARY' %}{{ media.camera_label|default:"Câmera extra" }}{% if media.position == 0 %} · Aguardando vídeo principal{% endif %} · {% endif %}{{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div><div class="flex items-center gap-1 shrink-0">{% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}<form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover"><i class="fas fa-trash"></i></button></form></div></div>
         {% endfor %}</div>{% endif %}
+        </div>
         {% if direct_media %}
         <section class="order-3 mt-4 overflow-hidden rounded-xl border border-violet-100 bg-violet-50/30{% if not direct_brolls %} hidden{% endif %}" data-broll-assets-list>
             <div class="flex items-center justify-between gap-3 border-b border-violet-100 bg-violet-50/70 px-3 py-2"><div class="flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-xs text-white"><i class="fas fa-photo-film"></i></span><div><strong class="block text-sm text-gray-900">Elementos</strong><span class="block text-xs text-gray-500">Elementos visuais de apoio do vídeo</span></div></div>{% if not direct_brolls %}<button type="button" class="project-media-action" aria-label="Fechar elementos" onclick="document.getElementById('direct-elements-panel').open=false;this.closest('[data-broll-assets-list]').classList.add('hidden')"><i class="fas fa-xmark"></i></button>{% endif %}</div>
@@ -627,6 +630,7 @@
                 <p class="order-1 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3 text-sm mb-3"><i class="fas fa-triangle-exclamation mr-2"></i>Este bloco possui um vídeo padrão configurado, mas o arquivo não está disponível no armazenamento. Reenvie-o no admin-panel para utilizá-lo automaticamente.</p>
             {% endif %}
         {% endif %}
+        <div class="order-5" data-camera-list>
         {% if item.extra_media %}
         <section class="order-5 mb-4 overflow-hidden rounded-xl border border-sky-100 bg-sky-50/30">
             <div class="flex items-center justify-between border-b border-sky-100 bg-sky-50/70 px-3 py-2"><div class="flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-600 text-xs text-white"><i class="fas fa-camera"></i></span><div><strong class="block text-sm text-gray-900">Câmeras extras</strong><span class="block text-xs text-gray-500">Ângulos adicionais para alternar na edição</span></div></div><span class="rounded-full bg-white px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-sky-700">{{ item.extra_media|length }} câmera{{ item.extra_media|length|pluralize:"s" }}</span></div>
@@ -643,6 +647,7 @@
             </div>
         </section>
         {% endif %}
+        </div>
         {% for media in item.missing_media %}
         <div class="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 mb-2"><div class="min-w-0"><strong class="block text-amber-900">Arquivo não disponível</strong><span class="text-xs text-amber-800">{{ media.original_filename }} — envie o vídeo novamente.</span></div><form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover referência antiga"><i class="fas fa-trash"></i></button></form></div>
         {% endfor %}
@@ -819,13 +824,13 @@
 <div class="project-detail-footer">
 <form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}{% if project.has_manual_sequence %}<label class="flex items-center gap-2 mb-3 text-sm"><input type="checkbox" name="reset_manual_sequence" value="1" required> Substituir a sequência manual pela montagem dos blocos</label>{% endif %}<button data-generate-video class="media-btn media-primary w-full" {% if validation_errors %}disabled aria-describedby="project-validation-errors" style="opacity:.5"{% endif %}><i class="fas fa-wand-magic-sparkles"></i>Gerar vídeo</button></form>
 </div>
-<script src="{% static 'external_media_s3_upload.js' %}?v=3"></script>
+<script src="{% static 'external_media_s3_upload.js' %}?v=4"></script>
 <script src="{% static 'external_media_take_suggestions.js' %}"></script>
 <script>
 (function(){
     const MIN_TRIM_SECONDS = 0.1;
     let validationRequest = 0;
-    async function refreshProjectValidation() {
+    async function refreshProjectValidation(cameraCard = null) {
         const requestId = ++validationRequest;
         try {
             const response = await fetch(window.location.href, {credentials: 'same-origin', cache: 'no-store'});
@@ -833,6 +838,12 @@
             const html = await response.text();
             if (requestId !== validationRequest) return;
             const updated = new DOMParser().parseFromString(html, 'text/html');
+            if (cameraCard) {
+                const block = cameraCard.dataset.projectBlockId;
+                const list = updated.querySelector(`[data-project-block-id="${block}"] [data-camera-list]`);
+                if (!list?.querySelector('[data-media-id], .project-uploaded-media')) return false;
+                cameraCard.querySelector('[data-camera-list]').replaceChildren(...list.childNodes);
+            }
             const sourceErrors = updated.querySelector('[data-project-validation]');
             const sourceButton = updated.querySelector('[data-generate-video]');
             const errors = document.querySelector('[data-project-validation]');
@@ -843,6 +854,7 @@
             button.style.opacity = sourceButton.disabled ? '.5' : '';
             if (sourceButton.disabled) button.setAttribute('aria-describedby', 'project-validation-errors');
             else button.removeAttribute('aria-describedby');
+            return true;
         } catch (_) {
             // A atualização será tentada após o próximo envio ou recarga da página.
         }
@@ -1032,9 +1044,17 @@
         const fileInput = form.querySelector('[data-camera-upload-file]');
         const status = form.querySelector('[data-camera-upload-status]');
         const panel = form.closest('details');
-        const block = form.closest('[data-project-block-id]').dataset.projectBlockId;
+        const card = form.closest('[data-project-block-id]');
+        const block = card.dataset.projectBlockId;
         const key = `camera:{{ member.pk }}:{{ project.public_id }}:${block}`;
         let uploading = false;
+        let selecting = false;
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'media-btn media-muted';
+        retry.textContent = 'Enviar arquivo selecionado';
+        retry.hidden = true;
+        status.after(retry);
 
         function setStatus(message, isError = false) {
             status.textContent = message;
@@ -1044,34 +1064,66 @@
 
         function remember(stage) {
             try {
-                if (stage) sessionStorage.setItem(key, JSON.stringify({stage, time: Date.now()}));
-                else sessionStorage.removeItem(key);
+                if (stage) {
+                    sessionStorage.setItem(key, JSON.stringify({stage, time: Date.now()}));
+                } else {
+                    sessionStorage.removeItem(key);
+                }
             } catch { /* The upload also works with storage disabled. */ }
+        }
+
+        function reveal() {
+            panel.classList.remove('hidden');
+            panel.open = true;
+            status.scrollIntoView({block: 'center'});
+        }
+
+        const filesHint = 'No iPhone, salve o vídeo em Arquivos e escolha essa cópia em “Escolher Arquivo”.';
+        function checkSelection() {
+            if (uploading || !selecting) return;
+            retry.hidden = !fileInput.files?.[0]?.size;
+            setStatus(retry.hidden
+                ? 'Aguardando o vídeo do aparelho. ' + filesHint
+                : 'Arquivo disponível. Toque para iniciar o envio.');
         }
 
         let previous;
         try { previous = JSON.parse(sessionStorage.getItem(key)); } catch {}
         if (previous && Date.now() - previous.time < 86400000) {
             remember(null);
-            panel.classList.remove('hidden');
-            panel.open = true;
-            const notices = {
-                selecting: 'A página foi recarregada antes de receber o vídeo. Salve o vídeo no app Arquivos e selecione essa cópia.',
-                preparing: 'A página foi recarregada durante a preparação da câmera. Confira os uploads pendentes antes de selecionar o vídeo novamente.',
-                sending: 'A página foi recarregada durante o envio. Confira os uploads pendentes e a lista de câmeras.',
-                saved: 'Câmera extra enviada com sucesso.',
-            };
-            setStatus(notices[previous.stage], previous.stage !== 'saved');
-            status.scrollIntoView({block: 'center'});
+            selecting = previous.stage === 'selecting';
+            if (selecting) {
+                checkSelection();
+            } else {
+                setStatus('O envio foi interrompido. Confira a lista de câmeras e os uploads pendentes antes de tentar de novo.', true);
+            }
+            reveal();
         }
-        fileInput.addEventListener('click', () => remember('selecting'));
-        fileInput.addEventListener('cancel', () => remember(null));
-        form.addEventListener('submit', event => event.preventDefault());
+        fileInput.addEventListener('click', () => {
+            selecting = true;
+            remember('selecting');
+            setStatus('Aguardando o vídeo do aparelho…');
+        });
+        fileInput.addEventListener('cancel', () => {
+            if (uploading) return;
+            remember(null);
+            selecting = false;
+            setStatus('Nenhum vídeo novo foi selecionado. ' + filesHint);
+        });
+        window.addEventListener('pageshow', checkSelection);
+        window.addEventListener('focus', checkSelection);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) checkSelection();
+        });
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            if (fileInput.files?.length) sendCamera();
+        });
 
         async function uploadToS3(file) {
             const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
             const field = (name) => form.querySelector(`[name="${name}"]`)?.value || '';
-            setStatus('Preparando envio…');
+            setStatus(`Preparando câmera extra · ${file.name} · ${formatFileSize(file.size)}`);
             const presignResponse = await fetch(form.dataset.presignUrl, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
@@ -1103,8 +1155,13 @@
             });
         }
 
-        fileInput.addEventListener('change', async () => {
+        fileInput.addEventListener('input', sendCamera);
+        fileInput.addEventListener('change', sendCamera);
+        retry.addEventListener('click', sendCamera);
+        async function sendCamera() {
             if (uploading) return;
+            selecting = false;
+            retry.hidden = true;
             const file = fileInput.files?.[0];
             if (!file?.size) {
                 remember(null);
@@ -1113,7 +1170,8 @@
             }
             remember('preparing');
             uploading = true;
-            setStatus('Preparando câmera extra…');
+            setStatus(`Preparando ${file.name} · ${formatFileSize(file.size)}`);
+            reveal();
             const localData = form.dataset.presignUrl ? null : new FormData(form);
             fileInput.disabled = true;
             try {
@@ -1126,16 +1184,20 @@
                 } else {
                     await uploadToS3(file);
                 }
-                remember('saved');
-                window.location.reload();
+                remember(null);
+                fileInput.value = '';
+                setStatus(`Câmera extra enviada · ${file.name}`);
+                const refreshed = await refreshProjectValidation(card);
+                if (!refreshed) setStatus(`${file.name} foi salvo. Atualize a página para ver a câmera.`);
             } catch (error) {
                 remember(null);
                 setStatus(error.message || 'Não foi possível enviar a câmera.', true);
-                fileInput.value = '';
+                retry.hidden = Boolean(error.resumable);
+            } finally {
                 fileInput.disabled = false;
                 uploading = false;
             }
-        });
+        }
     });
     document.querySelectorAll('.media-upload-form').forEach((form) => {
         const fileInput = form.querySelector('[data-trim-file]');

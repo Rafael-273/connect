@@ -252,7 +252,11 @@
                     if (saved) forget(key);
                     return result;
                 } catch (failure) {
-                    if (saved) throw error(failure.message + ' Use “Uploads pendentes” para retomar.', failure.status);
+                    if (saved) {
+                        const interrupted = error(failure.message + ' Use “Uploads pendentes” para retomar.', failure.status);
+                        interrupted.resumable = true;
+                        throw interrupted;
+                    }
                     throw failure;
                 }
             }
