@@ -2394,6 +2394,33 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
 
         self.assertIn(self.version, list(form.fields['template_version'].queryset))
 
+    def test_extra_camera_can_arrive_before_the_primary_video(self):
+        project = self.make_project()
+        url = reverse('external_media_project_upload', args=[project.public_id, self.block.pk])
+        detail_url = reverse('external_media_project_detail', args=[project.public_id])
+        self.assertContains(self.client.get(detail_url), 'Adicionar câmera extra')
+
+        response = self.client.post(url, {
+            'camera_role': 'SECONDARY', 'camera_position': '0', 'camera_label': 'Lateral',
+            'file': SimpleUploadedFile('lateral.mp4', b'video', content_type='video/mp4'),
+        })
+        self.assertEqual(response.status_code, 302)
+        camera = ProjectBlockMedia.objects.get(project=project)
+        self.assertEqual(camera.position, 0)
+        self.assertContains(self.client.get(detail_url), 'Aguardando vídeo principal')
+        self.assertTrue(ProjectService.validate_uploads(project))
+
+        response = self.client.post(url, {
+            'file': SimpleUploadedFile('principal.mp4', b'video', content_type='video/mp4'),
+        })
+        self.assertEqual(response.status_code, 302)
+        primary = ProjectBlockMedia.objects.get(project=project, camera_role='PRIMARY')
+        camera.refresh_from_db()
+        self.assertEqual(camera.position, primary.position)
+        self.assertEqual(ProjectService.validate_uploads(project), [])
+        manifest = SourceManifestBuilder.build(project)
+        self.assertTrue(any(len(group['source_ids']) == 2 for group in manifest['multicam_groups']))
+
     def test_upload_is_attached_to_the_correct_block(self):
         project = self.make_project()
         response = self.client.post(

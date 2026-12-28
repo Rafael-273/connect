@@ -1710,19 +1710,26 @@ class ProjectService:
         file_exists = file_exists or ProjectService.file_exists
         counts = {}
         direct_count = 0
+        pending_cameras = {}
         errors = []
         for item in project.block_media.all():
             if item.editor_only:
                 continue
-            if file_exists(item.file):
-                counts[item.block_id] = counts.get(item.block_id, 0) + 1
-                if not item.block_id and not item.custom_block_id:
-                    direct_count += 1
-            else:
-                owner = item.block or item.custom_block
+            owner = item.block or item.custom_block
+            if not file_exists(item.file):
                 errors.append(
                     f'{owner.name if owner else "Vídeo principal"}: o vídeo enviado não está mais disponível. Envie-o novamente.'
                 )
+                continue
+            if item.camera_role == item.CameraRole.SECONDARY:
+                if item.position == 0 and owner:
+                    pending_cameras[(item.block_id, item.custom_block_id)] = owner.name
+                continue
+            counts[item.block_id] = counts.get(item.block_id, 0) + 1
+            if not item.block_id and not item.custom_block_id:
+                direct_count += 1
+        for owner_name in pending_cameras.values():
+            errors.append(f'{owner_name}: envie o vídeo principal para vincular a câmera extra.')
         if not project_editor_settings(project).blocks.exists():
             if not direct_count:
                 errors.append('Envie o vídeo principal do projeto.')

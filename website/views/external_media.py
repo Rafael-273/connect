@@ -742,6 +742,7 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
             version_formats=FORMATS, version_framing_choices=FRAMING_CHOICES,
             has_template_scenes=project.editor_settings.blocks.exists(),
             direct_media=direct_media,
+            direct_primary_media=[m for m in direct_media if m.camera_role == ProjectBlockMedia.CameraRole.PRIMARY],
             direct_brolls=direct_brolls,
             plugins=project.editor_settings.plugins.all(),
             steps=project.pipeline_steps.order_by('order', 'pk'),
@@ -1057,6 +1058,50 @@ class ExternalMediaProjectDeleteView(ExternalMediaRequiredMixin, View):
             cls._delete_storage_prefix(storage, f'{prefix}/{directory}', retained)
 
 
+def _camera_primary_id(media, raw_position):
+    if str(raw_position) == '0':
+        # Position zero is reserved for angles waiting for a primary take.
+        return None
+    try:
+        position = int(raw_position)
+    except (TypeError, ValueError):
+        position = None
+    primary_id = media.filter(
+        position=position, camera_role=ProjectBlockMedia.CameraRole.PRIMARY,
+    ).values_list('pk', flat=True).first()
+    if primary_id is None:
+        raise ValueError('Escolha o vídeo principal ao qual esta câmera pertence.')
+    return primary_id
+
+
+def _save_project_camera(item, *, primary_id=None):
+    """Save under the project lock and attach any angles waiting for a take."""
+    scope = dict(project=item.project, block=item.block, custom_block=item.custom_block)
+    all_media = ProjectBlockMedia.all_objects.filter(**scope)
+    active = ProjectBlockMedia.objects.filter(**scope, editor_only=item.editor_only)
+    primaries = active.filter(camera_role=ProjectBlockMedia.CameraRole.PRIMARY)
+    if item.camera_role == ProjectBlockMedia.CameraRole.PRIMARY:
+        if all_media.filter(position=item.position).exists():
+            item.position = (all_media.aggregate(value=Max('position'))['value'] or 0) + 1
+        item.save()
+        if not item.editor_only:
+            active.filter(position=0, camera_role=ProjectBlockMedia.CameraRole.SECONDARY).update(position=item.position)
+        return
+
+    if primary_id is not None:
+        primary = primaries.filter(pk=primary_id).first()
+        if primary is None:
+            raise ValueError('O vídeo principal foi removido. Escolha outro vídeo para esta câmera.')
+        item.position = primary.position
+    elif item.position == 0:
+        item.position = primaries.order_by('position', 'pk').values_list('position', flat=True).first() or 0
+    slot = all_media.filter(position=item.position)
+    if item.camera_order != 1 or item.position == 0 or primary_id is not None or slot.exists():
+        order = slot.aggregate(value=Max('camera_order'))['value']
+        item.camera_order = max(1, order or 0) + 1
+    item.save()
+
+
 class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
     @staticmethod
     def _enqueue_preview(item):
@@ -1104,40 +1149,46 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
         messages.error(request, detail)
         return redirect('external_media_project_detail', public_id=public_id)
 
+    custom = False
+
     def post(self, request, public_id, block_id):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         if project.status != ExternalMediaProject.Status.DRAFT:
             return self._error_response(request, public_id, 'Os uploads ficam bloqueados após iniciar o pipeline.')
-        block = get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version)
+        block = (get_object_or_404(ProjectCustomBlock, pk=block_id, project=project) if self.custom
+                 else get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version))
+        owner = {'custom_block': block} if self.custom else {'block': block}
+        media = project.block_media.filter(**owner)
+        all_media = ProjectBlockMedia.all_objects.filter(project=project, **owner)
         form = ProjectBlockMediaForm(request.POST, request.FILES)
         if not form.is_valid():
             return self._error_response(request, public_id, 'Não foi possível enviar o vídeo: ' + ' '.join(
                 error for errors in form.errors.values() for error in errors
             ))
         existing_camera_key = (form.cleaned_data.get('camera_key') or '').strip()
-        existing_camera = project.block_media.filter(
-            block=block, camera_key=existing_camera_key,
-        ).order_by('camera_order', 'pk').first() if existing_camera_key else None
+        existing_camera = media.filter(camera_key=existing_camera_key).order_by('camera_order', 'pk').first() if existing_camera_key else None
         requested_camera_role = (
             existing_camera.camera_role if existing_camera
             else form.cleaned_data.get('camera_role') or ProjectBlockMedia.CameraRole.PRIMARY
         )
         is_extra_camera = requested_camera_role == ProjectBlockMedia.CameraRole.SECONDARY
         count = sum(
-            1 for existing in project.block_media.filter(
-                block=block, camera_role=ProjectBlockMedia.CameraRole.PRIMARY,
-            ) if ProjectService.file_exists(existing.file)
+            1 for existing in media.filter(camera_role=ProjectBlockMedia.CameraRole.PRIMARY) if ProjectService.file_exists(existing.file)
         )
         if not existing_camera and not is_extra_camera and block.max_occurrences > 0 and count >= block.max_occurrences:
             return self._error_response(request, public_id, f'O bloco {block.name} aceita no máximo {block.max_occurrences} vídeo(s).')
         item = form.save(commit=False)
         item.project = project
-        item.block = block
+        if self.custom:
+            item.custom_block = block
+        else:
+            item.block = block
+        primary_id = None
         item.camera_role = requested_camera_role
         item.camera_hint = form.cleaned_data.get('camera_hint') or ProjectBlockMedia.CameraHint.AUTO
         if existing_camera:
             item.position = (
-                ProjectBlockMedia.all_objects.filter(project=project, block=block)
+                all_media
                 .aggregate(value=Max('position'))['value'] or 0
             ) + 1
             item.camera_order = 1
@@ -1146,23 +1197,15 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
             item.camera_hint = existing_camera.camera_hint
         elif is_extra_camera:
             try:
-                item.position = int(request.POST.get('camera_position') or 0)
-            except (TypeError, ValueError):
-                item.position = 0
-            primary_exists = project.block_media.filter(
-                block=block, position=item.position,
-                camera_role=ProjectBlockMedia.CameraRole.PRIMARY,
-            ).exists()
-            if not primary_exists:
-                return self._error_response(request, public_id, 'Escolha o vídeo principal ao qual esta câmera pertence.')
-            item.camera_order = (
-                ProjectBlockMedia.all_objects.filter(project=project, block=block, position=item.position)
-                .aggregate(value=Max('camera_order'))['value'] or 0
-            ) + 1
+                primary_id = _camera_primary_id(media, request.POST.get('camera_position'))
+            except ValueError as error:
+                return self._error_response(request, public_id, str(error))
+            item.position = 0
+            item.camera_order = 2
             item.camera_key = f'camera-{get_random_string(12).lower()}'
         else:
             item.position = (
-                ProjectBlockMedia.all_objects.filter(project=project, block=block)
+                all_media
                 .aggregate(value=Max('position'))['value'] or 0
             ) + 1
             item.camera_order = 1
@@ -1176,7 +1219,14 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
         item.trim_start_ms = ProjectBlockMediaForm.seconds_to_ms(form.cleaned_data.get('trim_start_seconds')) or 0
         item.trim_end_ms = ProjectBlockMediaForm.seconds_to_ms(form.cleaned_data.get('trim_end_seconds'))
         item.preview_status = ProjectBlockMedia.PreviewStatus.PENDING
-        item.save()
+        try:
+            with transaction.atomic():
+                locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+                if locked.status != ExternalMediaProject.Status.DRAFT:
+                    return self._error_response(request, public_id, 'Os uploads ficam bloqueados após iniciar o pipeline.')
+                _save_project_camera(item, primary_id=primary_id)
+        except ValueError as error:
+            return self._error_response(request, public_id, str(error))
         self._enqueue_preview(item)
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({
@@ -1228,37 +1278,30 @@ class ExternalMediaProjectDirectUploadView(ExternalMediaProjectUploadView):
             return self._error_response(request, public_id, 'Envie um vídeo principal para a biblioteca.')
         if is_extra_camera and len(forms) > 1:
             return self._error_response(request, public_id, 'Envie uma câmera extra por vez para vinculá-la ao vídeo principal correto.')
-        direct_media = ProjectBlockMedia.all_objects.filter(
-            project=project, editor_only=editor_only, block__isnull=True, custom_block__isnull=True,
-        )
-        next_position = (direct_media.aggregate(value=Max('position'))['value'] or 0) + 1
+        direct_media = project.block_media.filter(editor_only=editor_only, block__isnull=True, custom_block__isnull=True)
+        primary_id = None
         if is_extra_camera:
             try:
-                camera_position = int(request.POST.get('camera_position') or 0)
-            except (TypeError, ValueError):
-                camera_position = 0
-            primary_exists = direct_media.filter(
-                position=camera_position, camera_role=ProjectBlockMedia.CameraRole.PRIMARY,
-            ).exists()
-            if not primary_exists:
-                return self._error_response(request, public_id, 'Escolha o vídeo principal ao qual esta câmera pertence.')
+                primary_id = _camera_primary_id(direct_media, request.POST.get('camera_position'))
+            except ValueError as error:
+                return self._error_response(request, public_id, str(error))
         created = []
         with transaction.atomic():
             locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
             if not accepts_project_upload(locked, editor_only=editor_only):
                 return self._error_response(request, public_id, 'Os uploads estão indisponíveis neste estado do projeto.')
-            for index, form in enumerate(forms):
+            for form in forms:
                 item = form.save(commit=False)
-                item.project = project
+                item.project = locked
                 item.editor_only = editor_only
                 if is_extra_camera:
-                    item.position = camera_position
+                    item.position = 0
                     item.camera_role = ProjectBlockMedia.CameraRole.SECONDARY
                     item.camera_key = f'camera-{get_random_string(12).lower()}'
-                    item.camera_order = (direct_media.filter(position=camera_position).aggregate(value=Max('camera_order'))['value'] or 0) + 1
+                    item.camera_order = 2
                     item.camera_label = (form.cleaned_data.get('camera_label') or '').strip() or 'Câmera extra'
                 else:
-                    item.position = next_position + index
+                    item.position = (direct_media.aggregate(value=Max('position'))['value'] or 0) + 1
                     item.camera_role = ProjectBlockMedia.CameraRole.PRIMARY
                     item.camera_key = 'primary'
                     item.camera_order = 1
@@ -1269,7 +1312,10 @@ class ExternalMediaProjectDirectUploadView(ExternalMediaProjectUploadView):
                 item.trim_start_ms = ProjectBlockMediaForm.seconds_to_ms(form.cleaned_data.get('trim_start_seconds')) or 0
                 item.trim_end_ms = ProjectBlockMediaForm.seconds_to_ms(form.cleaned_data.get('trim_end_seconds'))
                 item.preview_status = ProjectBlockMedia.PreviewStatus.PENDING
-                item.save()
+                try:
+                    _save_project_camera(item, primary_id=primary_id)
+                except ValueError as error:
+                    return self._error_response(request, public_id, str(error))
                 created.append(item)
         for item in created:
             if editor_only:
@@ -1361,24 +1407,7 @@ class ExternalMediaProjectCustomBlockReorderView(ExternalMediaRequiredMixin, Vie
 
 
 class ExternalMediaProjectCustomBlockUploadView(ExternalMediaProjectUploadView):
-    def post(self, request, public_id, block_id):
-        project = get_object_or_404(ExternalMediaProject, public_id=public_id, status=ExternalMediaProject.Status.DRAFT)
-        block = get_object_or_404(ProjectCustomBlock, pk=block_id, project=project)
-        form = ProjectBlockMediaForm(request.POST, request.FILES)
-        if not form.is_valid():
-            return self._error_response(request, public_id, 'Não foi possível enviar o vídeo: ' + ' '.join(error for errors in form.errors.values() for error in errors))
-        item = form.save(commit=False)
-        item.project = project
-        item.custom_block = block
-        item.position = (ProjectBlockMedia.objects.filter(project=project, custom_block=block).aggregate(value=Max('position'))['value'] or 0) + 1
-        item.original_filename = item.file.name
-        item.file_size = item.file.size
-        item.preview_status = ProjectBlockMedia.PreviewStatus.PENDING
-        item.save()
-        self._enqueue_preview(item)
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return JsonResponse({'id': item.pk, 'name': item.original_filename, 'size': item.file_size, 'status_url': reverse('external_media_project_media_status', args=[project.public_id, item.pk]), 'delete_url': reverse('external_media_project_media_delete', args=[project.public_id, item.pk])})
-        return redirect('external_media_project_detail', public_id=public_id)
+    custom = True
 
 
 # ── S3 direct-upload helpers ──────────────────────────────────────────────────
@@ -1474,6 +1503,8 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
     ExternalMediaProjectUploadCompleteView to create the DB record.
     """
 
+    custom = False
+
     def post(self, request, public_id, block_id):
         if not settings.USE_S3:
             return JsonResponse({'detail': 'Upload direto ao S3 requer USE_S3=TRUE.'}, status=400)
@@ -1481,7 +1512,11 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         if project.status != ExternalMediaProject.Status.DRAFT:
             return JsonResponse({'detail': 'Os uploads ficam bloqueados após iniciar o pipeline.'}, status=400)
-        block = get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version)
+        block = (get_object_or_404(ProjectCustomBlock, pk=block_id, project=project) if self.custom
+                 else get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version))
+        owner = {'custom_block': block} if self.custom else {'block': block}
+        media = project.block_media.filter(**owner)
+        all_media = ProjectBlockMedia.all_objects.filter(project=project, **owner)
 
         try:
             data = json.loads(request.body)
@@ -1499,9 +1534,7 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
 
         # ── camera/position allocation (mirrors ExternalMediaProjectUploadView) ──
         existing_camera_key = str(data.get('camera_key') or '').strip()
-        existing_camera = project.block_media.filter(
-            block=block, camera_key=existing_camera_key,
-        ).order_by('camera_order', 'pk').first() if existing_camera_key else None
+        existing_camera = media.filter(camera_key=existing_camera_key).order_by('camera_order', 'pk').first() if existing_camera_key else None
         camera_role = (
             existing_camera.camera_role if existing_camera
             else str(data.get('camera_role') or ProjectBlockMedia.CameraRole.PRIMARY)
@@ -1509,7 +1542,7 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
         is_extra = camera_role == ProjectBlockMedia.CameraRole.SECONDARY
 
         count = sum(
-            1 for m in project.block_media.filter(block=block, camera_role=ProjectBlockMedia.CameraRole.PRIMARY)
+            1 for m in media.filter(camera_role=ProjectBlockMedia.CameraRole.PRIMARY)
             if ProjectService.file_exists(m.file)
         )
         if not existing_camera and not is_extra and block.max_occurrences > 0 and count >= block.max_occurrences:
@@ -1518,23 +1551,23 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
         camera_hint = str(data.get('camera_hint') or ProjectBlockMedia.CameraHint.AUTO)
         camera_label = str(data.get('camera_label') or '').strip()
 
+        primary_id = None
         if existing_camera:
-            position = (ProjectBlockMedia.all_objects.filter(project=project, block=block)
+            position = (all_media
                         .aggregate(v=Max('position'))['v'] or 0) + 1
             camera_order = 1
             camera_key = existing_camera.camera_key
             camera_label = existing_camera.camera_label
             camera_hint = existing_camera.camera_hint
         elif is_extra:
-            camera_pos = int(data.get('camera_position') or 0)
-            if not project.block_media.filter(block=block, position=camera_pos, camera_role=ProjectBlockMedia.CameraRole.PRIMARY).exists():
-                return JsonResponse({'detail': 'Escolha o vídeo principal ao qual esta câmera pertence.'}, status=400)
-            camera_order = (ProjectBlockMedia.all_objects.filter(project=project, block=block, position=camera_pos)
-                            .aggregate(v=Max('camera_order'))['v'] or 0) + 1
+            try:
+                primary_id = _camera_primary_id(media, data.get('camera_position'))
+            except ValueError as error:
+                return JsonResponse({'detail': str(error)}, status=400)
+            position, camera_order = 0, 2
             camera_key = f'camera-{get_random_string(12).lower()}'
-            position = camera_pos
         else:
-            position = (ProjectBlockMedia.all_objects.filter(project=project, block=block)
+            position = (all_media
                         .aggregate(v=Max('position'))['v'] or 0) + 1
             camera_order = 1
             camera_key = 'primary'
@@ -1544,7 +1577,7 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
 
         # ── compute storage key ──
         storage_key = direct_project_upload_path(
-            SimpleNamespace(project=project, block_id=block.pk, block=block, position=position),
+            SimpleNamespace(project=project, block_id=None if self.custom else block.pk, block=None if self.custom else block, position=position),
             filename,
         )
 
@@ -1555,8 +1588,9 @@ class ExternalMediaProjectUploadPresignView(ExternalMediaRequiredMixin, View):
 
         allocation = {
             'project_id': str(project.public_id),
-            'block_id': block.pk,
-            'custom_block_id': None,
+            'block_id': None if self.custom else block.pk,
+            'custom_block_id': block.pk if self.custom else None,
+            'camera_primary_id': primary_id,
             'storage_key': storage_key,
             'filename': filename,
             'size': file_size,
@@ -1598,15 +1632,17 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
             project=project, editor_only=editor_only, block__isnull=True, custom_block__isnull=True,
         )
         is_extra = data.get('camera_role') == ProjectBlockMedia.CameraRole.SECONDARY
+        primary_id = None
         if is_extra:
+            if editor_only:
+                return JsonResponse({'detail': 'Envie um vídeo principal para a biblioteca.'}, status=400)
             try:
-                position = int(data.get('camera_position') or 0)
-            except (ValueError, TypeError):
-                position = 0
-            if editor_only or not media.filter(position=position, camera_role=ProjectBlockMedia.CameraRole.PRIMARY).exists():
-                return JsonResponse({'detail': 'Escolha o vídeo principal ao qual esta câmera pertence.'}, status=400)
+                active = project.block_media.filter(editor_only=False, block__isnull=True, custom_block__isnull=True)
+                primary_id = _camera_primary_id(active, data.get('camera_position'))
+            except ValueError as error:
+                return JsonResponse({'detail': str(error)}, status=400)
+            position, camera_order = 0, 2
             camera_key = f'camera-{get_random_string(12).lower()}'
-            camera_order = (media.filter(position=position).aggregate(value=Max('camera_order'))['value'] or 0) + 1
             camera_label = str(data.get('camera_label') or '').strip()[:80] or 'Câmera extra'
         else:
             position = (media.aggregate(value=Max('position'))['value'] or 0) + 1
@@ -1621,6 +1657,7 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
         allocation = {
             'project_id': str(project.public_id), 'block_id': None, 'custom_block_id': None,
             'editor_only': editor_only, 'storage_key': storage_key, 'filename': filename, 'size': file_size, 'position': position,
+            'camera_primary_id': primary_id,
             'camera_key': camera_key, 'camera_order': camera_order, 'camera_label': camera_label,
             'camera_role': ProjectBlockMedia.CameraRole.SECONDARY if is_extra else ProjectBlockMedia.CameraRole.PRIMARY,
             'camera_hint': str(data.get('camera_hint') or ProjectBlockMedia.CameraHint.AUTO),
@@ -1630,59 +1667,8 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
         return _s3_upload_response(project, allocation, upload, str(data.get('content_type') or 'video/octet-stream'))
 
 
-class ExternalMediaProjectCustomBlockUploadPresignView(ExternalMediaRequiredMixin, View):
-    """Same as ExternalMediaProjectUploadPresignView but for custom blocks (no camera logic)."""
-
-    def post(self, request, public_id, block_id):
-        if not settings.USE_S3:
-            return JsonResponse({'detail': 'Upload direto ao S3 requer USE_S3=TRUE.'}, status=400)
-
-        project = get_object_or_404(ExternalMediaProject, public_id=public_id, status=ExternalMediaProject.Status.DRAFT)
-        block = get_object_or_404(ProjectCustomBlock, pk=block_id, project=project)
-
-        try:
-            data = json.loads(request.body)
-            file_size = int(data.get('size') or 0)
-        except (ValueError, TypeError, AttributeError):
-            return JsonResponse({'detail': 'Corpo da requisição inválido.'}, status=400)
-
-        filename = str(data.get('filename') or '').strip()
-        content_type = str(data.get('content_type') or 'video/octet-stream').strip() or 'video/octet-stream'
-
-        if Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
-            return JsonResponse({'detail': 'Formato não suportado. Envie MP4, MOV, MKV, WEBM, AVI ou M4V.'}, status=400)
-        if file_size <= 0 or file_size > settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB * 1024 * 1024:
-            return JsonResponse({'detail': f'O vídeo excede o limite de {settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB} MB.'}, status=400)
-
-        position = (ProjectBlockMedia.objects.filter(project=project, custom_block=block)
-                    .aggregate(v=Max('position'))['v'] or 0) + 1
-        storage_key = direct_project_upload_path(
-            SimpleNamespace(project=project, block_id=None, block=None, position=position),
-            filename,
-        )
-
-        try:
-            upload = _prepare_s3_upload(storage_key, file_size, content_type)
-        except Exception:
-            return JsonResponse({'detail': 'Não foi possível gerar o acesso de upload ao S3.'}, status=500)
-
-        allocation = {
-            'project_id': str(project.public_id),
-            'block_id': None,
-            'custom_block_id': block.pk,
-            'storage_key': storage_key,
-            'filename': filename,
-            'size': file_size,
-            'position': position,
-            'camera_key': 'primary',
-            'camera_role': ProjectBlockMedia.CameraRole.PRIMARY,
-            'camera_order': 1,
-            'camera_label': 'Câmera principal',
-            'camera_hint': ProjectBlockMedia.CameraHint.AUTO,
-            'trim_start_ms': 0,
-            'trim_end_ms': None,
-        }
-        return _s3_upload_response(project, allocation, upload, content_type)
+class ExternalMediaProjectCustomBlockUploadPresignView(ExternalMediaProjectUploadPresignView):
+    custom = True
 
 
 class ExternalMediaProjectBrollUploadPresignView(ExternalMediaRequiredMixin, View):
@@ -1868,23 +1854,16 @@ class ExternalMediaProjectUploadCompleteView(ExternalMediaRequiredMixin, View):
         )
         try:
             with transaction.atomic():
+                locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
                 if editor_only or allocation.get('multipart'):
-                    locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
                     existing = locked.block_media.filter(file=item.file.name).first()
                     if existing:
                         return self.upload_result(project, existing)
-                    if not accepts_project_upload(locked, editor_only=editor_only):
-                        return JsonResponse({'detail': 'Os uploads estão indisponíveis neste estado do projeto.'}, status=409)
-                    scope = ProjectBlockMedia.all_objects.filter(
-                        project=locked, block=block, custom_block=custom_block,
-                    )
-                    slot = scope.filter(position=item.position)
-                    # A paused upload can finish after another take has used its position.
-                    if item.camera_role == ProjectBlockMedia.CameraRole.PRIMARY and slot.exists():
-                        item.position = (scope.aggregate(value=Max('position'))['value'] or 0) + 1
-                    elif slot.filter(camera_order=item.camera_order).exists():
-                        item.camera_order = (slot.aggregate(value=Max('camera_order'))['value'] or 0) + 1
-                item.save()
+                if not accepts_project_upload(locked, editor_only=editor_only):
+                    return JsonResponse({'detail': 'Os uploads estão indisponíveis neste estado do projeto.'}, status=409)
+                _save_project_camera(item, primary_id=allocation.get('camera_primary_id'))
+        except ValueError as error:
+            return JsonResponse({'detail': str(error)}, status=400)
         except IntegrityError:
             return JsonResponse({'detail': 'Conflito ao registrar o vídeo. Tente novamente.'}, status=409)
 

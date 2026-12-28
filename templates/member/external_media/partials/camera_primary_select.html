@@ -1,0 +1,13 @@
+{% if primary_media %}
+<label class="text-xs font-semibold text-gray-600">
+    Vídeo principal
+    <select name="camera_position" required class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+        {% for media in primary_media %}
+        <option value="{{ media.position }}">{{ media.original_filename }}</option>
+        {% endfor %}
+    </select>
+</label>
+{% else %}
+<input type="hidden" name="camera_position" value="0">
+<p class="text-xs text-gray-500">A câmera extra será vinculada ao primeiro vídeo principal enviado aqui.</p>
+{% endif %}
