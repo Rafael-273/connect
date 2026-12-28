@@ -366,6 +366,7 @@
 {% block media_bottom_nav %}{% endblock %}
 
 {% block media_content %}
+{% include 'member/external_media/partials/resumable_uploads.html' %}
 {% if project.current_timeline_revision_id and project.status == 'FINISHED' or project.current_timeline_revision_id and project.status == 'AWAITING_REVIEW' %}
 {% include 'member/external_media/partials/version_dialog_styles.html' %}
 {% include 'member/external_media/partials/version_dialog.html' %}
@@ -544,12 +545,12 @@
         <section class="order-3 mt-4 overflow-hidden rounded-xl border border-violet-100 bg-violet-50/30{% if not direct_brolls %} hidden{% endif %}" data-broll-assets-list>
             <div class="flex items-center justify-between gap-3 border-b border-violet-100 bg-violet-50/70 px-3 py-2"><div class="flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-xs text-white"><i class="fas fa-photo-film"></i></span><div><strong class="block text-sm text-gray-900">Elementos</strong><span class="block text-xs text-gray-500">Elementos visuais de apoio do vídeo</span></div></div>{% if not direct_brolls %}<button type="button" class="project-media-action" aria-label="Fechar elementos" onclick="document.getElementById('direct-elements-panel').open=false;this.closest('[data-broll-assets-list]').classList.add('hidden')"><i class="fas fa-xmark"></i></button>{% endif %}</div>
             <div class="space-y-2 p-2" data-broll-assets-items>{% for broll in direct_brolls %}<div class="flex items-center justify-between gap-3 rounded-lg border border-violet-100 bg-white p-3"><div class="min-w-0"><strong class="block truncate"><i class="fas {% if broll.media_type == 'VIDEO' %}fa-video{% else %}fa-image{% endif %} mr-1 text-violet-600"></i>{{ broll.original_filename }}</strong><span class="text-xs text-gray-500">{{ broll.get_media_type_display }}</span></div><form method="post" action="{% url 'external_media_project_broll_delete' project.public_id broll.public_id %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover elemento"><i class="fas fa-trash"></i></button></form></div>{% endfor %}</div>
-            <details id="direct-elements-panel" class="project-add-more p-2"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar elemento</summary><div class="mt-3" data-broll-upload-list><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_broll_upload' project.public_id %}" class="grid gap-3 rounded-lg border border-violet-100 bg-white p-3 sm:grid-cols-[1fr_10rem]" data-broll-upload-form>{% csrf_token %}<span class="hidden" data-broll-form-title>Novo elemento</span><label class="text-xs font-bold text-gray-600">Arquivo do elemento<input type="file" name="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" required class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal" data-broll-file></label><label class="text-xs font-bold text-gray-600">Duração (s)<input type="number" name="duration_seconds" min=".1" max="3600" step=".1" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"></label><p class="text-xs text-gray-500 sm:col-span-2">Envie uma imagem, QR Code ou vídeo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-violet-700 sm:col-span-2" data-broll-upload-status></p></form></div></details>
+            <details id="direct-elements-panel" class="project-add-more p-2"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar elemento</summary><div class="mt-3" data-broll-upload-list><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_broll_upload' project.public_id %}" class="grid gap-3 rounded-lg border border-violet-100 bg-white p-3 sm:grid-cols-[1fr_10rem]"{% if use_s3 %} data-video-presign-url="{% url 'external_media_project_direct_broll_upload_presign' project.public_id %}"{% endif %} data-broll-upload-form>{% csrf_token %}<span class="hidden" data-broll-form-title>Novo elemento</span><label class="text-xs font-bold text-gray-600">Arquivo do elemento<input type="file" name="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" required class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal" data-broll-file></label><label class="text-xs font-bold text-gray-600">Duração (s)<input type="number" name="duration_seconds" min=".1" max="3600" step=".1" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"></label><p class="text-xs text-gray-500 sm:col-span-2">Envie uma imagem, QR Code ou vídeo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-violet-700 sm:col-span-2" data-broll-upload-status></p></form></div></details>
         </section>
-        <details id="direct-camera-panel" class="project-upload-slot relative hidden mt-4 rounded-xl p-3"><summary class="cursor-pointer text-sm font-semibold text-gray-700"><i class="fas fa-camera mr-2" style="color:#C90905"></i>Adicionar câmera extra</summary><button type="button" class="project-media-action absolute right-3 top-3" aria-label="Fechar câmera extra" onclick="const panel=this.closest('details');panel.open=false;panel.classList.add('hidden')"><i class="fas fa-xmark"></i></button><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="camera-upload-form mt-3 grid gap-3 md:grid-cols-2">{% csrf_token %}<input type="hidden" name="camera_role" value="SECONDARY"><div><label class="text-xs font-semibold text-gray-600">Vídeo principal</label><select name="camera_position" required class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">{% for media in direct_media %}{% if media.camera_role == 'PRIMARY' %}<option value="{{ media.position }}">{{ media.original_filename }}</option>{% endif %}{% endfor %}</select></div><div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Câmera lateral" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div><div class="md:col-span-2"><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div><p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_mb }} MB por arquivo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status></p></form></details>
+        <details id="direct-camera-panel" class="project-upload-slot relative hidden mt-4 rounded-xl p-3"><summary class="cursor-pointer text-sm font-semibold text-gray-700"><i class="fas fa-camera mr-2" style="color:#C90905"></i>Adicionar câmera extra</summary><button type="button" class="project-media-action absolute right-3 top-3" aria-label="Fechar câmera extra" onclick="const panel=this.closest('details');panel.open=false;panel.classList.add('hidden')"><i class="fas fa-xmark"></i></button><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="camera-upload-form mt-3 grid gap-3 md:grid-cols-2"{% if use_s3 %} data-presign-url="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="hidden" name="camera_role" value="SECONDARY"><div><label class="text-xs font-semibold text-gray-600">Vídeo principal</label><select name="camera_position" required class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">{% for media in direct_media %}{% if media.camera_role == 'PRIMARY' %}<option value="{{ media.position }}">{{ media.original_filename }}</option>{% endif %}{% endfor %}</select></div><div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Câmera lateral" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div><div class="md:col-span-2"><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div><p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status></p></form></details>
         {% endif %}
         {% if direct_media %}<details class="project-add-more mt-4"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar outro vídeo</summary>{% endif %}
-        <section class="project-upload-slot {% if direct_media %}mt-3{% endif %} rounded-xl p-3"><div class="mb-3 flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-xs text-white"><i class="fas fa-upload"></i></span><div><strong class="block text-sm text-gray-900">{% if direct_media %}Adicionar outro vídeo{% else %}Enviar vídeos do projeto{% endif %}</strong><span class="block text-xs text-gray-500">Selecione um ou mais vídeos. O envio começa automaticamente; cada vídeo poderá ser cortado depois que o preview estiver pronto.</span></div></div><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="space-y-2">{% csrf_token %}<input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input" onchange="if (this.files.length) this.form.requestSubmit()"><p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_mb }} MB por arquivo.</p></form></section>
+        <section class="project-upload-slot {% if direct_media %}mt-3{% endif %} rounded-xl p-3"><div class="mb-3 flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-xs text-white"><i class="fas fa-upload"></i></span><div><strong class="block text-sm text-gray-900">{% if direct_media %}Adicionar outro vídeo{% else %}Enviar vídeos do projeto{% endif %}</strong><span class="block text-xs text-gray-500">Selecione um ou mais vídeos. O envio começa automaticamente; cada vídeo poderá ser cortado depois que o preview estiver pronto.</span></div></div><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="space-y-2"{% if use_s3 %} data-direct-upload-presign="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input"{% if not use_s3 %} onchange="if (this.files.length) this.form.requestSubmit()"{% endif %}><p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo.</p><p data-direct-upload-status aria-live="polite" class="text-sm text-gray-700"></p></form></section>
         {% if direct_media %}</details>{% endif %}
     </div>
 </section>
@@ -703,7 +704,7 @@
                         <div class="flex items-center justify-between sm:col-span-2"><strong class="text-sm text-gray-700" data-broll-form-title>Novo elemento</strong><button type="button" class="hidden text-xs text-red-600" data-remove-broll-form>Remover</button></div>
                         <label class="text-xs font-bold text-gray-600">Duração sugerida (s)<input type="number" name="duration_seconds" min=".1" max="3600" step=".1" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"></label>
                         <label class="text-xs font-bold text-gray-600 sm:col-span-2">Foto, PNG/QR Code ou vídeo<input type="file" name="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" required class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal" data-broll-file></label>
-                        <p class="text-xs text-gray-500 sm:col-span-2">Vídeos: MP4, MOV, MKV, WEBM, AVI ou M4V · imagens: PNG, JPG ou WEBP · máx. {{ external_media_max_upload_mb }} MB por arquivo.</p>
+                        <p class="text-xs text-gray-500 sm:col-span-2">Vídeos: MP4, MOV, MKV, WEBM, AVI ou M4V · imagens: PNG, JPG ou WEBP · máx. {{ external_media_max_upload_display }} por arquivo.</p>
                         <p class="hidden text-xs font-semibold text-violet-700 sm:col-span-2" data-broll-upload-status></p>
                     </form>
                 </div>
@@ -722,7 +723,7 @@
                 <input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input flex-1" data-trim-file>
                 <span class="hidden media-btn media-muted" data-upload-status><i class="fas fa-upload"></i><span data-upload-status-label>Enviando 0%</span></span>
             </div>
-            <p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_mb }} MB por arquivo.</p>
+            <p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo.</p>
             <input type="hidden" name="trim_start_seconds" value="" data-trim-start-hidden>
             <input type="hidden" name="trim_end_seconds" value="" data-trim-end-hidden>
             <p class="hidden rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" data-trim-preview-error>
@@ -786,7 +787,7 @@
                 <div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Convidada" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div>
                 <div><label class="text-xs font-semibold text-gray-600">Enquadramento (opcional)</label><select name="camera_hint" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"><option value="AUTO">Automático</option><option value="SPEAKER_A">Participante 1</option><option value="SPEAKER_B">Participante 2</option><option value="WIDE">Plano geral</option><option value="OTHER">Outro</option></select></div>
                 <div><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div>
-                <p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_mb }} MB por arquivo. O envio começa ao escolher o arquivo.</p>
+                <p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. O envio começa ao escolher o arquivo.</p>
                 <p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status></p>
             </form>
         </details>
@@ -822,7 +823,7 @@
 <div class="project-detail-footer">
 <form method="post" action="{% url 'external_media_project_run' project.public_id %}">{% csrf_token %}{% if project.has_manual_sequence %}<label class="flex items-center gap-2 mb-3 text-sm"><input type="checkbox" name="reset_manual_sequence" value="1" required> Substituir a sequência manual pela montagem dos blocos</label>{% endif %}<button data-generate-video class="media-btn media-primary w-full" {% if validation_errors %}disabled aria-describedby="project-validation-errors" style="opacity:.5"{% endif %}><i class="fas fa-wand-magic-sparkles"></i>Gerar vídeo</button></form>
 </div>
-<script src="{% static 'external_media_s3_upload.js' %}"></script>
+<script src="{% static 'external_media_s3_upload.js' %}?v=2"></script>
 <script src="{% static 'external_media_take_suggestions.js' %}"></script>
 <script>
 (function(){
@@ -995,6 +996,39 @@
     function fmt(value) {
         return Number.isFinite(value) ? value.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') : '';
     }
+    document.querySelectorAll('[data-direct-upload-presign]').forEach(form => {
+        const input = form.querySelector('[name=file]');
+        const status = form.querySelector('[data-direct-upload-status]');
+        const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]').value;
+        input.addEventListener('change', async () => {
+            const files = Array.from(input.files);
+            if (!files.length) return;
+            input.disabled = true;
+            try {
+                for (const file of files) {
+                    const show = message => { status.textContent = `${file.name} · ${message}`; };
+                    show('Preparando envio…');
+                    const response = await fetch(form.dataset.directUploadPresign, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+                        body: JSON.stringify({filename: file.name, size: file.size, content_type: file.type}),
+                    });
+                    const presign = await response.json().catch(() => ({}));
+                    if (!response.ok || !presign.allocation) {
+                        throw new Error(presign.detail || 'Não foi possível preparar o envio.');
+                    }
+                    await ConnectS3Upload.transfer(file, presign, {
+                        csrfToken, onStatus: show, onProgress: percent => show(`Enviando ${percent}%`),
+                    });
+                }
+                window.location.reload();
+            } catch (error) {
+                status.textContent = error.message;
+                input.value = '';
+                input.disabled = false;
+            }
+        });
+    });
     document.querySelectorAll('.camera-upload-form').forEach((form) => {
         const fileInput = form.querySelector('[data-camera-upload-file]');
         const status = form.querySelector('[data-camera-upload-status]');
@@ -1027,10 +1061,9 @@
             const presign = await presignResponse.json().catch(() => ({}));
             if (!presignResponse.ok) throw new Error(presign.detail || 'Não foi possível iniciar o envio.');
 
-            await ConnectS3Upload.upload(file, presign, {csrfToken, onProgress:percent=>setStatus(`Enviando ${percent}%`)});
-
-            setStatus('Salvando câmera…');
-            await ConnectS3Upload.complete(presign, csrfToken);
+            await ConnectS3Upload.transfer(file, presign, {
+                csrfToken, onStatus: setStatus, onProgress: percent => setStatus(`Enviando ${percent}%`),
+            });
         }
 
         fileInput?.addEventListener('change', async () => {
@@ -1241,23 +1274,18 @@
                     return;
                 }
 
-                // 2. Envio direto ao S3, em partes para arquivos grandes
+                const setUploadStatus = message => {
+                    if (uploadStatusLabel) uploadStatusLabel.textContent = message;
+                };
                 try {
-                    await ConnectS3Upload.upload(file, presign, {csrfToken, onProgress:percent=>{
-                        if(uploadStatusLabel)uploadStatusLabel.textContent=`Enviando ${percent}%`;
-                    }});
-                } catch (e) {
-                    showUploadError(e.message || 'Falha ao enviar o arquivo. Verifique sua conexão e tente novamente.');
-                    return;
-                }
-
-                // 3. Confirmar com Django para criar o registro e enfileirar preview
-                try {
-                    if(uploadStatusLabel)uploadStatusLabel.textContent='Concluindo envio…';
-                    addUploadResult(form, await ConnectS3Upload.complete(presign, csrfToken));
+                    const result = await ConnectS3Upload.transfer(file, presign, {
+                        csrfToken, onStatus: setUploadStatus,
+                        onProgress: percent => setUploadStatus(`Enviando ${percent}%`),
+                    });
+                    addUploadResult(form, result);
                     processNextFile();
                 } catch (e) {
-                    showUploadError(e.message || 'Vídeo enviado, mas não foi possível registrar. Recarregue a página.');
+                    showUploadError(e.message || 'Falha ao enviar o arquivo. Verifique sua conexão e tente novamente.');
                 }
                 return;
             }
@@ -2214,8 +2242,10 @@
             form.dataset.uploading = 'true'; setBusy(true); setStatus('Iniciando upload…');
             try {
                 let uploadResult;
-                if (form.dataset.presignUrl) {
-                    const presignResponse = await fetch(form.dataset.presignUrl, {
+                const videoFile = /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(file.name);
+                const presignUrl = form.dataset.presignUrl || (videoFile && form.dataset.videoPresignUrl);
+                if (presignUrl) {
+                    const presignResponse = await fetch(presignUrl, {
                         method: 'POST', credentials: 'same-origin',
                         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest'},
                         body: JSON.stringify({
@@ -2227,14 +2257,15 @@
                     const presign = await jsonOrRedirect(presignResponse);
                     if (!presign) return;
                     if (!presignResponse.ok) throw new Error(presign.detail || 'Não foi possível iniciar o upload.');
-                    await ConnectS3Upload.upload(file, presign, {csrfToken:csrf, onProgress:percent=>setStatus(`Enviando para o S3: ${percent}%`)});
-                    setStatus('Registrando B-roll…');
-                    uploadResult = await ConnectS3Upload.complete(presign, csrf);
+                    uploadResult = await ConnectS3Upload.transfer(file, presign, {
+                        csrfToken: csrf, onStatus: setStatus,
+                        onProgress: percent => setStatus(`Enviando para o S3: ${percent}%`),
+                    });
                 } else {
-                    const response = await fetch(form.action, {
+                    const response = await ConnectS3Upload.withScreenOn(() => fetch(form.action, {
                         method: 'POST', credentials: 'same-origin', body: formData,
                         headers: {'X-CSRFToken': csrf, 'X-Requested-With': 'XMLHttpRequest'},
-                    });
+                    }));
                     const result = await jsonOrRedirect(response);
                     if (!result) return;
                     if (!response.ok) throw new Error(result.detail || 'Não foi possível enviar o B-roll.');

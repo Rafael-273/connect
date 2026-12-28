@@ -615,6 +615,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 {{ audio_effects_schema|json_script:"editor-audio-effects-schema" }}
 {{ audio_effects_presets|json_script:"editor-audio-effects-presets" }}
 <div class="preview-shell">
+    {% include 'member/external_media/partials/resumable_uploads.html' with editor_uploads=True %}
     <div class="preview-layout">
         <nav class="editor-preview-tools" aria-label="Ferramentas da edição">
             <button type="button" data-open-audio-mixer><i class="fas fa-sliders" aria-hidden="true"></i><span>Mixagem</span></button>
@@ -953,12 +954,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 
 <script src="{% static 'external_media_editor_view.js' %}"></script>
 <script src="{% static 'external_media_editor_timeline.js' %}"></script>
-<script src="{% static 'external_media_s3_upload.js' %}"></script>
+<script src="{% static 'external_media_s3_upload.js' %}?v=2"></script>
 <link rel="stylesheet" href="{% static 'external_media_stock.css' %}?v=7">
 <link rel="stylesheet" href="{% static 'external_media_audio_catalog.css' %}?v=1">
 <script src="{% static 'external_media_stock.js' %}?v=7"></script>
 <script src="{% static 'external_media_audio_catalog.js' %}?v=3"></script>
-<script src="{% static 'external_media_editor_media.js' %}?v=4"></script>
+<script src="{% static 'external_media_editor_media.js' %}?v=5"></script>
 <script src="{% static 'external_media_editor_precision.js' %}"></script>
 <script src="{% static 'external_media_editor_state.js' %}?v=20261216-history"></script>
 <script src="{% static 'external_media_editor_journal.js' %}"></script>

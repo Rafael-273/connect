@@ -516,6 +516,7 @@ urlpatterns = [
     path('member/media/projects/<uuid:public_id>/blocks/<int:block_id>/brolls/', ExternalMediaProjectBrollUploadView.as_view(), name='external_media_project_broll_upload'),
     path('member/media/projects/<uuid:public_id>/brolls/', ExternalMediaProjectBrollUploadView.as_view(), name='external_media_project_direct_broll_upload'),
     path('member/media/projects/<uuid:public_id>/custom-blocks/<int:block_id>/brolls/', ExternalMediaProjectBrollUploadView.as_view(), {'custom': True}, name='external_media_project_custom_broll_upload'),
+    path('member/media/projects/<uuid:public_id>/brolls/presign/', ExternalMediaProjectBrollUploadPresignView.as_view(), name='external_media_project_direct_broll_upload_presign'),
     path('member/media/projects/<uuid:public_id>/blocks/<int:block_id>/brolls/presign/', ExternalMediaProjectBrollUploadPresignView.as_view(), name='external_media_project_broll_upload_presign'),
     path('member/media/projects/<uuid:public_id>/custom-blocks/<int:block_id>/brolls/presign/', ExternalMediaProjectBrollUploadPresignView.as_view(), {'custom': True}, name='external_media_project_custom_broll_upload_presign'),
     path('member/media/projects/<uuid:public_id>/brolls/uploads/complete/', ExternalMediaProjectBrollUploadCompleteView.as_view(), name='external_media_project_broll_upload_complete'),

@@ -38,7 +38,7 @@
         });
     }
 
-    async function upload(file, presign, {csrfToken='', onProgress=()=>{}}={}) {
+    async function upload(file, presign, {csrfToken='', onProgress=()=>{}, received=[], resumable=false}={}) {
         const requests = new Set(), controller = new AbortController();
         if (presign.upload_mode !== 'multipart') {
             if (file.size > 5 * 1024 ** 3) throw error('Este arquivo precisa de envio em partes. Recarregue a página para usar o novo upload.', 400);
@@ -54,9 +54,20 @@
             loaded.set(number, bytes);
             onProgress(Math.min(100, Math.floor([...loaded.values()].reduce((sum, value) => sum + value, 0) / file.size * 100)));
         };
+        for (const number of received) {
+            if (Number.isInteger(number) && number >= 1 && number <= count) {
+                loaded.set(number, Math.min(partSize, file.size - (number - 1) * partSize));
+            }
+        }
+        const confirmed = new Set(loaded.keys());
+        if (confirmed.size) {
+            onProgress(Math.floor([...loaded.values()].reduce((sum, bytes) => sum + bytes, 0) / file.size * 100));
+        }
         async function worker() {
             while (!stopped && next <= count) {
-                const number = next++, start = (number - 1) * partSize;
+                const number = next++;
+                if (confirmed.has(number)) continue;
+                const start = (number - 1) * partSize;
                 // Blob.slice retains a bounded view; never read the 8 GB file into JS memory.
                 const blob = file.slice(start, Math.min(file.size, start + partSize));
                 for (let attempt = 0; attempt < 3; attempt++) {
@@ -85,7 +96,7 @@
             await Promise.allSettled(workers);
             // Abort after in-flight PUTs stop; otherwise a late part could arrive
             // after cleanup. Bucket lifecycle rules cover browser/tab termination.
-            await post(presign.multipart_url, {...auth, action:'abort'}, csrfToken).catch(() => {});
+            if (!resumable) await post(presign.multipart_url, {...auth, action:'abort'}, csrfToken).catch(() => {});
             throw failure;
         }
     }
@@ -104,7 +115,248 @@
             }
         }
     }
-    const api = {upload, complete};
+    const active = new Set();
+    let awakeUsers = 0, screenLock, requestingLock = false, allowLock = true;
+    const panel = () => root.document?.querySelector('[data-resumable-uploads]');
+    const wakeButton = () => panel()?.querySelector('[data-release-upload-screen]');
+    async function keepScreenOn() {
+        if (!awakeUsers || !allowLock || requestingLock || screenLock || !root.navigator?.wakeLock
+            || root.document.visibilityState !== 'visible') return;
+        requestingLock = true;
+        try {
+            const lock = await root.navigator.wakeLock.request('screen');
+            if (!awakeUsers || !allowLock) {
+                await lock.release();
+                return;
+            }
+            screenLock = lock;
+            if (wakeButton()) wakeButton().hidden = false;
+            lock.addEventListener('release', () => {
+                if (screenLock === lock) screenLock = null;
+                if (wakeButton()) wakeButton().hidden = true;
+            });
+        } catch {
+            // Wake lock is optional, including in low power mode.
+        } finally {
+            requestingLock = false;
+        }
+    }
+
+    async function withScreenOn(operation) {
+        if (!awakeUsers++) allowLock = true;
+        void keepScreenOn();
+        try {
+            return await operation();
+        } finally {
+            if (!--awakeUsers && screenLock) void screenLock.release().catch(() => {});
+        }
+    }
+
+    function sessionPrefix() {
+        return panel() ? 'connect:uploads:v1:' + panel().dataset.resumableUploads + ':' : '';
+    }
+
+    function sessionKey(presign) {
+        return sessionPrefix() + presign.allocation.multipart.token;
+    }
+
+    function forget(key) {
+        try { root.localStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
+    }
+
+    async function fingerprint(file, onProgress) {
+        // Hash every byte in bounded chunks, then hash the ordered chunk digests.
+        // A reselected file must match even if its name, dates and size collide.
+        const chunkSize = 16 * 1024 ** 2;
+        const digests = new Uint8Array(32 * Math.ceil(file.size / chunkSize));
+        let percent = -1;
+        for (let start = 0, index = 0; start < file.size; start += chunkSize, index++) {
+            const bytes = await file.slice(start, start + chunkSize).arrayBuffer();
+            const digest = await root.crypto.subtle.digest('SHA-256', bytes);
+            digests.set(new Uint8Array(digest), index * 32);
+            const current = Math.min(100, Math.floor((start + bytes.byteLength) / file.size * 100));
+            if (current !== percent) {
+                percent = current;
+                onProgress(current);
+            }
+        }
+        const result = await root.crypto.subtle.digest('SHA-256', digests);
+        return Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function withSession(key, operation) {
+        if (active.has(key)) throw error('Este upload já está em andamento.');
+        active.add(key);
+        try {
+            if (root.navigator?.locks) {
+                return await root.navigator.locks.request(key, {ifAvailable: true}, lock => {
+                    if (!lock) throw error('Este upload já está em andamento em outra aba.');
+                    return operation();
+                });
+            }
+            return await operation();
+        } finally {
+            active.delete(key);
+        }
+    }
+
+    async function transfer(file, presign, options = {}) {
+        return withScreenOn(async () => {
+            const {csrfToken = '', onStatus = () => {}} = options;
+            let saved = false;
+            const canResume = presign.upload_mode === 'multipart' && presign.expires_at
+                && sessionPrefix() && root.crypto?.subtle;
+            const key = canResume ? sessionKey(presign) : null;
+
+            async function send() {
+                if (key) {
+                    onStatus('Verificando arquivo para permitir a retomada…');
+                    try {
+                        const digest = await fingerprint(file, percent => onStatus(`Verificando arquivo para retomada… ${percent}%`));
+                        root.localStorage.setItem(key, JSON.stringify({
+                            presign, digest, filename: file.name, size: file.size,
+                        }));
+                        saved = true;
+                    } catch {
+                        onStatus('Enviando sem retomada neste navegador…');
+                    }
+                }
+                try {
+                    await upload(file, presign, {...options, resumable: saved});
+                    onStatus('Concluindo envio…');
+                    const result = await complete(presign, csrfToken);
+                    if (saved) forget(key);
+                    return result;
+                } catch (failure) {
+                    if (saved) throw error(failure.message + ' Use “Uploads pendentes” para retomar.', failure.status);
+                    throw failure;
+                }
+            }
+
+            try {
+                return await (key ? withSession(key, send) : send());
+            } finally {
+                if (saved) showPending();
+            }
+        });
+    }
+
+    function pendingSessions() {
+        const prefix = sessionPrefix(), sessions = [];
+        try {
+            for (const key of Object.keys(root.localStorage)) {
+                if (!key.startsWith(prefix)) continue;
+                const session = JSON.parse(root.localStorage.getItem(key));
+                if (session.presign.expires_at * 1000 <= Date.now()) {
+                    forget(key);
+                } else if (!active.has(key)
+                    && Boolean(session.presign.allocation.editor_only) === (panel().dataset.editorUploads === 'true')) {
+                    sessions.push([key, session]);
+                }
+            }
+        } catch { /* Uploads still work when local storage is unavailable. */ }
+        return sessions;
+    }
+
+    function showPending() {
+        const container = panel();
+        if (!container) return;
+        const list = container.querySelector('[data-pending-upload-list]');
+        if (list.querySelector('[aria-busy="true"]')) return;
+        list.replaceChildren();
+        const sessions = pendingSessions();
+        list.hidden = !sessions.length;
+        if (sessions.length) {
+            const heading = root.document.createElement('strong');
+            heading.textContent = 'Uploads pendentes';
+            list.append(heading);
+        }
+        for (const [key, {presign, digest, filename, size}] of sessions) {
+            const row = root.document.createElement('div');
+            const name = root.document.createElement('p');
+            const resume = root.document.createElement('button');
+            const discard = root.document.createElement('button');
+            const picker = root.document.createElement('input');
+            const status = root.document.createElement('p');
+            name.textContent = filename;
+            resume.textContent = 'Selecionar o mesmo arquivo para retomar';
+            discard.textContent = 'Descartar';
+            resume.type = discard.type = 'button';
+            resume.className = discard.className = 'underline mr-4';
+            picker.type = 'file';
+            picker.hidden = true;
+            status.setAttribute('aria-live', 'polite');
+            row.className = 'mt-2 break-words';
+            row.append(name, resume, discard, picker, status);
+            list.append(row);
+            const csrfToken = container.querySelector('[name=csrfmiddlewaretoken]').value;
+            const auth = {allocation: presign.allocation, allocation_sig: presign.allocation_sig};
+
+            async function run(operation) {
+                row.setAttribute('aria-busy', 'true');
+                resume.disabled = discard.disabled = true;
+                try {
+                    await withSession(key, operation);
+                } catch (failure) {
+                    status.textContent = failure.message;
+                } finally {
+                    resume.disabled = discard.disabled = false;
+                    row.removeAttribute('aria-busy');
+                    if (!row.isConnected) showPending();
+                }
+            }
+
+            resume.onclick = () => picker.click();
+            picker.onchange = () => {
+                const file = picker.files[0];
+                picker.value = '';
+                if (!file) return;
+                return run(() => withScreenOn(async () => {
+                    status.textContent = 'Conferindo o arquivo selecionado…';
+                    if (file.size !== size || await fingerprint(file, percent => {
+                        status.textContent = `Conferindo arquivo… ${percent}%`;
+                    }) !== digest) {
+                        throw error('Escolha o mesmo arquivo usado no início do envio.');
+                    }
+                    const remote = await post(presign.multipart_url, {...auth, action: 'status'}, csrfToken);
+                    if (!remote.completed) {
+                        await upload(file, presign, {csrfToken, received: remote.parts, resumable: true,
+                            onProgress: percent => { status.textContent = `Enviando ${percent}%`; },
+                        });
+                    }
+                    status.textContent = 'Concluindo envio…';
+                    const result = await complete(presign, csrfToken);
+                    forget(key);
+                    if (presign.allocation.editor_only) {
+                        root.dispatchEvent(new CustomEvent('labareda:upload-resumed', {detail: result}));
+                        row.remove();
+                    } else {
+                        root.location.reload();
+                    }
+                }));
+            };
+            discard.onclick = () => void run(async () => {
+                status.textContent = 'Descartando upload…';
+                await post(presign.multipart_url, {...auth, action: 'abort'}, csrfToken);
+                forget(key);
+                row.remove();
+            });
+        }
+    }
+
+    if (panel()) {
+        showPending();
+        root.document.addEventListener('visibilitychange', keepScreenOn);
+        root.addEventListener('storage', event => {
+            if (event.key?.startsWith(sessionPrefix())) showPending();
+        });
+        wakeButton().onclick = () => {
+            allowLock = false;
+            if (screenLock) void screenLock.release().catch(() => {});
+        };
+    }
+
+    const api = {upload, complete, transfer, withScreenOn};
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.ConnectS3Upload = api;
 })(typeof window !== 'undefined' ? window : globalThis);

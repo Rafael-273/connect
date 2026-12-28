@@ -92,6 +92,21 @@ class S3UploadTests(unittest.TestCase):
                     self.service.complete(allocation)
         self.client.complete_multipart_upload.assert_not_called()
 
+    def test_resume_status_lists_only_complete_parts(self):
+        allocation = self.begin(PART_SIZE * 2 + 123)
+        first, second, third = self.parts(allocation)
+        self.client.list_parts.side_effect = [
+            {'Parts': [first], 'IsTruncated': True, 'NextPartNumberMarker': 1},
+            {'Parts': [dict(second, Size=0), third]},
+        ]
+        self.assertEqual(self.service.status(allocation), {'completed': False, 'parts': [1, 3]})
+        self.client.complete_multipart_upload.assert_not_called()
+
+    def test_resume_status_recognizes_an_already_assembled_object(self):
+        allocation = self.begin()
+        self.client.list_parts.side_effect = S3Error('NoSuchUpload')
+        self.assertEqual(self.service.status(allocation), {'completed': True, 'parts': []})
+
     def test_last_short_part_is_accepted(self):
         allocation = self.begin(PART_SIZE * 2 + 123)
         self.client.list_parts.return_value = {'Parts': self.parts(allocation), 'IsTruncated': False}

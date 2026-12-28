@@ -3,8 +3,8 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const MiB=1024**2;
 const plan={upload_mode:'multipart',part_size:64*MiB,multipart_url:'/multipart',complete_url:'/complete',allocation:{project_id:'project',size:8*1024**3},allocation_sig:'signed-allocation'};
 const file=(size=8*1024**3)=>({size,slice(start,end){return {start,end,size:end-start}}});
-function setup({outcome=()=>200,fetchFailure=()=>false,redirect=false}={}){
- const sent=[],posts=[],window={},progress=[];let active=0,maxActive=0;
+function setup({outcome=()=>200,fetchFailure=()=>false,redirect=false,window={},received=[]}={}){
+ const sent=[],posts=[],progress=[];let active=0,maxActive=0;
  class XHR extends EventTarget {
   constructor(){super();this.upload=new EventTarget();this.status=0;this.responseText='';this.finished=false}
   open(method,url){this.method=method;this.url=url}
@@ -20,7 +20,7 @@ function setup({outcome=()=>200,fetchFailure=()=>false,redirect=false}={}){
  const fetch=async(url,options)=>{
   const body=JSON.parse(options.body);posts.push({url,body,options});
   if(fetchFailure(url,body,posts))throw new TypeError('connection reset');
-  return {redirected:redirect,ok:true,status:200,json:async()=>body.action==='part'?{upload_url:`https://s3.test/part/${body.part_number}?signature=${++signs}`}:{id:123}};
+  return {redirected:redirect,ok:true,status:200,json:async()=>body.action==='part'?{upload_url:`https://s3.test/part/${body.part_number}?signature=${++signs}`}:body.action==='status'?{completed:false,parts:received}:{id:123}};
  };
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../external_media_s3_upload.js'),'utf8'),{window,XMLHttpRequest:XHR,fetch,AbortController,setTimeout:callback=>queueMicrotask(callback)});
  return {api:window.ConnectS3Upload,sent,posts,progress,options:{csrfToken:'csrf',onProgress:n=>progress.push(n)},get maxActive(){return maxActive}};
@@ -80,4 +80,86 @@ test('an expired login redirect cannot send video bytes back to a relative Djang
  const h=setup({redirect:true});await assert.rejects(h.api.upload(file(),plan,h.options),/sessão/);
  assert.equal(h.sent.length,0);
  await assert.rejects(h.api.complete(plan,'csrf'),/sessão/);
+});
+
+test('resuming skips only parts confirmed by the server and keeps the initial byte count', async () => {
+ const h = setup();
+ await h.api.upload(file(145 * MiB), plan, {...h.options, resumable: true, received: [1, 3]});
+ assert.deepEqual(h.posts.map(p => p.body.part_number), [2]);
+ assert.equal(h.progress[0], Math.floor(81 / 145 * 100));
+ assert.equal(h.progress.at(-1), 100);
+});
+
+test('an interrupted resumable upload leaves its remote parts intact', async () => {
+ const h = setup({outcome: () => 'network'});
+ await assert.rejects(h.api.upload(file(64 * MiB), plan, {...h.options, resumable: true}),
+  /conexão com o S3/);
+ assert.equal(h.sent.length, 3);
+ assert.equal(h.posts.some(p => p.body.action === 'abort'), false);
+});
+
+test('a new page can resume a saved upload, rejecting a different file with the same size', async () => {
+ class Element {
+  constructor() { this.children = []; this.attrs = {}; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren() { this.children = []; }
+  querySelector() { return this.children.find(child => child.attrs['aria-busy'] === 'true'); }
+  setAttribute(name, value) { this.attrs[name] = value; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  get isConnected() { return true; }
+ }
+ const storage = {};
+ Object.defineProperties(storage, {
+  setItem: {value: (key, value) => { storage[key] = value; }},
+  getItem: {value: key => storage[key]},
+  removeItem: {value: key => { delete storage[key]; }},
+ });
+ function page() {
+  const panel = new Element(), list = new Element(), wake = new Element();
+  const lock = new EventTarget();
+  let requested = 0, released = 0, reloaded = 0;
+  lock.release = async () => { released++; lock.dispatchEvent(new Event('release')); };
+  panel.dataset = {resumableUploads: 'account:project'};
+  panel.querySelector = selector => ({
+   '[data-pending-upload-list]': list,
+   '[data-release-upload-screen]': wake,
+   '[name=csrfmiddlewaretoken]': {value:'csrf'},
+  })[selector];
+  const document = new EventTarget();
+  document.querySelector = () => panel;
+  document.createElement = () => new Element();
+  document.visibilityState = 'visible';
+  const window = Object.assign(new EventTarget(), {
+   document, localStorage: storage, crypto: require('node:crypto').webcrypto,
+   navigator: {wakeLock: {request: async () => { requested++; return lock; }}},
+   location: {reload: () => { reloaded++; }},
+  });
+  return {window, list, get requested() {return requested;}, get released() {return released;},
+   get reloaded() {return reloaded;}};
+ }
+ const original = new Blob(['abcdef']);
+ const presign = {...plan, part_size: 2, expires_at: Date.now() / 1000 + 3600,
+  allocation: {...plan.allocation, size: original.size, multipart: {token:'upload-token'}}};
+ const first = page();
+ const interrupted = setup({window:first.window, outcome:xhr => xhr.url.includes('/part/1?') ? 200 : 'network'});
+ await assert.rejects(interrupted.api.transfer(original, presign), /Uploads pendentes/);
+ assert.equal(Object.keys(storage).length, 1);
+ assert.equal(first.requested, 1);
+ assert.equal(first.released, 1);
+
+ const reopened = page();
+ const resumed = setup({window:reopened.window, received:[1]});
+ const [, row] = reopened.list.children;
+ const [, , , picker, status] = row.children;
+ picker.files = [new Blob(['abcdeg'])];
+ await picker.onchange();
+ assert.match(status.textContent, /mesmo arquivo/);
+ assert.equal(resumed.posts.length, 0);
+
+ picker.files = [original];
+ await picker.onchange();
+ assert.deepEqual(resumed.posts.map(p => p.body.action || p.url), ['status', 'part', 'part', '/complete']);
+ assert.deepEqual(resumed.sent.map(xhr => xhr.blob.size), [2, 2]);
+ assert.equal(reopened.reloaded, 1);
+ assert.equal(Object.keys(storage).length, 0);
 });

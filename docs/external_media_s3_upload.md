@@ -14,7 +14,7 @@ o servidor inicia um multipart upload. O navegador usa `Blob.slice`, partes de
 nem encaminhar seus bytes pelo Django. Um arquivo de 8 GiB usa 128 partes.
 O tamanho da parte cresce automaticamente se necessário para respeitar 10.000
 partes por upload. O limite configurado em `EXTERNAL_MEDIA_MAX_UPLOAD_MB`
-continua sendo aplicado; o padrão atual é 10240 MiB.
+continua sendo aplicado; o padrão atual é 40960 MiB.
 
 O mesmo transporte atende os formulários de takes de blocos, blocos
 personalizados, câmeras extras e B-roll que já usam presign. O fallback local
@@ -27,8 +27,8 @@ sem S3 continua com seu POST de arquivo.
 2. Cada worker solicita a URL de sua próxima parte e envia somente aquela fatia.
    URLs são emitidas sob demanda, por uma hora, em uma sessão válida por 24 horas.
 3. Falhas transitórias recebem até três tentativas com nova assinatura. Partes
-   concluídas não são retransmitidas. Uma falha definitiva interrompe workers,
-   aborta requisições e solicita o cancelamento da sessão no S3.
+   concluídas não são retransmitidas. Em uma sessão que permite retomada, uma
+   falha encerra as requisições ativas, mas preserva as partes que chegaram ao S3.
 4. Somente depois de todos os PUTs terminarem, o navegador chama o complete
    existente. O servidor lista as partes, valida sequência e tamanho de cada uma,
    coleta os ETags e solicita a montagem. Esse ponto exige ausência de PUTs em
@@ -61,15 +61,22 @@ bucket nesta implementação.
 Referência: [permissões das operações S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html).
 
 Os PUTs continuam sujeitos ao CORS existente do bucket para a origem da aplicação.
-A limpeza por erro é automática enquanto a página está aberta. Para abas fechadas
-ou navegadores encerrados, configurar uma regra `AbortIncompleteMultipartUpload`
+Se a pessoa descartar um upload pendente, o Labareda cancela a sessão no S3.
+Para sessões abandonadas, configurar uma regra `AbortIncompleteMultipartUpload`
 no prefixo dos uploads, com prazo maior que a sessão de 24 horas. A regra deve
 tratar apenas uploads incompletos, preservando objetos concluídos.
 
 Referência: [limpeza de multipart uploads incompletos](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html).
 
-Não há retomada persistente após recarregar/fechar a página; as retentativas são
-por parte durante a sessão aberta.
+Em **Uploads pendentes**, selecione novamente o mesmo arquivo no mesmo navegador
+e perfil, em até 24 horas. O Labareda verifica o conteúdo em fatias de 16 MiB e
+consulta o S3 para enviar apenas as partes faltantes. O navegador guarda os dados
+da sessão e a impressão digital do arquivo, sem armazenar o vídeo. Se o armazenamento
+do navegador estiver indisponível, o upload funciona sem retomada persistente.
+
+Em HTTPS, navegadores compatíveis podem manter a tela acesa enquanto o envio
+estiver em andamento e a página estiver visível. O controle **Tela mantida acesa · liberar**
+permite desligar o recurso durante o envio.
 
 ## Testes
 

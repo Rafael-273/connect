@@ -34,7 +34,7 @@ from safedelete.models import HARD_DELETE
 from ..external_media.editor_duplicate import duplicate_revision, referenced_project_files
 from ..external_media.project_versions import lock_version, versions_for
 from ..external_media.format_adaptation import FORMATS, FRAMING_CHOICES, adapt_snapshot, adapted_preset, parse_format
-from ..external_media.s3_upload import S3DirectUpload, UploadError
+from ..external_media.s3_upload import SESSION_SECONDS, S3DirectUpload, UploadError
 from ..external_media.tasks import (
     analyze_video_mastering,
     create_project_broll_preview,
@@ -307,7 +307,11 @@ class ExternalMediaContextMixin:
             'is_media_member': is_media_leader,
             'can_consolidate': self.member.is_available_to_consolidate,
             'is_ministration_member': False,
-            'external_media_max_upload_mb': settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB,
+            'external_media_max_upload_display': (
+                f'{settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB // 1024} GB'
+                if settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB % 1024 == 0
+                else f'{settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB} MB'
+            ),
             **kwargs,
         }
 
@@ -1403,6 +1407,7 @@ def _s3_upload_response(project, allocation, upload, content_type, *, broll=Fals
         'upload_mode': 'multipart' if upload.get('multipart') else 'single',
         'upload_url': upload.get('upload_url'),
         'part_size': upload.get('multipart', {}).get('part_size'),
+        'expires_at': upload['multipart']['started_at'] + SESSION_SECONDS if upload.get('multipart') else None,
         'multipart_url': reverse('external_media_project_upload_multipart', args=[project.public_id]),
         'content_type': content_type,
         'complete_url': reverse('external_media_project_broll_upload_complete' if broll else 'external_media_project_upload_complete', args=[project.public_id]),
@@ -1443,6 +1448,8 @@ class ExternalMediaProjectUploadMultipartView(ExternalMediaRequiredMixin, View):
         try:
             if action == 'part':
                 return JsonResponse({'upload_url': service.part_url(allocation, data.get('part_number'))})
+            if action == 'status':
+                return JsonResponse(service.status(allocation))
             if action == 'abort':
                 service.abort(allocation)
                 return JsonResponse({'aborted': True})
@@ -1587,10 +1594,23 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
             return JsonResponse({'detail': 'Formato não suportado. Envie MP4, MOV, MKV, WEBM, AVI ou M4V.'}, status=400)
         if file_size <= 0 or file_size > settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB * 1024 * 1024:
             return JsonResponse({'detail': f'O vídeo excede o limite de {settings.EXTERNAL_MEDIA_MAX_UPLOAD_MB} MB.'}, status=400)
-        position = (
-            ProjectBlockMedia.objects.filter(project=project, block__isnull=True, custom_block__isnull=True)
-            .aggregate(value=Max('position'))['value'] or 0
-        ) + 1
+        media = ProjectBlockMedia.all_objects.filter(
+            project=project, editor_only=editor_only, block__isnull=True, custom_block__isnull=True,
+        )
+        is_extra = data.get('camera_role') == ProjectBlockMedia.CameraRole.SECONDARY
+        if is_extra:
+            try:
+                position = int(data.get('camera_position') or 0)
+            except (ValueError, TypeError):
+                position = 0
+            if editor_only or not media.filter(position=position, camera_role=ProjectBlockMedia.CameraRole.PRIMARY).exists():
+                return JsonResponse({'detail': 'Escolha o vídeo principal ao qual esta câmera pertence.'}, status=400)
+            camera_key = f'camera-{get_random_string(12).lower()}'
+            camera_order = (media.filter(position=position).aggregate(value=Max('camera_order'))['value'] or 0) + 1
+            camera_label = str(data.get('camera_label') or '').strip()[:80] or 'Câmera extra'
+        else:
+            position = (media.aggregate(value=Max('position'))['value'] or 0) + 1
+            camera_key, camera_order, camera_label = 'primary', 1, 'Vídeo principal'
         storage_key = direct_project_upload_path(
             SimpleNamespace(project=project, block_id=None, block=None, position=position, editor_only=editor_only), filename,
         )
@@ -1601,8 +1621,8 @@ class ExternalMediaProjectDirectUploadPresignView(ExternalMediaRequiredMixin, Vi
         allocation = {
             'project_id': str(project.public_id), 'block_id': None, 'custom_block_id': None,
             'editor_only': editor_only, 'storage_key': storage_key, 'filename': filename, 'size': file_size, 'position': position,
-            'camera_key': 'primary', 'camera_role': ProjectBlockMedia.CameraRole.PRIMARY,
-            'camera_order': 1, 'camera_label': 'Vídeo principal',
+            'camera_key': camera_key, 'camera_order': camera_order, 'camera_label': camera_label,
+            'camera_role': ProjectBlockMedia.CameraRole.SECONDARY if is_extra else ProjectBlockMedia.CameraRole.PRIMARY,
             'camera_hint': str(data.get('camera_hint') or ProjectBlockMedia.CameraHint.AUTO),
             'trim_start_ms': ProjectBlockMediaForm.seconds_to_ms(data.get('trim_start_seconds')) or 0,
             'trim_end_ms': ProjectBlockMediaForm.seconds_to_ms(data.get('trim_end_seconds')),
@@ -1668,13 +1688,16 @@ class ExternalMediaProjectCustomBlockUploadPresignView(ExternalMediaRequiredMixi
 class ExternalMediaProjectBrollUploadPresignView(ExternalMediaRequiredMixin, View):
     """Allocate and sign a B-roll upload so the browser sends bytes straight to S3."""
 
-    def post(self, request, public_id, block_id, custom=False):
+    def post(self, request, public_id, block_id=None, custom=False):
         if not settings.USE_S3:
             return JsonResponse({'detail': 'Upload direto ao S3 requer USE_S3=TRUE.'}, status=400)
         project = get_object_or_404(
             ExternalMediaProject, public_id=public_id, status=ExternalMediaProject.Status.DRAFT,
         )
-        block = None if custom else get_object_or_404(
+        direct = block_id is None
+        if direct and project.editor_settings.blocks.exists():
+            return JsonResponse({'detail': 'Este template organiza os elementos por cenas.'}, status=400)
+        block = None if custom or direct else get_object_or_404(
             MediaTemplateBlock, pk=block_id, version=project.template_version,
         )
         custom_block = get_object_or_404(ProjectCustomBlock, pk=block_id, project=project) if custom else None
@@ -1696,7 +1719,8 @@ class ExternalMediaProjectBrollUploadPresignView(ExternalMediaRequiredMixin, Vie
         if file_size <= 0 or file_size > limit:
             return JsonResponse({'detail': f'O arquivo excede o limite de {limit // (1024 * 1024)} MB.'}, status=400)
         config = BrollTimelineService.configuration(project)
-        if not config.get('enabled') or media_type == ProjectBrollAsset.MediaType.VIDEO and not config.get('allow_video', True) or media_type == ProjectBrollAsset.MediaType.IMAGE and not config.get('allow_image', True):
+        option = 'allow_video' if media_type == ProjectBrollAsset.MediaType.VIDEO else 'allow_image'
+        if not direct and (not config.get('enabled') or not config.get(option, True)):
             return JsonResponse({'detail': 'Este Template não permite este tipo de B-roll.'}, status=400)
         duration_value = data.get('duration_seconds')
         try:
@@ -1706,7 +1730,7 @@ class ExternalMediaProjectBrollUploadPresignView(ExternalMediaRequiredMixin, Vie
         if duration_ms is not None and not 100 <= duration_ms <= 3_600_000:
             return JsonResponse({'detail': 'A duração sugerida deve ficar entre 0,1 e 3600 segundos.'}, status=400)
         asset_public_id = uuid.uuid4()
-        owner_filter = {'custom_block': custom_block} if custom else {'block': block}
+        owner_filter = {'block': block, 'custom_block': custom_block}
         position = (project.broll_assets.filter(**owner_filter).aggregate(value=Max('position'))['value'] or 0) + 1
         storage_key = external_media_broll_asset_path(
             SimpleNamespace(project=project, public_id=asset_public_id), filename,
@@ -1741,7 +1765,7 @@ class ExternalMediaProjectBrollUploadCompleteView(ExternalMediaRequiredMixin, Vi
         block_id, custom_block_id = allocation.get('block_id'), allocation.get('custom_block_id')
         block = get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version) if block_id else None
         custom_block = get_object_or_404(ProjectCustomBlock, pk=custom_block_id, project=project) if custom_block_id else None
-        if bool(block) == bool(custom_block):
+        if (block and custom_block) or (not block and not custom_block and project.editor_settings.blocks.exists()):
             return JsonResponse({'detail': 'Bloco de B-roll inválido.'}, status=400)
         if allocation.get('multipart'):
             existing = project.broll_assets.filter(file=allocation['storage_key']).first()
@@ -1844,13 +1868,22 @@ class ExternalMediaProjectUploadCompleteView(ExternalMediaRequiredMixin, View):
         )
         try:
             with transaction.atomic():
-                if editor_only:
+                if editor_only or allocation.get('multipart'):
                     locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
                     existing = locked.block_media.filter(file=item.file.name).first()
                     if existing:
                         return self.upload_result(project, existing)
-                    if not accepts_project_upload(locked, editor_only=True):
+                    if not accepts_project_upload(locked, editor_only=editor_only):
                         return JsonResponse({'detail': 'Os uploads estão indisponíveis neste estado do projeto.'}, status=409)
+                    scope = ProjectBlockMedia.all_objects.filter(
+                        project=locked, block=block, custom_block=custom_block,
+                    )
+                    slot = scope.filter(position=item.position)
+                    # A paused upload can finish after another take has used its position.
+                    if item.camera_role == ProjectBlockMedia.CameraRole.PRIMARY and slot.exists():
+                        item.position = (scope.aggregate(value=Max('position'))['value'] or 0) + 1
+                    elif slot.filter(camera_order=item.camera_order).exists():
+                        item.camera_order = (slot.aggregate(value=Max('camera_order'))['value'] or 0) + 1
                 item.save()
         except IntegrityError:
             return JsonResponse({'detail': 'Conflito ao registrar o vídeo. Tente novamente.'}, status=409)

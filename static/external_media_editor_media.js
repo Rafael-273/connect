@@ -217,10 +217,10 @@
                             method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
                             body: JSON.stringify({filename: file.name, size: file.size, content_type: file.type}),
                         });
-                        await root.ConnectS3Upload.upload(file, presign, {csrfToken: csrf,
+                        result = await root.ConnectS3Upload.transfer(file, presign, {csrfToken: csrf,
+                            onStatus: message => { status.textContent = message; },
                             onProgress: percent => { status.textContent = `Enviando ${file.name} (${percent}%)`; },
                         });
-                        result = await root.ConnectS3Upload.complete(presign, csrf);
                     } else {
                         const body = new FormData();
                         body.append('file', file);
@@ -241,6 +241,14 @@
             upload.disabled = false;
             checkPending();
         };
+        root.addEventListener('labareda:upload-resumed', event => {
+            const item = event.detail.items?.[0] || event.detail;
+            if (item.id == null || pending.some(entry => String(entry.id) === String(item.id))) return;
+            pending.push({id: item.id, name: item.name});
+            savePending();
+            checkPending();
+            if (dialog.open && tab === 'library') refresh();
+        });
         checkPending();
         return {open};
     }

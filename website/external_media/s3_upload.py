@@ -79,8 +79,7 @@ class S3DirectUpload:
                 or result.get('Metadata', {}).get('connect-upload-token') != allocation['multipart']['token']):
             raise UploadError('O tamanho ou a identificação do arquivo no S3 não corresponde ao upload.')
 
-    def complete(self, allocation):
-        session = self.session(allocation)
+    def _list_parts(self, allocation, session):
         target = self.target(allocation['storage_key'])
         expected_count = math.ceil(allocation['size'] / session['part_size'])
         parts, marker = [], 0
@@ -101,16 +100,46 @@ class S3DirectUpload:
                 raise
             # A prior completion may have succeeded while its HTTP response was
             # lost. Check the immutable token and size before accepting a retry.
-            self._verify_object(allocation)
+            try:
+                self._verify_object(allocation)
+            except Exception as missing:
+                if getattr(missing, 'response', {}).get('Error', {}).get('Code') in {'404', 'NotFound', 'NoSuchKey'}:
+                    raise UploadError('Esta sessão de upload não está mais disponível no S3.') from missing
+                raise
+            return None
+        return parts
+
+    @staticmethod
+    def _valid_part(allocation, session, part):
+        number = part.get('PartNumber')
+        if not isinstance(number, int) or not 1 <= number <= math.ceil(allocation['size'] / session['part_size']):
+            return False
+        expected_size = min(session['part_size'], allocation['size'] - (number - 1) * session['part_size'])
+        return part.get('Size') == expected_size and bool(part.get('ETag'))
+
+    def status(self, allocation):
+        session = self.session(allocation)
+        parts = self._list_parts(allocation, session)
+        return {
+            'completed': parts is None,
+            'parts': [] if parts is None else [
+                part['PartNumber'] for part in parts if self._valid_part(allocation, session, part)
+            ],
+        }
+
+    def complete(self, allocation):
+        session = self.session(allocation)
+        parts = self._list_parts(allocation, session)
+        if parts is None:
             return
+        expected_count = math.ceil(allocation['size'] / session['part_size'])
         if len(parts) != expected_count:
             raise UploadError('O upload está incompleto. Nem todas as partes chegaram ao S3.')
         for number, part in enumerate(parts, 1):
-            expected_size = min(session['part_size'], allocation['size'] - (number - 1) * session['part_size'])
-            if part.get('PartNumber') != number or part.get('Size') != expected_size or not part.get('ETag'):
+            if part.get('PartNumber') != number or not self._valid_part(allocation, session, part):
                 raise UploadError('Uma parte do arquivo está incompleta ou tem tamanho incorreto.')
         self.client.complete_multipart_upload(
-            **target, UploadId=session['upload_id'],
+            **self.target(allocation['storage_key']), UploadId=session['upload_id'],
             MultipartUpload={'Parts': [{'PartNumber': part['PartNumber'], 'ETag': part['ETag']} for part in parts]},
         )
         self._verify_object(allocation)

@@ -1,0 +1,7 @@
+<div data-resumable-uploads="{{ member.pk }}:{{ project.public_id }}" data-editor-uploads="{{ editor_uploads|yesno:'true,false' }}">
+    {% csrf_token %}
+    <button type="button" data-release-upload-screen hidden class="fixed bottom-24 right-4 z-50 rounded-lg bg-gray-900 px-3 py-2 text-sm text-white shadow-lg">
+        Tela mantida acesa · liberar
+    </button>
+    <section data-pending-upload-list hidden aria-label="Uploads pendentes" class="mb-4 rounded-lg bg-gray-100 px-4 py-3 text-sm text-gray-900"></section>
+</div>
