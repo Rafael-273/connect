@@ -546,7 +546,7 @@
             <details id="direct-elements-panel" class="project-add-more p-2"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar elemento</summary><div class="mt-3" data-broll-upload-list><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_broll_upload' project.public_id %}" class="grid gap-3 rounded-lg border border-violet-100 bg-white p-3 sm:grid-cols-[1fr_10rem]"{% if use_s3 %} data-video-presign-url="{% url 'external_media_project_direct_broll_upload_presign' project.public_id %}"{% endif %} data-broll-upload-form>{% csrf_token %}<span class="hidden" data-broll-form-title>Novo elemento</span><label class="text-xs font-bold text-gray-600">Arquivo do elemento<input type="file" name="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" required class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal" data-broll-file></label><label class="text-xs font-bold text-gray-600">Duração (s)<input type="number" name="duration_seconds" min=".1" max="3600" step=".1" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"></label><p class="text-xs text-gray-500 sm:col-span-2">Envie uma imagem, QR Code ou vídeo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-violet-700 sm:col-span-2" data-broll-upload-status></p></form></div></details>
         </section>
         {% endif %}
-        <details id="direct-camera-panel" class="project-upload-slot relative hidden mt-4 rounded-xl p-3"><summary class="cursor-pointer text-sm font-semibold text-gray-700"><i class="fas fa-camera mr-2" style="color:#C90905"></i>Adicionar câmera extra</summary><button type="button" class="project-media-action absolute right-3 top-3" aria-label="Fechar câmera extra" onclick="const panel=this.closest('details');panel.open=false;panel.classList.add('hidden')"><i class="fas fa-xmark"></i></button><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="camera-upload-form mt-3 grid gap-3 md:grid-cols-2"{% if use_s3 %} data-presign-url="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="hidden" name="camera_role" value="SECONDARY">{% include 'member/external_media/partials/camera_primary_select.html' with primary_media=direct_primary_media %}<div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Câmera lateral" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div><div class="md:col-span-2"><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div><p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status></p></form></details>
+        <details id="direct-camera-panel" class="project-upload-slot relative hidden mt-4 rounded-xl p-3"><summary class="cursor-pointer text-sm font-semibold text-gray-700"><i class="fas fa-camera mr-2" style="color:#C90905"></i>Adicionar câmera extra</summary><button type="button" class="project-media-action absolute right-3 top-3" aria-label="Fechar câmera extra" onclick="const panel=this.closest('details');panel.open=false;panel.classList.add('hidden')"><i class="fas fa-xmark"></i></button><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="camera-upload-form mt-3 grid gap-3 md:grid-cols-2"{% if use_s3 %} data-presign-url="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="hidden" name="camera_role" value="SECONDARY">{% include 'member/external_media/partials/camera_primary_select.html' with primary_media=direct_primary_media %}<div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Câmera lateral" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div><div class="md:col-span-2"><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div><p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. O envio começa ao escolher o arquivo.</p><p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status role="status" aria-live="polite"></p></form></details>
         {% if direct_primary_media %}<details class="project-add-more mt-4"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar outro vídeo</summary>{% endif %}
         <section class="project-upload-slot {% if direct_primary_media %}mt-3{% endif %} rounded-xl p-3"><div class="mb-3 flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-xs text-white"><i class="fas fa-upload"></i></span><div><strong class="block text-sm text-gray-900">{% if direct_primary_media %}Adicionar outro vídeo{% else %}Enviar vídeos do projeto{% endif %}</strong><span class="block text-xs text-gray-500">Selecione um ou mais vídeos. O envio começa automaticamente; cada vídeo poderá ser cortado depois que o preview estiver pronto.</span></div></div><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="space-y-2"{% if use_s3 %} data-direct-upload-presign="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input"{% if not use_s3 %} onchange="if (this.files.length) this.form.requestSubmit()"{% endif %}><p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo.</p><p data-direct-upload-status aria-live="polite" class="text-sm text-gray-700"></p></form></section>
         {% if direct_primary_media %}</details>{% endif %}
@@ -786,7 +786,7 @@
                 <div><label class="text-xs font-semibold text-gray-600">Enquadramento (opcional)</label><select name="camera_hint" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"><option value="AUTO">Automático</option><option value="SPEAKER_A">Participante 1</option><option value="SPEAKER_B">Participante 2</option><option value="WIDE">Plano geral</option><option value="OTHER">Outro</option></select></div>
                 <div><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div>
                 <p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. O envio começa ao escolher o arquivo.</p>
-                <p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status></p>
+                <p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status role="status" aria-live="polite"></p>
             </form>
         </details>
         {% endif %}
@@ -966,7 +966,10 @@
             try {
                 const response = await fetch(status.dataset.brollPreviewStatusUrl, {credentials: 'same-origin'});
                 const result = await response.json();
-                if (response.ok && result.status !== 'PENDING') window.location.reload();
+                if (response.ok && result.status !== 'PENDING') {
+                    status.textContent = result.status === 'READY' ? 'Preview pronto' : 'Preview indisponível';
+                    status.removeAttribute('data-broll-preview-pending');
+                }
             } catch (_) {
                 // A próxima verificação tentará novamente sem interromper o upload.
             }
@@ -1055,7 +1058,9 @@
                 }),
             });
             const presign = await presignResponse.json().catch(() => ({}));
-            if (!presignResponse.ok) throw new Error(presign.detail || 'Não foi possível iniciar o envio.');
+            if (presignResponse.redirected || !presignResponse.ok || !presign.allocation) {
+                throw new Error(presign.detail || 'Não foi possível iniciar o envio. Confira a conexão e entre novamente se necessário.');
+            }
 
             await ConnectS3Upload.transfer(file, presign, {
                 csrfToken, onStatus: setStatus, onProgress: percent => setStatus(`Enviando ${percent}%`),
@@ -1076,6 +1081,7 @@
                 window.location.reload();
             } catch (error) {
                 setStatus(error.message || 'Não foi possível enviar a câmera.', true);
+                fileInput.value = '';
                 fileInput.disabled = false;
                 uploading = false;
             }
@@ -2198,8 +2204,8 @@
     };
     const waitForBrollPreview = (result, setStatus, cardStatus) => {
         if (result.preview_status !== 'PENDING' || !result.status_url) {
-            setStatus('B-roll enviado. Atualizando a lista…');
-            window.setTimeout(() => window.location.reload(), 350);
+            setStatus('B-roll enviado.');
+            if (cardStatus) cardStatus.textContent = 'Enviado';
             return;
         }
         setStatus('B-roll enviado. Preparando o preview…');
@@ -2211,8 +2217,8 @@
                 if (!response.ok || state.status === 'PENDING') return;
                 window.clearInterval(interval);
                 if (cardStatus) cardStatus.textContent = state.status === 'READY' ? 'Preview pronto' : 'Preview indisponível';
-                setStatus(state.status === 'READY' ? 'Preview pronto. Atualizando a lista…' : 'Não foi possível preparar o preview. Atualizando a lista…', state.status === 'ERROR');
-                window.setTimeout(() => window.location.reload(), 600);
+                setStatus(state.status === 'READY' ? 'Preview pronto.' : 'Não foi possível preparar o preview.', state.status === 'ERROR');
+
             } catch (_) {
                 // A conexão pode oscilar durante um render longo; tentamos novamente.
             }
