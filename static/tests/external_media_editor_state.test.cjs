@@ -121,7 +121,7 @@ const template=fs.readFileSync(path.join(__dirname,'../../templates/member/exter
 function timelineHarness(){
     const apply=template.slice(template.indexOf('    function applyTimeline(data,'),template.indexOf('    function resolveCaptionAliases()'));
     const context=vm.createContext({});
-    vm.runInContext(`let timeline={sequence:{duration_ms:10000},captions:[],music:null},appliedEditorialVersion=5,deferredTimeline=null,activePreviewRevision=5,selectedSegment=null,inspectorSelection=null,bladePoints=[],activeClip=null,globalMs=0,multicamEditor=null;const editorPersistence={busy:false};const video={paused:true};const isPreviewPlaying=()=>!video.paused,syncAVSelection=()=>{};const sourcePlayer={target:null,waitingForPreload:null};let loading=false,seekCalls=[];const resolveCaptionAliases=()=>{},normalizeMusicLayers=()=>{},videoSegments=()=>[],clipAt=()=>null,configureMusic=()=>{},renderReviewProxyStatus=()=>{},renderList=()=>{},seek=(...args)=>seekCalls.push(args),renderPosition=()=>{},scheduleRevisionProxyPoll=()=>{},updateEditControls=()=>{},updateHistoryControls=()=>{},requestTimelineRender=()=>{},invalidatePreviewIndexes=()=>{};const document={getElementById:()=>({textContent:''})};${apply}`,context);
+    vm.runInContext(`let timeline={sequence:{duration_ms:10000},captions:[],music:null},appliedEditorialVersion=5,deferredTimeline=null,activePreviewRevision=5,selectedSegment=null,inspectorSelection=null,bladePoints=[],activeClip=null,globalMs=0,multicamEditor=null;const editorPersistence={busy:false};const narrationDialog={refreshInsertState(){}};const video={paused:true};const isPreviewPlaying=()=>!video.paused,syncAVSelection=()=>{};const sourcePlayer={target:null,waitingForPreload:null};let loading=false,seekCalls=[];const resolveCaptionAliases=()=>{},normalizeMusicLayers=()=>{},videoSegments=()=>[],clipAt=()=>null,configureMusic=()=>{},renderReviewProxyStatus=()=>{},renderList=()=>{},seek=(...args)=>seekCalls.push(args),renderPosition=()=>{},scheduleRevisionProxyPoll=()=>{},updateEditControls=()=>{},updateHistoryControls=()=>{},requestTimelineRender=()=>{},invalidatePreviewIndexes=()=>{};const document={getElementById:()=>({textContent:''})};${apply}`,context);
     context.EditorHistory = EditorPersistence.History;
     vm.runInContext('const confirmedHistory=new EditorHistory(5,5,timeline),localUndo=[],localRedo=[];',context);
     return context;
@@ -241,6 +241,40 @@ test('validation preserves the draft, pauses dependencies and fails the export b
     await tick();
     assert.deepEqual(versions,[5]);
     assert.equal(editor.queue.length,2);
+});
+
+test('narration insertion without video reaches the server and rejection leaves the save queue usable', async () => {
+    const start = template.indexOf('    function narrationInsertError(');
+    const end = template.indexOf('    const narrationDialog =', start);
+    const sent = [];
+    const editor = new EditorPersistence({send: async operation => {
+        sent.push(operation.url);
+        if (operation.url === '/narration') {
+            throw Object.assign(new Error('A narração selecionada não está disponível.'), {status:400});
+        }
+        return {editorial_version:1};
+    }});
+    const context = vm.createContext({
+        editorPersistence:editor,
+        ConnectEditorPersistence:EditorPersistence,
+        ConnectEditorTimeline:{changeNarration:()=>null},
+        api:(url,body,operation)=>editor.enqueue(url,body,null,operation),
+    });
+    vm.runInContext(`
+        const narrationTimelineUrl = '/narration';
+        let timeline = {sequence:{duration_ms:0}, clips:[]}, globalMs = 0;
+        ${template.slice(start,end)}
+    `,context);
+    const insert = () => vm.runInContext("editNarration({action:'add', narration_id:'sample', start_ms:0})",context);
+    await assert.rejects(insert(), /narração selecionada não está disponível/);
+    vm.runInContext("timeline = {sequence:{duration_ms:1000}, clips:[{}]}; globalMs=1000",context);
+    await assert.rejects(
+        vm.runInContext("editNarration({action:'add', narration_id:'sample', start_ms:1000})",context),
+        /antes do fim do vídeo/,
+    );
+    await editor.enqueue('/next-edit',{});
+    assert.deepEqual(sent, ['/narration','/next-edit']);
+    assert.equal(editor.error, null);
 });
 
 test('automatic retry uses the same operation and base, then confirms its successor', async () => {

@@ -285,10 +285,10 @@ def _clip_values(clip, source_duration, sequence_duration):
     start = _clip_time(clip['start_ms'])
     source = _clip_time(clip['source_in_ms'])
     end = min(_clip_time(clip['end_ms']), start + round((source_duration - source) / clip_speed(clip)))
-    if not clip.get('audio_effects'):
+    if sequence_duration is not None and not clip.get('audio_effects'):
         end = min(end, sequence_duration)
-    if end <= start or start >= sequence_duration:
-        raise ValueError('Posicione a narração dentro do vídeo e do áudio disponível.')
+    if end <= start or (sequence_duration is not None and start >= sequence_duration):
+        raise ValueError('Posicione a narração dentro da duração disponível.')
     volume = clip['volume']
     if type(volume) not in (int, float) or not 0 <= volume <= 1 or type(clip['muted']) is not bool:
         raise ValueError('Configuração de volume inválida.')
@@ -306,11 +306,10 @@ def edit_timeline(project, member, payload, *, operation_id=None):
     locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
     if locked.status not in EDITABLE:
         raise ValueError('O projeto não está disponível para edição.')
-    current = locked.current_timeline_revision
-    timeline = current.timeline if current else {}
-    duration = int((timeline.get('sequence') or {}).get('duration_ms') or 0)
-    if not duration:
-        raise ValueError('Adicione um vídeo à faixa principal primeiro.')
+    current = locked.current_timeline_revision or TimelineRevisionService.ensure_initial(locked, member)
+    timeline = current.timeline
+    # Without a main video, narration can establish or extend the audio timeline.
+    duration = int(timeline['sequence']['duration_ms']) if timeline.get('clips') else None
     before = list(timeline.get('narration_clips', []))
     clips = list(before)
     action, clip_id = payload.get('action'), payload.get('clip_id')
@@ -348,7 +347,8 @@ def edit_timeline(project, member, payload, *, operation_id=None):
             clips.append(_clip_values({**clip, 'id': selected}, narration.duration_ms, duration))
         elif action == 'split':
             cut = _clip_time(payload.get('at_ms'))
-            if not clip['start_ms'] < cut < min(clip['end_ms'], duration):
+            audible_end = clip['end_ms'] if duration is None else min(clip['end_ms'], duration)
+            if not clip['start_ms'] < cut < audible_end:
                 raise ValueError('Posicione o corte dentro do clipe.')
             selected = str(operation_id or uuid.uuid4())
             clips[index] = _clip_values({**clip, 'end_ms': cut, 'fade_out_ms': 0}, narration.duration_ms, duration)

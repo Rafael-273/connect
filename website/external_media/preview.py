@@ -2571,6 +2571,10 @@ class TimelineRevisionService:
                     project, composition_manifest, decisions, number,
                     overlays_override=overlays, brolls_override=brolls, manual_captions=manual_captions,
                 )
+        if narration_clips is None and parent:
+            narration_clips = parent.timeline.get('narration_clips')
+        if narration_clips is not None:
+            timeline['narration_clips'] = deepcopy(narration_clips)
         source_audio.detect_source_audio(project, composition_manifest, timeline, StorageService(), VideoAssemblyService())
         previous = parent.timeline if parent else None
         if previous is not None:
@@ -2593,10 +2597,6 @@ class TimelineRevisionService:
             music_tracks = deepcopy((parent.timeline or {}).get('music_tracks'))
         if music_tracks is not None:
             timeline['music_tracks'] = deepcopy(music_tracks)
-        if narration_clips is None and parent:
-            narration_clips = parent.timeline.get('narration_clips')
-        if narration_clips is not None:
-            timeline['narration_clips'] = deepcopy(narration_clips)
         if music_volume is None and parent:
             music_volume = (parent.timeline or {}).get('music_volume')
         if music_volume is not None:

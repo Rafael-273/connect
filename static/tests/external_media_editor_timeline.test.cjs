@@ -91,3 +91,18 @@ test('a bilingual caption split supports another split and deletion before any a
         [1,0,2000],['pending-one-track-11',2000,3000],[2,0,2000],['pending-one-track-12',2000,3000],['pending-two-track-12',3000,4000],
     ]);
 });
+
+test('narration extends an audio-only timeline and removing it restores the other audio duration', () => {
+    const {withNarration, changeNarration} = require('../external_media_editor_timeline.js');
+    const empty = {clips: [], sequence: {duration_ms: 0}};
+    const clip = {id: 'voice', start_ms: 0, end_ms: 2000, duration_ms: 2000, source_in_ms: 0,
+        fade_in_ms: 0, fade_out_ms: 0};
+    const audioOnly = withNarration(empty, [clip]);
+    assert.equal(audioOnly.sequence.duration_ms, 2000);
+    const moved = changeNarration(audioOnly, {action:'update', clip_id:'voice', start_ms:500, end_ms:2500});
+    assert.equal(withNarration(audioOnly, moved).sequence.duration_ms, 2500);
+    assert.equal(withNarration(audioOnly, []).sequence.duration_ms, 0);
+    assert.equal(withNarration({...audioOnly, source_audio_clips:[{end_ms:1500}]}, []).sequence.duration_ms, 1500);
+    const video = fixture();
+    assert.equal(withNarration(video, [{...clip, end_ms:15000}]).sequence.duration_ms, 10000);
+});

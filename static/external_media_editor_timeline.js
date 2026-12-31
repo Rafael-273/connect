@@ -35,11 +35,15 @@
                     fade_in_ms:Math.min(item.fade_in_ms,end-start),fade_out_ms:Math.min(item.fade_out_ms,end-start)});
             }
         }
-        if (!original.length) return timeline;
+        if (!original.length) {
+            if (!timeline.clips.length && timeline.narration_clips?.length) {
+                timeline.sequence = {...timeline.sequence, duration_ms: sequenceDuration(timeline)};
+            }
+            return timeline;
+        }
         timeline.source_audio_clips = audio.sort((a,b) => a.start_ms-b.start_ms || a.id.localeCompare(b.id));
         timeline.source_audio_requires_mix = !sourceTracksMatch(timeline);
-        const duration = audio.reduce((end,item) => Math.max(end,item.end_ms),timeline.clips.at(-1)?.timeline_out_ms || 0);
-        timeline.sequence={...timeline.sequence,duration_ms:duration};
+        timeline.sequence={...timeline.sequence,duration_ms:sequenceDuration(timeline)};
         return timeline;
     }
     function splitVideoAt(timeline, point, masterPoint) {
@@ -209,11 +213,26 @@
     function pendingCueId(operationId, trackId) {
         return `pending-${operationId}-track-${trackId}`;
     }
+    function sequenceDuration(timeline) {
+        const videoEnd = timeline.clips.at(-1)?.timeline_out_ms || 0;
+        const sourceEnd = (timeline.source_audio_clips || []).reduce((end, clip) => Math.max(end, clip.end_ms), 0);
+        const narrationEnd = timeline.clips.length ? 0
+            : (timeline.narration_clips || []).reduce((end, clip) => Math.max(end, clip.end_ms), 0);
+        return Math.max(videoEnd, sourceEnd, narrationEnd);
+    }
+
+    function withNarration(timeline, clips) {
+        const next = {...timeline, narration_clips: clips};
+        if (!timeline.clips.length) {
+            next.sequence = {...timeline.sequence, duration_ms: sequenceDuration(next)};
+        }
+        return next;
+    }
     function changeNarration(timeline, body, id) {
         const clips=timeline.narration_clips||[];
         const item=clips.find(clip=>clip.id===body.clip_id);
         if(!item)return null;
-        const duration=timeline.sequence.duration_ms;
+        const duration=timeline.clips.length ? timeline.sequence.duration_ms : Infinity;
         const rate=item.audio_effects?.speed?.enabled?Number(item.audio_effects.speed.rate):1;
         const valid=clip=>{
             const start=clip.start_ms;
@@ -284,7 +303,7 @@
         } else return null;
         next.source_audio_clips.sort((a,b) => a.start_ms-b.start_ms || a.id.localeCompare(b.id));
         next.source_audio_requires_mix = !sourceTracksMatch(next);
-        next.sequence={...timeline.sequence,duration_ms:next.source_audio_clips.reduce((duration,clip) => Math.max(duration,clip.end_ms),next.clips.at(-1)?.timeline_out_ms || 0)};
+        next.sequence={...timeline.sequence,duration_ms:sequenceDuration(next)};
         return next.clips===timeline.clips?next:attachVideoTracks(timeline,next);
     }
     function changeCollection(timeline, {collection, target, body, id}, pose = root.ConnectTextGraphics?.pose) {
@@ -392,6 +411,6 @@
         return null;
     }
 
-    root.ConnectEditorTimeline={removeVideoRange,moveVideo,splitVideoAt,changeCollection,changeSourceAudio,changeNarration,pendingCueId,withCollection};
+    root.ConnectEditorTimeline={removeVideoRange,moveVideo,splitVideoAt,changeCollection,changeSourceAudio,changeNarration,withNarration,pendingCueId,withCollection};
     if(typeof module!=='undefined')module.exports=root.ConnectEditorTimeline;
 })(typeof window!=='undefined'?window:globalThis);

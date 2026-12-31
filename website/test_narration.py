@@ -284,6 +284,33 @@ class NarrationIntegrationTests(EditorFixture, TestCase):
                 self.assertNotIn('Roteiro confidencial', logs.output[0])
                 self.assertNotIn('private provider detail', logs.output[0])
 
+    def test_narration_sets_the_duration_of_a_timeline_without_video(self):
+        self.project = ExternalMediaProject.objects.create(
+            name='Edição com narração', free_preset=self.preset, created_by=self.member,
+            status=ExternalMediaProject.Status.AWAITING_REVIEW,
+        )
+        voice = self.saved_version()
+        response = self.request('timeline', {
+            'action': 'add', 'narration_id': str(voice.public_id), 'start_ms': 0,
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        timeline = result['timeline']
+        self.assertFalse(timeline['clips'])
+        self.assertEqual(timeline['sequence']['duration_ms'], voice.duration_ms)
+        self.assertEqual(timeline['narration_clips'][0]['end_ms'], voice.duration_ms)
+
+        edited = self.request('timeline', {
+            'action': 'update', 'clip_id': result['narration_clip_id'], 'start_ms': 500, 'end_ms': 3500,
+        })
+        self.assertEqual(edited.status_code, 200, edited.content)
+        self.assertEqual(edited.json()['timeline']['sequence']['duration_ms'], 3500)
+
+        deleted = self.request('timeline', {'action': 'delete', 'clip_id': result['narration_clip_id']})
+        self.assertEqual(deleted.status_code, 200, deleted.content)
+        self.assertEqual(deleted.json()['timeline']['sequence']['duration_ms'], 0)
+        self.assertTrue(self.project.narrations.filter(pk=voice.pk).exists())
+
     def test_timeline_edits_replacement_undo_and_reopen_preserve_other_clips(self):
         first, second = self.saved_version(), self.saved_version('Nova voz')
         add = self.request('timeline', {'action': 'add', 'narration_id': str(first.public_id), 'start_ms': 1000}).json()

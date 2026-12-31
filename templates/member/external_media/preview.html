@@ -953,7 +953,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 </form></dialog>
 
 <script src="{% static 'external_media_editor_view.js' %}"></script>
-<script src="{% static 'external_media_editor_timeline.js' %}"></script>
+<script src="{% static 'external_media_editor_timeline.js' %}?v=2"></script>
 <script src="{% static 'external_media_s3_upload.js' %}?v=3"></script>
 <link rel="stylesheet" href="{% static 'external_media_stock.css' %}?v=7">
 <link rel="stylesheet" href="{% static 'external_media_audio_catalog.css' %}?v=1">
@@ -979,7 +979,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <script src="{% static 'external_media_broll_framing.js' %}"></script>
 <script src="{% static 'external_media_preview_framing.js' %}?v=2"></script>
 <script src="{% static 'external_media_timeline_selection.js' %}"></script>
-<script src="{% static 'external_media_narration.js' %}"></script>
+<script src="{% static 'external_media_narration.js' %}?v=3"></script>
 <script>
 (() => {
     let timeline = JSON.parse(document.getElementById('preview-timeline').textContent);
@@ -1210,6 +1210,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         localRedo.length=0;
     }
     const saveStatus = document.getElementById('editor-save-status'), saveRetry = document.getElementById('editor-save-retry');
+    const narrationTimelineUrl = '{% url "external_media_narration_timeline" project.public_id %}';
     const editorPersistence = new window.ConnectEditorPersistence({
         version: appliedEditorialVersion,
         journal:new ConnectEditorJournal('{{ request.user.pk }}:{{ project.public_id }}'),
@@ -1242,6 +1243,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             document.getElementById('editor-save-reload').classList.toggle('hidden',!error);
         },
         onRestore:(operations,version,aliases)=>{
+            // Older journals can contain a rejected, non-optimistic narration insertion.
+            for(const operation of operations){
+                if(operation.url===narrationTimelineUrl && ['add','replace'].includes(operation.body?.action)){
+                    operation.dropValidation=true;
+                }
+            }
             for(const [alias,id] of Object.entries(aliases))captionAliases.set(alias,id);
             if(version!==appliedEditorialVersion)return;
             for(const operation of operations){
@@ -1412,19 +1419,32 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         }else if(!operation.projection?.history){localUndo.length=0;localRedo.length=0}
         return editorPersistence.enqueue(url,payload,patchKey,operation);
     };
+    function narrationInsertError(clipId, position = Math.round(globalMs)) {
+        if (!clipId && timeline.clips?.length && position >= Number(timeline.sequence.duration_ms)) {
+            return 'Posicione o cursor antes do fim do vídeo para inserir a narração.';
+        }
+        return '';
+    }
     async function editNarration(payload) {
+        const insertion = ['add', 'replace'].includes(payload.action);
+        if (insertion) {
+            const error = narrationInsertError(payload.clip_id, payload.start_ms);
+            if (error) throw new Error(error);
+        }
         editorPersistence.flushScheduled();
         const id=ConnectEditorPersistence.operationId(),before=timeline;
         const clips=ConnectEditorTimeline.changeNarration(timeline,payload,id);
-        if(clips){timeline={...timeline,narration_clips:clips};configureMusic();refreshLocalTimeline()}
-        const data = await api('{% url "external_media_narration_timeline" project.public_id %}',payload,
-            {id,projection:clips?{narration:true}:null,before:clips?before:null});
+        if(clips){timeline=ConnectEditorTimeline.withNarration(timeline,clips);configureMusic();refreshLocalTimeline()}
+        const data = await api(narrationTimelineUrl,payload,
+            {id,projection:clips?{narration:true}:null,before:clips?before:null,dropValidation:insertion});
         applyTimeline(data,true,false);
         return data;
     }
     const narrationDialog = window.ConnectNarrationDialog(document.getElementById('narration-dialog'), {
         csrf, operationId:window.ConnectEditorPersistence.operationId, useAudioGraph:isIOSPreview,
         pauseEditor:()=>{stopAudioTail();if(!video.paused||sourcePlayer.target?.autoplay)sourcePlayer.pause()},
+        insertError: narrationInsertError,
+        hasVideo: () => Boolean(timeline.clips?.length),
         insert:(id,clipId)=>editNarration(clipId
             ? {action:'replace',narration_id:id,clip_id:clipId}
             : {action:'add',narration_id:id,start_ms:Math.round(globalMs)}),
@@ -2631,7 +2651,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             timeline=ConnectEditorTimeline.changeSourceAudio(timeline,body,id)||timeline;
         }else if(projection?.narration){
             const clips=ConnectEditorTimeline.changeNarration(timeline,body,id);
-            if(clips)timeline={...timeline,narration_clips:clips};
+            if(clips)timeline=ConnectEditorTimeline.withNarration(timeline,clips);
         }else if(projection?.music&&body.tracks){
             applyLocalMusicTracks(body.tracks);
         }else if(!(body instanceof FormData)){
@@ -3454,9 +3474,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     function renderEditorTimeline(){
         if(editorPersistence.gestures)return;
-        const hasMedia=Boolean(timeline.clips.length||timeline.source_audio_clips?.length);
-        document.getElementById('empty-media-state').hidden=hasMedia;
-        document.getElementById('approve-preview').disabled=!hasMedia;
+        const canExport=Boolean(timeline.clips.length||timeline.source_audio_clips?.length);
+        document.getElementById('empty-media-state').hidden=canExport||Boolean(timeline.narration_clips?.length);
+        document.getElementById('approve-preview').disabled=!canExport;
         const duration=Math.max(1,Number(timeline.sequence.duration_ms||1)), tracks=document.getElementById('editor-tracks');
         // A percentage canvas inside this grid can be resolved against a
         // shrink-to-fit width. Use pixels from the visible timeline instead,
@@ -5048,8 +5068,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         configureMusic();renderReviewProxyStatus();
         document.getElementById('preview-state').textContent=`Revisão ${data.revision} · alterações não renderizadas`;
         if(rebuild)renderList();
-        if(refreshPreview)seek(Math.min(globalMs,timeline.sequence.duration_ms),wasPlaying,{preserveContinuous:true});
-        else renderPosition();
+        if(refreshPreview || globalMs>timeline.sequence.duration_ms || !timeline.clips?.length){
+            seek(Math.min(globalMs,timeline.sequence.duration_ms),wasPlaying,{preserveContinuous:true});
+        }else renderPosition();
+        narrationDialog.refreshInsertState();
         updateEditControls();updateHistoryControls(data.history);requestTimelineRender();
         return true;
     }

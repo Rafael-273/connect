@@ -1,5 +1,5 @@
 /* The generation request runs independently of the editor's save queue. */
-window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, operationId, insert, stateChanged, pauseEditor, useAudioGraph = false}) {
+window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, operationId, insert, insertError = () => '', hasVideo = () => true, stateChanged, pauseEditor, useAudioGraph = false}) {
     const find = selector => dialog.querySelector(selector);
     const all = selector => [...dialog.querySelectorAll(selector)];
     const script = find('#narration-script');
@@ -44,6 +44,7 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
     let baseVersion = null;
     let replacement = null;
     let pending = null;
+    let inserting = false;
     let viewRevision = 0;
     let voiceTimer;
     let modelRequest;
@@ -411,6 +412,16 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
         });
     }
 
+    function refreshInsertState() {
+        const control = find('[data-approve]');
+        const reason = selected?.status === 'ready' ? insertError(replacement) : '';
+        control.disabled = inserting || selected?.status !== 'ready' || Boolean(reason);
+        find('[data-insert-note]').textContent = reason || (replacement
+            ? 'A substituição afeta somente o trecho selecionado.'
+            : hasVideo() ? 'A narração começa na posição do cursor e é limitada ao fim do vídeo.'
+                : 'A narração começa na posição do cursor e pode estender a timeline.');
+    }
+
     function renderPreview() {
         const ready = selected?.status === 'ready';
         find('[data-preview-player]').hidden = !ready;
@@ -426,9 +437,7 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
         const source = useAudioGraph ? urlWith(selected.url, {audio_graph: 1}) : selected.url;
         if (audio.getAttribute('src') !== source) audio.src = source;
         find('[data-approve]').textContent = replacement ? 'Substituir nesta timeline' : 'Adicionar à timeline';
-        find('[data-insert-note]').textContent = replacement
-            ? 'A substituição afeta somente o trecho selecionado.'
-            : 'A narração começa no playhead e é limitada ao fim do vídeo.';
+        refreshInsertState();
         drawWaveform();
     }
 
@@ -594,10 +603,16 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
         applyPreviewVolume();
     });
     previewVolume.oninput = applyPreviewVolume;
-    find('[data-approve]').onclick = async event => {
-        if (selected?.status !== 'ready') return;
-        const control = event.currentTarget;
-        control.disabled = true;
+    find('[data-approve]').onclick = async () => {
+        if (inserting || selected?.status !== 'ready') return;
+        const reason = insertError(replacement);
+        if (reason) {
+            refreshInsertState();
+            feedback(reason, true);
+            return;
+        }
+        inserting = true;
+        refreshInsertState();
         try {
             await insert(selected.id, replacement);
             replacement = null;
@@ -605,7 +620,8 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
         } catch (error) {
             feedback(error.message, true);
         } finally {
-            control.disabled = false;
+            inserting = false;
+            refreshInsertState();
         }
     };
     all('[data-script-action]').forEach(control => control.onclick = async () => {
@@ -658,6 +674,7 @@ window.ConnectNarrationDialog = function ConnectNarrationDialog(dialog, {csrf, o
     updateSummary();
 
     return {
+        refreshInsertState,
         async open(source = null) {
             if (!dialog.open) dialog.showModal();
             if (pending) feedback('Gerando narração… Você pode continuar editando.');
