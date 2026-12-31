@@ -34,7 +34,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
-from .caption_design import resolve_caption_style
+from .caption_design import SUBTITLE_FONT_CHOICES, resolve_caption_style
 from .caption_visibility import editorial_captions_enabled
 from . import audio_effects, broll_keyframes, source_audio
 from .workspace import JobWorkspace
@@ -1975,6 +1975,10 @@ class TimelineRevisionService:
             raise ValueError('Faixa de legenda não encontrada.')
         role = 'source' if track.language == locked.render_job.original_language else 'translated'
         designs = deepcopy(current.timeline.get('caption_design') or {})
+        scope = payload.get('scope', 'track')
+        if scope not in ('track', 'all'):
+            raise ValueError('Escolha a faixa atual ou todas as legendas.')
+        roles = ('source', 'translated') if scope == 'all' else (role,)
         style_id = payload.get('style_id')
         if style_id is not None:
             style = SubtitleStyle.objects.filter(pk=style_id, is_active=True).first()
@@ -1990,6 +1994,10 @@ class TimelineRevisionService:
             'font_size': (8, 500), 'font_weight': (400, 900), 'alignment': (1, 9),
             'margin_bottom': (0, current.timeline['sequence']['height'] // 2),
             'outline_width': (0, 30), 'background_opacity': (0, 100),
+            'max_characters': (1, 500), 'max_lines': (1, 10),
+            'background_padding_x': (0, 200), 'background_padding_y': (0, 200),
+            'background_height_percent': (40, 100), 'shadow': (0, 80),
+            'shadow_opacity': (0, 100), 'primary_opacity': (0, 100),
         }
         for key, value in changes.items():
             if key in bounds:
@@ -1998,24 +2006,28 @@ class TimelineRevisionService:
                     raise ValueError('Ajuste de legenda fora dos limites.')
                 if key == 'font_weight' and value not in SubtitleStyle.FontWeight.values:
                     raise ValueError('Peso de fonte inválido.')
+            elif key == 'font':
+                if not isinstance(value, str) or value not in dict(SUBTITLE_FONT_CHOICES):
+                    raise ValueError('Fonte de legenda inválida.')
             elif key in {'color', 'outline_color', 'background_color'}:
                 if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
                     raise ValueError('Cor de legenda inválida.')
             elif key not in {'background_enabled', 'uppercase'} or type(value) is not bool:
                 raise ValueError('Ajuste de legenda inválido.')
-        previous = designs.get(role)
+        previous = {target: designs.get(target) for target in roles}
         design = {**design, **changes}
         design['font_em_scale'] = SubtitleService.preview_font_em_scale(design['font'], design['font_weight'])
-        if previous == design:
+        updated = {target: design for target in roles}
+        if previous == updated:
             return current
-        designs[role] = design
+        designs.update(updated)
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set,
             'Design da legenda ajustado', member, current, caption_design=designs,
         )
         session = cls.session(locked, member, revision)
         cls._record(session, current, revision, 'UPDATE_CAPTION_DESIGN',
-                    {role: design}, {role: previous}, member)
+                    updated, previous, member)
         return revision
 
     @classmethod

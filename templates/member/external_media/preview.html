@@ -999,6 +999,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     let video = document.getElementById('preview-video'); const range = document.getElementById('preview-range'), temperatureMatrix=document.getElementById('preview-temperature-matrix');
     const sourceCaption = document.getElementById('preview-caption-source'), translatedCaption = document.getElementById('preview-caption-translated');
     let previewStyleRevision=0;
+    let captionStyleDraft=null;
     const overlayLayer = document.getElementById('preview-overlay-layer'), brollLayer = document.getElementById('preview-broll-layer'), transformBox = document.getElementById('preview-transform-box');
     const currentTimeLabel=document.getElementById('preview-current-time'),totalTimeLabel=document.getElementById('preview-total-time');
     const list = document.getElementById('review-list'), play = document.getElementById('preview-play');
@@ -1032,7 +1033,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         // consume more height on every click.
         if(stateChanged)requestAnimationFrame(()=>{fitPreviewStage();syncInspectorHeight()});
         syncAdjustmentControls();
-        if(!open){document.querySelector('.person-cutout-range')?.remove();clearAudioEffectsAudition()}
+        if(!open){
+            document.querySelector('.person-cutout-range')?.remove();
+            clearAudioEffectsAudition();
+            clearCaptionStyleDraft();
+        }
     }
     reviewPanel.inert=true;
     document.getElementById('close-review-panel').addEventListener('click',()=>{setReviewPanel(false);if(isMobileEditor())(document.querySelector('[data-mobile-adjustment]:not([hidden])')||document.getElementById('mobile-properties')).focus({preventScroll:true})});
@@ -1705,10 +1710,21 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         return style?.uppercase ? text.toUpperCase() : text;
     }
     function wrapCaptionText(value,style){
-        const text=styledCaptionText(value,style).trim(),maxCharacters=Math.max(1,Number(style?.max_characters||42)),maxLines=Math.max(1,Number(style?.max_lines||2));
-        let lines;
-        if(text.includes('\n'))lines=text.split(/\r?\n/);
-        else{const words=text.split(/\s+/).filter(Boolean);lines=[];let line='';words.forEach(word=>{if(!line){line=word;return}if(`${line} ${word}`.length<=maxCharacters){line+=` ${word}`;return}lines.push(line);line=word});if(line||!lines.length)lines.push(line)}
+        const text=styledCaptionText(value,style).trim();
+        const maxCharacters=Math.max(1,Number(style?.max_characters||42));
+        const maxLines=Math.max(1,Number(style?.max_lines||2));
+        const lines=text.split(/\r?\n/).flatMap(paragraph=>{
+            const wrapped=[];
+            let line='';
+            for(const word of paragraph.split(/\s+/).filter(Boolean)){
+                if(line && [...`${line} ${word}`].length>maxCharacters){
+                    wrapped.push(line);
+                    line='';
+                }
+                line=line?`${line} ${word}`:word;
+            }
+            return [...wrapped,line];
+        });
         if(lines.length<=maxLines)return lines.join('\n');
         return [...lines.slice(0,maxLines-1),lines.slice(maxLines-1).join(' ')].join('\n');
     }
@@ -1911,7 +1927,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const currentClock=ConnectEditorPrecision.timecode(globalMs,timeline.sequence.fps),totalClock=ConnectEditorPrecision.timecode(timeline.sequence.duration_ms,timeline.sequence.fps);
         if(currentTimeLabel.textContent!==currentClock)currentTimeLabel.textContent=currentClock;
         if(totalTimeLabel.textContent!==totalClock)totalTimeLabel.textContent=totalClock;
-        const styles=timeline.caption_styles||EMPTY_STYLE,sourceStyle=styles.source||EMPTY_STYLE,translatedStyle=styles.translated||sourceStyle,sourceLanguage=styles.source_language||'pt',activeCues=indexedPreview().captions.at(globalMs).filter(item=>!(timeline.hidden_caption_track_ids||[]).some(id=>String(id)===String(item.track_id))),sourceCue=activeCues.find(item=>item.is_source||item.language===sourceLanguage),translatedCue=activeCues.find(item=>!(item.is_source||item.language===sourceLanguage)),isBilingual=Boolean(sourceCue&&translatedCue),captionMargins=resolvedCaptionMargins(sourceStyle,translatedStyle);
+        const styles={...(timeline.caption_styles||EMPTY_STYLE), ...(captionStyleDraft?.card.isConnected ? captionStyleDraft.styles : {})},sourceStyle=styles.source||EMPTY_STYLE,translatedStyle=styles.translated||sourceStyle,sourceLanguage=styles.source_language||'pt',activeCues=indexedPreview().captions.at(globalMs).filter(item=>!(timeline.hidden_caption_track_ids||[]).some(id=>String(id)===String(item.track_id))),sourceCue=activeCues.find(item=>item.is_source||item.language===sourceLanguage),translatedCue=activeCues.find(item=>!(item.is_source||item.language===sourceLanguage)),isBilingual=Boolean(sourceCue&&translatedCue),captionMargins=resolvedCaptionMargins(sourceStyle,translatedStyle);
         for(const [node,cue] of [[sourceCaption,sourceCue],[translatedCaption,translatedCue]]){
             if(cue)node.dataset.cueId=cue.id;
             else delete node.dataset.cueId;
@@ -4237,56 +4253,97 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             reviewPanel.querySelector('.preview-adjustments__head small').textContent=inspectorSelection?.label||'Item selecionado';
         }
     }
+    function clearCaptionStyleDraft(){
+        if(!captionStyleDraft)return;
+        captionStyleDraft=null;
+        requestPreviewRender();
+    }
     function renderCaptionDesign(cue){
         if(!cue?.track_id)return;
         const card=document.getElementById('caption-design-inspector').content.firstElementChild.cloneNode(true);
-        const form=card.querySelector('form'),model=form.elements.model;
+        const form=card.querySelector('form');
+        const {model, scope, font}=form.elements;
         const styles=timeline.caption_styles||{};
         const role=cue.is_source||cue.language===styles.source_language?'source':'translated';
         const current=styles[role]||styles.source||{};
         const presets=JSON.parse(document.getElementById('caption-design-presets').textContent);
-        const controls=[...form.querySelectorAll('input,select')].filter(field=>field!==model);
-        card.querySelector('[data-caption-design-scope]').textContent=role==='source'
-            ?'Aplica às legendas no idioma original desta versão.'
-            :'Aplica às legendas traduzidas desta versão.';
+        const controls=[...form.querySelectorAll('input,select')].filter(field=>field!==model&&field!==scope);
+        const scopeNote=card.querySelector('[data-caption-design-scope]');
+        let selectedModel=null;
         function fill(style){
+            if(style.font && ![...font.options].some(option=>option.value===style.font)){
+                font.add(new Option(style.font, style.font));
+            }
             for(const field of controls){
                 if(field.type==='checkbox')field.checked=Boolean(style[field.name]);
                 else if(style[field.name]!=null)field.value=style[field.name];
             }
         }
+        function draftValues(){
+            return Object.fromEntries(controls.filter(field=>field.validity.valid).map(field=>[
+                field.name, field.type==='checkbox' ? field.checked
+                    : field.name==='font'||field.type==='color' ? field.value : Number(field.value)
+            ]));
+        }
+        function updateDraft(){
+            const base=selectedModel||current;
+            const style={...base,...draftValues()};
+            if(style.font!==base.font || (style.font_weight>=600)!==(base.font_weight>=600)){
+                const matching=[current,...presets].find(candidate=>candidate.font===style.font
+                    && (candidate.font_weight>=600)===(style.font_weight>=600));
+                style.font_em_scale=matching?.font_em_scale??1;
+            }
+            const all=scope.value==='all';
+            scopeNote.textContent=all ? 'Aplica a todas as faixas desta versão.'
+                : role==='source' ? 'Aplica a toda a faixa no idioma original.'
+                : 'Aplica a toda a faixa traduzida.';
+            captionStyleDraft={card,styles:all?{source:style,translated:style}:{[role]:style}};
+            requestPreviewRender();
+        }
         fill(current);
         if(current.style_id&&presets.some(item=>item.id===current.style_id))model.value=current.style_id;
-        let selectedModel=null;
         model.onchange=()=>{
             selectedModel=presets.find(item=>String(item.id)===model.value)||null;
             fill(selectedModel||current);
+            updateDraft();
         };
+        scope.onchange=updateDraft;
+        form.addEventListener('input',event=>{
+            if(event.target!==model&&event.target!==scope)updateDraft();
+        });
         form.onsubmit=async event=>{
             event.preventDefault();
-            const status=form.querySelector('[role=status]'),submit=form.querySelector('button');
+            const status=form.querySelector('[role=status]'),submit=form.querySelector('button[type=submit]');
             const baseline=selectedModel||current;
-            const design=Object.fromEntries(controls.map(field=>[
-                field.name,field.type==='checkbox'?field.checked:
-                    field.type==='number'||field.tagName==='SELECT'?Number(field.value):field.value
-            ]).filter(([name,value])=>value!==baseline[name]));
-            const payload={track_id:cue.track_id,design};
+            const design=Object.fromEntries(Object.entries(draftValues()).filter(([name,value])=>value!==baseline[name]));
+            const payload={track_id:cue.track_id,scope:scope.value,design};
             if(selectedModel)payload.style_id=selectedModel.id;
+            const fields=[model,scope,...controls];
+            fields.forEach(field=>field.disabled=true);
             submit.disabled=true;
             status.textContent='Salvando…';
             try{
-                const data=await api('{% url "external_media_project_preview_caption_design" project.public_id %}',payload);
+                const data=await api('{% url "external_media_project_preview_caption_design" project.public_id %}',payload,{dropValidation:true});
+                if(captionStyleDraft?.card===card)clearCaptionStyleDraft();
                 applyTimeline(data);
+                status.textContent='Estilo aplicado.';
                 requestPreviewRender();
             }catch(error){
                 status.textContent=error.message;
             }finally{
+                fields.forEach(field=>field.disabled=false);
                 submit.disabled=false;
             }
         };
         list.append(card);
+        // A style adjustment is easier to judge with the selected cue on screen.
+        if(!isPreviewPlaying()&&(globalMs<cue.start_ms||globalMs>=cue.end_ms)){
+            seek(cue.start_ms);
+        }
+        scopeNote.textContent=role==='source'?'Aplica a toda a faixa no idioma original.':'Aplica a toda a faixa traduzida.';
     }
     function renderInspectorCards(){
+        clearCaptionStyleDraft();
         if(editorPersistence.timers.size)editorPersistence.flushScheduled();
         if(!inspectorSelectionStillValid())inspectorSelection=null;
         inspectorHeader();

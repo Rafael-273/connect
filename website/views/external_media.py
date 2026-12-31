@@ -31,6 +31,7 @@ from django.utils.http import content_disposition_header
 from django.views import View
 from safedelete.models import HARD_DELETE
 
+from ..external_media.caption_design import SUBTITLE_FONT_CHOICES
 from ..external_media.editor_duplicate import duplicate_revision, referenced_project_files
 from ..external_media.project_versions import lock_version, versions_for
 from ..external_media.format_adaptation import FORMATS, FRAMING_CHOICES, adapt_snapshot, adapted_preset, parse_format
@@ -2528,6 +2529,7 @@ class ExternalMediaProjectPreviewView(ExternalMediaRequiredMixin, ExternalMediaC
             ],
             caption_alignment_choices=SubtitleStyle.Alignment.choices,
             caption_weight_choices=SubtitleStyle.FontWeight.choices,
+            caption_font_choices=SUBTITLE_FONT_CHOICES,
         ))
 
 

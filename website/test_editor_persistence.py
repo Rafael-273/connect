@@ -95,6 +95,24 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         model.refresh_from_db()
         self.assertNotEqual(model.primary_color, '#EEAA44')
 
+    def test_caption_design_can_apply_font_and_wrapping_to_all_tracks(self):
+        response = self.client.post(
+            reverse('external_media_project_preview_caption_design', args=[self.project.public_id]),
+            json.dumps({
+                'track_id': self.cue.track_id, 'scope': 'all',
+                'design': {'font': 'Montserrat', 'font_size': 72, 'max_characters': 10, 'max_lines': 3},
+            }),
+            content_type='application/json', HTTP_X_EDITOR_VERSION=str(self.base),
+            HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        styles = response.json()['timeline']['caption_styles']
+        for role in ('source', 'translated'):
+            self.assertEqual(styles[role]['font'], 'Montserrat')
+            self.assertEqual(styles[role]['font_size'], 72)
+            self.assertEqual(styles[role]['max_characters'], 10)
+            self.assertEqual(styles[role]['max_lines'], 3)
+
     def test_mixer_is_available_in_finished_and_free_projects_without_music(self):
         self.project.status = ExternalMediaProject.Status.FINISHED
         self.project.save(update_fields=['status'])

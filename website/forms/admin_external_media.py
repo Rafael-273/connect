@@ -22,6 +22,7 @@ from ..models.external_media import (
     SpeechFillerTerm,
     SubtitleStyle,
 )
+from ..external_media.caption_design import SUBTITLE_FONT_CHOICES
 from ..external_media.audio_mixing import (
     DEFAULT_DUCKING_PROFILE,
     DUCKING_PROFILES,
@@ -64,24 +65,6 @@ RENDER_PRESET_EXTRA_FFMPEG_CHOICES = [
     ('["-maxrate", "8M"]', 'Limitar bitrate — 8 Mbps'),
     ('["-maxrate", "8M", "-bufsize", "16M"]', 'Limitar bitrate — 8 Mbps com buffer 16 Mbps'),
     ('["-maxrate", "12M", "-bufsize", "24M"]', 'Limitar bitrate — 12 Mbps com buffer 24 Mbps'),
-]
-SUBTITLE_FONT_CHOICES = [
-    ('Arial', 'Arial'),
-    ('Helvetica', 'Helvetica'),
-    ('Verdana', 'Verdana'),
-    ('Tahoma', 'Tahoma'),
-    ('Trebuchet MS', 'Trebuchet MS'),
-    ('Georgia', 'Georgia'),
-    ('Times New Roman', 'Times New Roman'),
-    ('Courier New', 'Courier New'),
-    ('Montserrat', 'Montserrat'),
-    ('Poppins', 'Poppins'),
-    ('Inter', 'Inter'),
-    ('Roboto', 'Roboto'),
-    ('Open Sans', 'Open Sans'),
-    ('Lato', 'Lato'),
-    ('Bebas Neue', 'Bebas Neue'),
-    ('Impact', 'Impact'),
 ]
 
 

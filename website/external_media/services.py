@@ -794,10 +794,12 @@ class SubtitleService:
 
     @staticmethod
     def wrap_text(value, max_characters, max_lines):
-        if '\n' in value:
-            lines = value.splitlines()
-        else:
-            lines = textwrap.wrap(value, width=max_characters, break_long_words=False) or ['']
+        lines = [
+            line
+            for paragraph in value.splitlines() or ['']
+            for line in (textwrap.wrap(paragraph, width=max_characters, break_long_words=False,
+                                      break_on_hyphens=False) or [''])
+        ]
         if len(lines) <= max_lines:
             return '\n'.join(lines)
         head = lines[:max_lines - 1]

@@ -9,6 +9,11 @@
                     {% for style in subtitle_styles %}<option value="{{ style.pk }}">{{ style.name }}</option>{% endfor %}
                 </select>
             </label>
+            <label class="block text-xs">Fonte
+                <select name="font" class="preview-input w-full mt-1">
+                    {% for value, label in caption_font_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+            </label>
             <div class="grid grid-cols-2 gap-2">
                 <label class="text-xs">Tamanho da fonte<input name="font_size" type="number" min="8" max="500" required class="preview-input w-full mt-1"></label>
                 <label class="text-xs">Peso
@@ -16,6 +21,10 @@
                         {% for value, label in caption_weight_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                     </select>
                 </label>
+                <label class="text-xs">Caracteres por linha<input name="max_characters" type="number" min="1" max="500" required class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Máximo de linhas<input name="max_lines" type="number" min="1" max="10" required class="preview-input w-full mt-1"></label>
+                <p class="col-span-2 text-xs text-gray-400">Quando dois idiomas aparecem juntos, cada um ocupa uma linha.</p>
+                <label class="col-span-2 text-xs flex items-center gap-2"><input name="uppercase" type="checkbox"> Todas as letras em maiúsculas</label>
                 <label class="text-xs">Posição
                     <select name="alignment" class="preview-input w-full mt-1">
                         {% for value, label in caption_alignment_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
@@ -23,13 +32,29 @@
                 </label>
                 <label class="text-xs">Margem vertical (px)<input name="margin_bottom" type="number" min="0" required class="preview-input w-full mt-1"></label>
                 <label class="text-xs">Cor do texto<input name="color" type="color" class="preview-input w-full mt-1"></label>
-                <label class="text-xs">Cor do contorno<input name="outline_color" type="color" class="preview-input w-full mt-1"></label>
-                <label class="text-xs">Espessura do contorno<input name="outline_width" type="number" min="0" max="30" required class="preview-input w-full mt-1"></label>
-                <label class="text-xs flex items-center gap-2"><input name="background_enabled" type="checkbox"> Mostrar fundo</label>
-                <label class="text-xs flex items-center gap-2"><input name="uppercase" type="checkbox"> Todas as letras em maiúsculas</label>
-                <label class="text-xs">Cor do fundo<input name="background_color" type="color" class="preview-input w-full mt-1"></label>
-                <label class="text-xs">Opacidade do fundo (%)<input name="background_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
+                <label class="text-xs">Opacidade do texto (%)<input name="primary_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
             </div>
+            <details>
+                <summary class="cursor-pointer text-sm">Contorno, sombra e fundo</summary>
+                <div class="mt-2 grid grid-cols-2 gap-2">
+                    <label class="text-xs">Cor do contorno<input name="outline_color" type="color" class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Espessura do contorno<input name="outline_width" type="number" min="0" max="30" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs flex items-center gap-2"><input name="background_enabled" type="checkbox"> Mostrar fundo</label>
+                    <label class="text-xs">Cor do fundo<input name="background_color" type="color" class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Opacidade do fundo (%)<input name="background_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Distância da sombra<input name="shadow" type="number" min="0" max="80" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Opacidade da sombra (%)<input name="shadow_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Largura extra do fundo<input name="background_padding_x" type="number" min="0" max="200" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Altura extra do fundo<input name="background_padding_y" type="number" min="0" max="200" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Altura do fundo (%)<input name="background_height_percent" type="number" min="40" max="100" required class="preview-input w-full mt-1"></label>
+                </div>
+            </details>
+            <label class="block text-xs">Aplicar a
+                <select name="scope" class="preview-input w-full mt-1">
+                    <option value="track">Todas as legendas desta faixa</option>
+                    <option value="all">Todas as faixas de legenda</option>
+                </select>
+            </label>
             <button class="media-btn media-primary w-full" type="submit">Aplicar estilo</button>
             <p class="text-xs text-gray-400" role="status"></p>
         </form>

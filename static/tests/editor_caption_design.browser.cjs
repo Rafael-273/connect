@@ -18,12 +18,25 @@ const assert = require('node:assert/strict');
             const field = panel.locator('[name=font_size]');
             assert.equal(await field.inputValue(), '61');
             const fontSize = width === 1440 ? 78 : 82;
+            const before = await page.locator('#preview-caption-source').evaluate(node => node.style.fontSize);
             await field.fill(String(fontSize));
+            await panel.locator('[name=font]').selectOption('Montserrat');
+            await panel.locator('[name=max_characters]').fill('12');
+            await panel.locator('[name=scope]').selectOption('all');
+            await page.waitForFunction(previousSize => {
+                const caption = document.querySelector('#preview-caption-source');
+                return caption?.style.fontFamily.includes('Montserrat') && caption.style.fontSize !== previousSize;
+            }, before);
             const saved = page.waitForResponse(response => response.url().includes('/subtitles/design/'));
             await panel.getByRole('button', {name: 'Aplicar estilo'}).click();
             const response = await saved;
             assert.equal(response.status(), 200, await response.text());
-            assert.equal((await response.json()).timeline.caption_styles.source.font_size, fontSize);
+            const styles = (await response.json()).timeline.caption_styles;
+            for (const role of ['source', 'translated']) {
+                assert.equal(styles[role].font_size, fontSize);
+                assert.equal(styles[role].font, 'Montserrat');
+                assert.equal(styles[role].max_characters, 12);
+            }
             await page.reload();
             await page.locator('.editor-track--caption [data-clip-key]').first().click();
             assert.equal(await field.inputValue(), String(fontSize));
