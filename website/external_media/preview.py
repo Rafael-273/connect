@@ -35,6 +35,7 @@ from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
 from .caption_design import SUBTITLE_FONT_CHOICES, resolve_caption_style
+from .caption_segmentation import caption_part_windows, split_caption_text
 from .caption_visibility import editorial_captions_enabled
 from . import audio_effects, broll_keyframes, source_audio
 from .workspace import JobWorkspace
@@ -1978,6 +1979,9 @@ class TimelineRevisionService:
         scope = payload.get('scope', 'track')
         if scope not in ('track', 'all'):
             raise ValueError('Escolha a faixa atual ou todas as legendas.')
+        split_captions = payload.get('split_captions', False)
+        if type(split_captions) is not bool:
+            raise ValueError('Opção de divisão de legendas inválida.')
         roles = ('source', 'translated') if scope == 'all' else (role,)
         style_id = payload.get('style_id')
         if style_id is not None:
@@ -2018,17 +2022,69 @@ class TimelineRevisionService:
         design = {**design, **changes}
         design['font_em_scale'] = SubtitleService.preview_font_em_scale(design['font'], design['font_weight'])
         updated = {target: design for target in roles}
-        if previous == updated:
+        split_count = cls._split_captions_to_limit(
+            locked, track.pk if scope == 'track' else None, design,
+        ) if split_captions else 0
+        if previous == updated and not split_count:
             return current
         designs.update(updated)
         revision = cls._create(
             locked, current.source_manifest, current.edit_decision_set,
-            'Design da legenda ajustado', member, current, caption_design=designs,
+            'Legendas divididas pelo limite de caracteres' if split_count else 'Design da legenda ajustado',
+            member, current, caption_design=designs,
         )
         session = cls.session(locked, member, revision)
         cls._record(session, current, revision, 'UPDATE_CAPTION_DESIGN',
-                    updated, previous, member)
+                    {**updated, 'split_caption_count': split_count} if split_count else updated, previous, member)
         return revision
+
+    @staticmethod
+    def _split_captions_to_limit(project, track_id, design):
+        job_cues = SubtitleCue.objects.filter(track__job_id=project.render_job_id)
+        groups = {}
+        for cue in job_cues.select_for_update().order_by('-track__is_source', 'pk'):
+            groups.setdefault(cue.cue_index, []).append(cue)
+        next_index = (SubtitleCue.all_objects.filter(track__job_id=project.render_job_id)
+                      .aggregate(value=Max('cue_index'))['value'] or 0) + 1
+        changed, created, replaced = [], [], []
+        now = timezone.now()
+        for original_index, cues in groups.items():
+            plans, windows = [], {}
+            for cue in cues:
+                if track_id is not None and cue.track_id != track_id:
+                    continue
+                parts = split_caption_text(cue.text, design['max_characters'], uppercase=design.get('uppercase', False))
+                if len(parts) < 2:
+                    continue
+                key = (cue.start_ms, cue.end_ms, len(parts))
+                if key not in windows:
+                    windows[key] = caption_part_windows(cue.start_ms, cue.end_ms, parts, MIN_MANUAL_CUT_MS)
+                plans.append((cue, parts, windows[key]))
+            # ASS pairs languages by cue index. Reuse it only if all of its
+            # cues share the first new interval. Pair other parts by interval.
+            reuse_first = bool(plans) and len(plans) == len(cues) and len({plan[2][0] for plan in plans}) == 1
+            indexes = {plans[0][2][0]: original_index} if reuse_first else {}
+            for cue, parts, intervals in plans:
+                for part, (start, end) in zip(parts, intervals):
+                    interval = (start, end)
+                    if interval not in indexes:
+                        indexes[interval] = next_index
+                        next_index += 1
+                    index = indexes[interval]
+                    if index == original_index:
+                        cue.end_ms, cue.text, cue.update_at = end, part, now
+                        changed.append(cue)
+                    else:
+                        created.append(SubtitleCue(
+                            track_id=cue.track_id, cue_index=index, start_ms=start, end_ms=end, text=part,
+                        ))
+                if not reuse_first:
+                    replaced.append(cue.pk)
+        if replaced:
+            job_cues.filter(pk__in=replaced).delete()
+        SubtitleCue.objects.bulk_update(changed, ['end_ms', 'text', 'update_at'])
+        SubtitleCue.objects.bulk_create(created)
+        return len(changed) + len(replaced)
 
     @classmethod
     @transaction.atomic

@@ -22,6 +22,7 @@ const assert = require('node:assert/strict');
             await field.fill(String(fontSize));
             await panel.locator('[name=font]').selectOption('Montserrat');
             await panel.locator('[name=max_characters]').fill('12');
+            if(width===1440)assert.equal(await panel.locator('[name=split_captions]').isChecked(),true);
             await panel.locator('[name=scope]').selectOption('all');
             await page.waitForFunction(previousSize => {
                 const caption = document.querySelector('#preview-caption-source');
@@ -31,7 +32,11 @@ const assert = require('node:assert/strict');
             await panel.getByRole('button', {name: 'Aplicar estilo'}).click();
             const response = await saved;
             assert.equal(response.status(), 200, await response.text());
-            const styles = (await response.json()).timeline.caption_styles;
+            const {caption_styles: styles, captions} = (await response.json()).timeline;
+            const parts=captions.filter(cue=>cue.start_ms>=1000&&cue.end_ms<=2000);
+            assert.deepEqual(parts.map(cue=>cue.text),['Um texto','simples','sobre o','coração']);
+            assert.equal(parts[0].start_ms,1000);
+            assert.equal(parts.at(-1).end_ms,2000);
             for (const role of ['source', 'translated']) {
                 assert.equal(styles[role].font_size, fontSize);
                 assert.equal(styles[role].font, 'Montserrat');

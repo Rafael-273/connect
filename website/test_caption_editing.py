@@ -13,6 +13,80 @@ from website.test_editor_persistence import EditorFixture
 
 
 class CaptionEditingTests(EditorFixture, TestCase):
+    def test_apply_character_limit_splits_both_tracks_and_restores_with_history(self):
+        english = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
+        translated = SubtitleCue.objects.create(
+            track=english, cue_index=1, start_ms=1000, end_ms=2000, text='One two'
+        )
+        TimelineRevisionService.update_subtitle(self.project, self.member, self.cue.pk, text='Um dois três')
+        self.project.refresh_from_db()
+        payload = {
+            'track_id': self.cue.track_id, 'scope': 'all', 'split_captions': True,
+            'design': {'max_characters': 4},
+        }
+        response = self.client.post(
+            reverse('external_media_project_preview_caption_design', args=[self.project.public_id]),
+            json.dumps(payload), content_type='application/json',
+            HTTP_X_EDITOR_VERSION=str(self.project.editorial_version),
+            HTTP_X_EDITOR_OPERATION=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        captions = response.json()['timeline']['captions']
+        source = [cue for cue in captions if cue['track_id'] == self.cue.track_id and cue['start_ms'] < 2000]
+        target = [cue for cue in captions if cue['track_id'] == english.pk]
+        self.assertEqual([cue['text'] for cue in source], ['Um', 'dois', 'três'])
+        self.assertEqual([cue['text'] for cue in target], ['One', 'two'])
+        for cues in (source, target):
+            self.assertEqual(cues[0]['start_ms'], 1000)
+            self.assertEqual(cues[-1]['end_ms'], 2000)
+            self.assertEqual([cue['end_ms'] for cue in cues[:-1]], [cue['start_ms'] for cue in cues[1:]])
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / 'captions.ass'
+            service = SubtitleService()
+            service.write_dual_ass([self.cue.track, english], output, self.style, 1920, 1080)
+            rows = output.read_text(encoding='utf-8-sig').splitlines()
+            for cue in (*source, *target):
+                start, end = (service._ass_time(cue[key]) for key in ('start_ms', 'end_ms'))
+                self.assertTrue(any(f',{start},{end},' in row and row.endswith(cue['text']) for row in rows))
+        counts = self.project.timeline_revisions.count()
+        TimelineRevisionService.update_caption_design(self.project, self.member, payload)
+        self.assertEqual(self.project.timeline_revisions.count(), counts)
+        TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+        self.cue.refresh_from_db()
+        self.assertEqual((self.cue.text, self.cue.end_ms), ('Um dois três', 2000))
+        self.assertTrue(SubtitleCue.objects.filter(pk=translated.pk).exists())
+        TimelineRevisionService.navigate_history(self.project, self.member, 'redo')
+        self.assertEqual(SubtitleCue.objects.filter(track=english).count(), 2)
+
+    def test_character_limit_leaves_the_other_track_unchanged(self):
+        TimelineRevisionService.update_subtitle(self.project, self.member, self.cue.pk, text='Um dois')
+        english = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
+        translated = SubtitleCue.objects.create(
+            track=english, cue_index=1, start_ms=1000, end_ms=2000, text='One two'
+        )
+        revision = TimelineRevisionService.update_caption_design(self.project, self.member, {
+            'track_id': self.cue.track_id, 'split_captions': True, 'design': {'max_characters': 4},
+        })
+        self.assertEqual(list(english.cues.values_list('pk', 'text', 'start_ms', 'end_ms')), [
+            (translated.pk, 'One two', 1000, 2000),
+        ])
+        split = [cue for cue in revision.timeline['captions'] if cue['track_id'] == self.cue.track_id and cue['start_ms'] < 2000]
+        self.assertEqual([cue['text'] for cue in split], ['Um', 'dois'])
+        self.assertNotIn(translated.cue_index, [cue['cue_index'] for cue in split])
+
+    def test_character_limit_that_cannot_fit_is_atomic(self):
+        TimelineRevisionService.update_subtitle(
+            self.project, self.member, self.other.pk, text='Muitas letras', end_ms=3033,
+        )
+        count = self.project.timeline_revisions.count()
+        with self.assertRaisesMessage(ValueError, 'Há uma legenda curta demais'):
+            TimelineRevisionService.update_caption_design(self.project, self.member, {
+                'track_id': self.cue.track_id, 'split_captions': True, 'design': {'max_characters': 1},
+            })
+        self.assertEqual(self.project.timeline_revisions.count(), count)
+        self.cue.refresh_from_db()
+        self.assertEqual((self.cue.text, self.cue.end_ms), ('Um', 2000))
+
     def test_split_creates_two_independently_editable_cues_and_survives_reload(self):
         revision, right_id = TimelineRevisionService.split_subtitle(self.project, self.member, self.cue.pk, 1500)
         left, right = SubtitleCue.objects.get(pk=self.cue.pk), SubtitleCue.objects.get(pk=right_id)

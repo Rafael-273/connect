@@ -55,6 +55,13 @@
                     <option value="all">Todas as faixas de legenda</option>
                 </select>
             </label>
+            <div class="space-y-1">
+                <label class="flex items-center gap-2 text-xs">
+                    <input name="split_captions" type="checkbox" aria-describedby="caption-split-help">
+                    Dividir as legendas na timeline pelo limite de caracteres
+                </label>
+                <p id="caption-split-help" class="text-xs text-gray-400">Ao aplicar, cada trecho novo terá seu próprio tempo dentro da legenda original.</p>
+            </div>
             <button class="media-btn media-primary w-full" type="submit">Aplicar estilo</button>
             <p class="text-xs text-gray-400" role="status"></p>
         </form>

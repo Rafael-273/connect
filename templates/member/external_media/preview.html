@@ -4263,13 +4263,15 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const card=document.getElementById('caption-design-inspector').content.firstElementChild.cloneNode(true);
         const form=card.querySelector('form');
         const {model, scope, font}=form.elements;
+        const splitCaptions=form.elements.split_captions;
         const styles=timeline.caption_styles||{};
         const role=cue.is_source||cue.language===styles.source_language?'source':'translated';
         const current=styles[role]||styles.source||{};
         const presets=JSON.parse(document.getElementById('caption-design-presets').textContent);
-        const controls=[...form.querySelectorAll('input,select')].filter(field=>field!==model&&field!==scope);
+        const controls=[...form.querySelectorAll('input,select')].filter(field=>![model,scope,splitCaptions].includes(field));
         const scopeNote=card.querySelector('[data-caption-design-scope]');
         let selectedModel=null;
+        let splitPreferenceChanged=false;
         function fill(style){
             if(style.font && ![...font.options].some(option=>option.value===style.font)){
                 font.add(new Option(style.font, style.font));
@@ -4288,6 +4290,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         function updateDraft(){
             const base=selectedModel||current;
             const style={...base,...draftValues()};
+            if(!splitPreferenceChanged)splitCaptions.checked=style.max_characters<current.max_characters;
             if(style.font!==base.font || (style.font_weight>=600)!==(base.font_weight>=600)){
                 const matching=[current,...presets].find(candidate=>candidate.font===style.font
                     && (candidate.font_weight>=600)===(style.font_weight>=600));
@@ -4308,25 +4311,32 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             updateDraft();
         };
         scope.onchange=updateDraft;
+        splitCaptions.onchange=()=>{splitPreferenceChanged=true;};
         form.addEventListener('input',event=>{
-            if(event.target!==model&&event.target!==scope)updateDraft();
+            if(controls.includes(event.target))updateDraft();
         });
         form.onsubmit=async event=>{
             event.preventDefault();
             const status=form.querySelector('[role=status]'),submit=form.querySelector('button[type=submit]');
             const baseline=selectedModel||current;
             const design=Object.fromEntries(Object.entries(draftValues()).filter(([name,value])=>value!==baseline[name]));
-            const payload={track_id:cue.track_id,scope:scope.value,design};
+            const payload={track_id:cue.track_id,scope:scope.value,design,split_captions:splitCaptions.checked};
             if(selectedModel)payload.style_id=selectedModel.id;
-            const fields=[model,scope,...controls];
+            const fields=[model,scope,splitCaptions,...controls];
             fields.forEach(field=>field.disabled=true);
             submit.disabled=true;
             status.textContent='Salvando…';
             try{
                 const data=await api('{% url "external_media_project_preview_caption_design" project.public_id %}',payload,{dropValidation:true});
                 if(captionStyleDraft?.card===card)clearCaptionStyleDraft();
+                const savedCaptions=data.timeline?.captions||[];
+                if(payload.split_captions&&!savedCaptions.some(item=>item.id===cue.id)){
+                    const firstPart=savedCaptions.find(item=>item.track_id===cue.track_id&&item.start_ms===cue.start_ms);
+                    if(firstPart)captionAliases.set(cue.id,firstPart.id);
+                }
                 applyTimeline(data);
-                status.textContent='Estilo aplicado.';
+                const savedStatus=list.querySelector('.caption-design-inspector [role=status]')||status;
+                savedStatus.textContent='Alterações aplicadas.';
                 requestPreviewRender();
             }catch(error){
                 status.textContent=error.message;

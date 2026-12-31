@@ -252,6 +252,9 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
         from website.models.external_media import SubtitleStyle
 
         SubtitleStyle.objects.create(name='Modelo de legenda QA', font_size=61)
+        TimelineRevisionService.update_subtitle(
+            self.project, self.member, self.cue.pk, text='Um texto simples sobre o coração',
+        )
         self.browser_check('editor_caption_design.browser.cjs')
 
     def test_caption_style_matches_output_canvas(self):
