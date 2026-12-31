@@ -791,8 +791,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         </label>
         <label class="editor-media-option editor-media-option--upload" data-media-layer-upload hidden>
             <span class="editor-media-option__icon"><i class="fas fa-arrow-up-from-bracket" aria-hidden="true"></i></span>
-            <span class="editor-media-option__content"><strong>Enviar imagem ou vídeo</strong></span>
-            <input id="add-element-file" type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" aria-label="Enviar imagem ou vídeo">
+            <span class="editor-media-option__content"><strong>Enviar imagens ou vídeos</strong></span>
+            <input id="add-element-file" type="file" multiple accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.png,.jpg,.jpeg,.webp" aria-label="Enviar imagens ou vídeos">
         </label>
     </div>
     <div class="editor-media-items" data-media-items data-media-panel="library"></div>
@@ -5881,15 +5881,21 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             });
             applyTimeline(data);
         },
-        uploadLayer:async file=>{
-            const clip=clipAt(globalMs);
+        uploadLayer:async (file,startMs)=>{
+            const clip=clipAt(startMs);
+            if(timeline.clips.length&&startMs>=timeline.sequence.duration_ms)
+                throw new Error('A timeline terminou. Aumente sua duração para adicionar mais arquivos.');
             editorPersistence.flushScheduled();
             const body=new FormData();
             body.append('file',file);
             body.append('duration_seconds','5');
-            body.append('start_ms',String(Math.round(globalMs)));
+            body.append('start_ms',String(Math.round(startMs)));
             if(clip?.block?.id)body.append('block',String(clip.block.key?.startsWith('custom-')?clip.block.key:clip.block.id));
-            applyTimeline(await api('{% url "external_media_project_preview_broll_create" project.public_id %}',body),true,false);
+            const previous=new Set((timeline.brolls||[]).map(item=>item.id));
+            const data=await api('{% url "external_media_project_preview_broll_create" project.public_id %}',body);
+            const created=data.timeline?.brolls?.find(item=>!previous.has(item.id));
+            applyTimeline(data,true,false);
+            return created?.end_ms??startMs+5000;
         },
         stock:{
             search:'{% url "external_media_stock_search" project.public_id %}',

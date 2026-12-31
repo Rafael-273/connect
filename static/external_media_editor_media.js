@@ -190,18 +190,31 @@
             }
         });
         layerUpload.querySelector('input[type="file"]').onchange = async event => {
-            const field = layerUpload.querySelector('input[type="file"]');
-            if (!field.files[0]) return;
+            const field = event.currentTarget;
+            const files = [...field.files];
+            if (!files.length) return;
             field.disabled = true;
-            status.textContent = 'Enviando camada…';
+            const failures = [];
+            let startMs = Math.round(position());
             try {
-                await uploadLayer(field.files[0]);
+                for (const [index, file] of files.entries()) {
+                    status.textContent = `Enviando ${index + 1} de ${files.length} — ${file.name}…`;
+                    try {
+                        startMs = await uploadLayer(file, startMs);
+                    } catch (error) {
+                        failures.push(`${file.name}: ${error.message}`);
+                    }
+                }
+                if (failures.length) {
+                    const completed = files.length - failures.length;
+                    status.textContent = `${completed} de ${files.length} enviados. ${failures.join(' ')}`;
+                } else if (dialog.open) {
+                    dialog.close();
+                }
+            } finally {
                 field.value = '';
-                if (dialog.open) dialog.close();
-            } catch (error) {
-                status.textContent = error.message;
-                field.value = '';
-            } finally { field.disabled = false; }
+                field.disabled = false;
+            }
         };
         upload.onchange = async () => {
             const files = [...upload.files];

@@ -40,6 +40,9 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
     def test_multiple_font_uploads(self):
         self.browser_check('editor_fonts_multiple.browser.cjs')
 
+    def test_multiple_visual_uploads(self):
+        self.browser_check('editor_visual_upload_multiple.browser.cjs')
+
     def test_audio_catalog(self):
         self.browser_check('editor_audio_catalog.browser.cjs')
 
