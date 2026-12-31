@@ -804,10 +804,14 @@ class SubtitleService:
         head.append(' '.join(lines[max_lines - 1:]))
         return '\n'.join(head)
 
+    @staticmethod
+    def _styled_text(text, style):
+        return text.upper() if getattr(style, 'uppercase', False) else text
+
     def write_srt(self, track, path, style):
         blocks = []
         for index, cue in enumerate(sorted(track.cues.all(), key=lambda cue: (cue.start_ms, cue.end_ms, cue.cue_index)), start=1):
-            text = self.wrap_text(cue.text, style.max_characters, style.max_lines)
+            text = self.wrap_text(self._styled_text(cue.text, style), style.max_characters, style.max_lines)
             blocks.append(
                 f'{index}\n{self.milliseconds_to_srt(cue.start_ms)} --> '
                 f'{self.milliseconds_to_srt(cue.end_ms)}\n{text}'
@@ -817,7 +821,7 @@ class SubtitleService:
     def write_vtt(self, track, path, style):
         blocks = ['WEBVTT']
         for cue in sorted(track.cues.all(), key=lambda cue: (cue.start_ms, cue.end_ms, cue.cue_index)):
-            text = self.wrap_text(cue.text, style.max_characters, style.max_lines)
+            text = self.wrap_text(self._styled_text(cue.text, style), style.max_characters, style.max_lines)
             blocks.append(
                 f'{self.milliseconds_to_vtt(cue.start_ms)} --> '
                 f'{self.milliseconds_to_vtt(cue.end_ms)}\n{text}'
@@ -829,8 +833,8 @@ class SubtitleService:
         header = self._ass_header(width, height, styles)
         rows = []
         for cue in track.cues.all():
-            text = self.wrap_text(cue.text, style.max_characters, style.max_lines)
-            text = self._ass_escape(text).replace('\n', r'\N')
+            plain_text = self.wrap_text(self._styled_text(cue.text, style), style.max_characters, style.max_lines)
+            text = self._ass_escape(plain_text).replace('\n', r'\N')
             rows.extend(self._ass_dialogue_rows(
                 start_ms=cue.start_ms,
                 end_ms=cue.end_ms,
@@ -841,7 +845,7 @@ class SubtitleService:
                 width=width,
                 height=height,
                 margin_bottom=style.margin_bottom,
-                plain_text=self.wrap_text(cue.text, style.max_characters, style.max_lines),
+                plain_text=plain_text,
             ))
         path.write_text(header + '\n'.join(rows) + '\n', encoding='utf-8-sig')
 
@@ -887,7 +891,8 @@ class SubtitleService:
             for cue, role, style, role_margin in paired_rows:
                 if cue is None:
                     continue
-                text = self._ass_escape(self._single_line_text(cue.text))
+                plain_text = self._single_line_text(self._styled_text(cue.text, style))
+                text = self._ass_escape(plain_text)
                 rows.extend(self._ass_dialogue_rows(
                     start_ms=reference_cue.start_ms,
                     end_ms=reference_cue.end_ms,
@@ -898,7 +903,7 @@ class SubtitleService:
                     width=width,
                     height=height,
                     margin_bottom=role_margin,
-                    plain_text=self._single_line_text(cue.text),
+                    plain_text=plain_text,
                 ))
         path.write_text(header + '\n'.join(rows) + '\n', encoding='utf-8-sig')
 

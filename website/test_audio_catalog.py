@@ -47,13 +47,41 @@ class AudioProviderTests(TestCase):
             adapter.search.side_effect = lambda query, kind, page, page_size, code=code: (
                 [replace(base, provider=code, identifier=f'{code}-{page}-{i}') for i in range(15)], page < 2)
             providers[code] = adapter
-        with patch('website.external_media.audio_catalog.search.configured', return_value=providers):
+        with patch('website.external_media.audio_catalog.search.configured', return_value=providers), \
+             patch('website.external_media.audio_catalog.imports.supports_import', return_value=True):
             first = search('piano', '', '', member_id=1)
             second = search('piano', '', '', member_id=1, cursor=first['next_cursor'])
         self.assertEqual(len(first['items']), 15)
         self.assertEqual([item['provider'] for item in first['items'][:6]], ['jamendo', 'openverse', 'freesound'] * 2)
         self.assertFalse({item['id'] if 'id' in item else item['identifier'] for item in first['items']} &
                          {item['id'] if 'id' in item else item['identifier'] for item in second['items']})
+
+    def test_search_skips_preview_only_results_and_keeps_noncommercial_imports(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from django.core.cache import caches
+        from website.external_media.audio_catalog.providers import AudioResult
+        from website.external_media.audio_catalog.search import search
+
+        caches['stock_media'].clear()
+        original = AudioResult(
+            'openverse', 'usable', 'Faixa', '', 1, '', '', 'by-nc',
+            'https://creativecommons.org/licenses/by-nc/4.0/', '', 'music', None,
+            indexed_source='wikimedia', original_url='https://upload.wikimedia.org/audio.ogg',
+        )
+        restricted = replace(original, identifier='no-derivatives', license='by-nc-nd',
+                             license_url='https://creativecommons.org/licenses/by-nc-nd/3.0/')
+        preview_only = replace(original, identifier='preview-only', original_url='')
+        provider = Mock(kinds=('music',), search=Mock(side_effect=[
+            ([restricted, preview_only], True), ([original], False),
+        ]))
+        with patch('website.external_media.audio_catalog.search.configured', return_value={'openverse': provider}):
+            result = search('piano', 'openverse', 'music', member_id=1)
+
+        self.assertEqual([item['identifier'] for item in result['items']], ['usable'])
+        self.assertTrue(result['items'][0]['can_import'])
+        self.assertIsNone(result['next_cursor'])
+        self.assertEqual(provider.search.call_count, 2)
 
     def test_search_and_pagination_work_when_redis_is_unavailable(self):
         from dataclasses import replace
@@ -70,7 +98,9 @@ class AudioProviderTests(TestCase):
         broken = Mock()
         for operation in ('get', 'set', 'add', 'delete'):
             getattr(broken, operation).side_effect = ConnectionError('Redis unavailable')
-        with patch('website.external_media.audio_catalog.search.configured', return_value={'jamendo': provider}),                 patch('website.external_media.audio_catalog.cache.caches') as cache_backends:
+        with patch('website.external_media.audio_catalog.search.configured', return_value={'jamendo': provider}), \
+             patch('website.external_media.audio_catalog.imports.supports_import', return_value=True), \
+             patch('website.external_media.audio_catalog.cache.caches') as cache_backends:
             from django.core.cache import caches
             cache_backends.__getitem__.side_effect = lambda key: broken if key == 'stock_media' else caches['default']
             with self.assertLogs('website.external_media.audio_catalog.cache', level='WARNING'):
@@ -103,7 +133,8 @@ class AudioProviderTests(TestCase):
         from website.external_media.audio_catalog.providers import AudioResult, ProviderError
         from website.external_media.audio_catalog.search import search
         caches['stock_media'].clear()
-        item = AudioResult('openverse', '1', 'Faixa', '', 1, '', '', '', '', '', 'music', None)
+        item = AudioResult('openverse', '1', 'Faixa', '', 1, '', '', 'by', 'https://creativecommons.org/licenses/by/4.0/',
+                           '', 'music', None, indexed_source='wikimedia', original_url='https://upload.wikimedia.org/audio.ogg')
         broken = Mock(kinds=('music',), search=Mock(side_effect=ProviderError('unavailable')))
         healthy = Mock(kinds=('music',), search=Mock(return_value=([item], False)))
         with patch('website.external_media.audio_catalog.search.configured', return_value={'jamendo': broken, 'openverse': healthy}):

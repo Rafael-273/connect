@@ -849,6 +849,7 @@
                                                         data-name="{{ style.name }}"
                                                         data-font="{{ style.font_name }}"
                                                         data-font-weight="{{ style.font_weight }}"
+                                                        data-uppercase="{{ style.uppercase|yesno:'true,false' }}"
                                                         data-font-size="{{ style.font_size }}"
                                                         data-primary="{{ style.primary_color }}"
                                                         data-background-enabled="{% if style.background_enabled %}true{% else %}false{% endif %}"
@@ -877,6 +878,7 @@
                                                         data-name="{{ style.name }}"
                                                         data-font="{{ style.font_name }}"
                                                         data-font-weight="{{ style.font_weight }}"
+                                                        data-uppercase="{{ style.uppercase|yesno:'true,false' }}"
                                                         data-font-size="{{ style.font_size }}"
                                                         data-primary="{{ style.primary_color }}"
                                                         data-background-enabled="{% if style.background_enabled %}true{% else %}false{% endif %}"
@@ -969,6 +971,7 @@
                                         </div>
                                         <div><label class="form-label">{{ style_form.max_lines.label }}</label>{{ style_form.max_lines }}</div>
                                         <div><label class="form-label">{{ style_form.max_characters.label }}</label>{{ style_form.max_characters }}</div>
+                                        <label class="flex items-center gap-2 md:col-span-2">{{ style_form.uppercase }} {{ style_form.uppercase.label }}</label>
                                     </div>
                                 </div>
 
@@ -1079,6 +1082,7 @@
                                                     data-name="{{ style.name }}"
                                                     data-font="{{ style.font_name }}"
                                                     data-font-weight="{{ style.font_weight }}"
+                                                    data-uppercase="{{ style.uppercase|yesno:'true,false' }}"
                                                     data-font-size="{{ style.font_size }}"
                                                     data-primary="{{ style.primary_color }}"
                                                     data-background-enabled="{% if style.background_enabled %}true{% else %}false{% endif %}"
@@ -1687,6 +1691,7 @@
         setValue('id_style-font_name', dataset.font);
         setValue('id_style-font_weight', dataset.fontWeight || '700');
         setValue('id_style-font_size', dataset.fontSize);
+        setChecked('id_style-uppercase', dataset.uppercase);
         setValue('id_style-primary_color', dataset.primary);
         setChecked('id_style-background_enabled', dataset.backgroundEnabled);
         setValue('id_style-background_color', dataset.backgroundColor);
@@ -1718,6 +1723,7 @@
         setValue('id_style-font_name', 'Arial');
         setValue('id_style-font_weight', '700');
         setValue('id_style-font_size', '48');
+        setChecked('id_style-uppercase', false);
         setValue('id_style-primary_color', '#FFFFFF');
         setChecked('id_style-background_enabled', false);
         setValue('id_style-background_color', '#000000');
@@ -1750,6 +1756,7 @@
             font: byId('id_style-font_name')?.value || 'Arial',
             fontWeight: parseInt(byId('id_style-font_weight')?.value || '700', 10),
             fontSize: parseInt(byId('id_style-font_size')?.value || '48', 10),
+            uppercase: !!byId('id_style-uppercase')?.checked,
             primary: byId('id_style-primary_color')?.value || '#FFFFFF',
             backgroundEnabled: !!byId('id_style-background_enabled')?.checked,
             backgroundColor: byId('id_style-background_color')?.value || '#000000',
@@ -1779,6 +1786,7 @@
             font: option.dataset.font || fallback.font,
             fontWeight: parseInt(option.dataset.fontWeight || fallback.fontWeight, 10),
             fontSize: parseInt(option.dataset.fontSize || fallback.fontSize, 10),
+            uppercase: option.dataset.uppercase === 'true',
             primary: option.dataset.primary || fallback.primary,
             backgroundEnabled: option.dataset.backgroundEnabled === 'true',
             backgroundColor: option.dataset.backgroundColor || fallback.backgroundColor,
@@ -1952,7 +1960,7 @@
         const margin = Number(marginOverride == null ? style.margin : marginOverride);
         const safeMargin = Number.isFinite(margin) ? Math.max(0, margin) : 0;
 
-        const rawText = previewText(text, style);
+        const rawText = previewText(style.uppercase ? text.toUpperCase() : text, style);
         const availableWidth = Math.max(1, (element.parentElement?.clientWidth || 1) - (80 * scale));
         element.textContent = isSingleLine
             ? fitPreviewSingleLine(rawText, style, scale, availableWidth)

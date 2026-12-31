@@ -984,13 +984,15 @@ class InternalTimelineBuilder:
             return [], []
         captions, assets = [], []
         for track in visible_caption_tracks(project.render_job.subtitle_tracks.prefetch_related('cues').all(), revision):
+            style = resolve_caption_style(project.render_job, revision, 'source' if track.is_source else 'translated')
             cues = []
             srt_lines = []
             for cue in track.cues.all():
-                cues.append({'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': cue.text})
+                text = cue.text.upper() if style and style.uppercase else cue.text
+                cues.append({'start_ms': cue.start_ms, 'end_ms': cue.end_ms, 'text': text})
                 # Native Premiere captions should receive one text line per
                 # cue, regardless of manual/editor line breaks or HTML breaks.
-                srt_text = ' '.join(re.sub(r'<br\s*/?\s*>', ' ', cue.text, flags=re.IGNORECASE).split())
+                srt_text = ' '.join(re.sub(r'<br\s*/?\s*>', ' ', text, flags=re.IGNORECASE).split())
                 srt_lines.extend([
                     str(cue.cue_index),
                     f'{self._srt_time(cue.start_ms)} --> {self._srt_time(cue.end_ms)}',
@@ -998,7 +1000,6 @@ class InternalTimelineBuilder:
                 ])
             relative = f'Captions/{track.language}.srt'
             (package_root / relative).write_text('\n'.join(srt_lines), encoding='utf-8')
-            style = resolve_caption_style(project.render_job, revision, 'source' if track.is_source else 'translated')
             captions.append({
                 'language': track.language, 'is_source': track.is_source, 'path': f'./{relative}',
                 'style': self._subtitle_style(style), 'cues': cues,
@@ -1321,7 +1322,7 @@ class InternalTimelineBuilder:
         return {
             'id': style.pk, 'name': style.name, 'font': style.font_name,
             'font_weight': style.font_weight, 'font_size': style.font_size, 'color': style.primary_color,
-            'primary_opacity': style.primary_opacity,
+            'primary_opacity': style.primary_opacity, 'uppercase': style.uppercase,
             'alignment': style.alignment, 'margin_bottom': style.margin_bottom,
             'background_enabled': style.background_enabled,
             'background_color': style.background_color,

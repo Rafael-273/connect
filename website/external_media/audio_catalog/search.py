@@ -56,7 +56,7 @@ def search(query, provider, kind, *, member_id, cursor=''):
         state = {'fingerprint': fingerprint, 'seen': [], 'round': 0, 'providers': {key: {'page': 1, 'more': True, 'buffer': []} for key in providers}}
     items = []
     seen = set(state['seen'])
-    errors = []
+    errors = set()
 
     def get_page(key):
         info = state['providers'][key]
@@ -80,50 +80,57 @@ def search(query, provider, kind, *, member_id, cursor=''):
         finally:
             cache.delete(lock)
 
-    needs = [key for key in providers if key in state['providers'] and len(state['providers'][key]['buffer']) < 15 // max(1, len(providers)) and state['providers'][key]['more']]
-    with ThreadPoolExecutor(max_workers=max(1, len(needs))) as pool:
-        futures = {key: pool.submit(get_page, key) for key in needs}
-        for key, future in futures.items():
-            try:
-                values, more = future.result()
-                info = state['providers'][key]
-                info['buffer'].extend(asdict(value) for value in values if value.identifier)
-                info['page'] += 1
-                info['more'] = more
-            except (ValueError, TypeError, AttributeError, KeyError):
-                errors.append(key)
-                state['providers'][key]['more'] = False
-    buffers = {key: deque(state['providers'][key]['buffer']) for key in providers if key in state['providers']}
-    while len(items) < 15 and any(buffers.values()):
-        for key, queue in buffers.items():
-            if len(items) >= 15:
-                break
-            if not queue:
-                continue
-            item = queue.popleft()
-            result = AudioResult(**item)
-            identity = ':'.join(canonical(result))
+    # A provider page may contain only preview-only tracks. Look a little
+    # further before returning an empty page, with a bounded search budget.
+    for _ in range(min(3, 30 - state['round'])):
+        needs = [key for key in providers if key in state['providers'] and len(state['providers'][key]['buffer']) < 15 // max(1, len(providers)) and state['providers'][key]['more']]
+        with ThreadPoolExecutor(max_workers=max(1, len(needs))) as pool:
+            futures = {key: pool.submit(get_page, key) for key in needs}
+            for key, future in futures.items():
+                try:
+                    values, more = future.result()
+                    info = state['providers'][key]
+                    info['buffer'].extend(asdict(value) for value in values if value.identifier)
+                    info['page'] += 1
+                    info['more'] = more
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    errors.add(key)
+                    state['providers'][key]['more'] = False
+        buffers = {key: deque(state['providers'][key]['buffer']) for key in providers if key in state['providers']}
+        while len(items) < 15 and any(buffers.values()):
+            for key, queue in buffers.items():
+                if len(items) >= 15:
+                    break
+                if not queue:
+                    continue
+                item = queue.popleft()
+                result = AudioResult(**item)
+                identity = ':'.join(canonical(result))
 
-            if identity in seen:
-                continue
-            seen.add(identity)
-            # Original delivery URLs remain server-side, never trusted back from a browser.
-            item['can_import'] = supports_import(result, freesound_authorized)
-            item['token'] = signing.dumps([key, result.identifier, member_id], salt='audio-catalog-v1')
-            item.pop('original_url', None)
-            try:
-                preview = urlsplit(item['preview'])
-                if preview.scheme != 'https' or not preview.hostname or preview.username or preview.password or preview.port not in (None, 443):
+                if identity in seen or not supports_import(result, freesound_authorized):
+                    continue
+                seen.add(identity)
+                # Original delivery URLs remain server-side, never trusted back from a browser.
+                item['can_import'] = True
+                item['token'] = signing.dumps([key, result.identifier, member_id], salt='audio-catalog-v1')
+                item.pop('original_url', None)
+                try:
+                    preview = urlsplit(item['preview'])
+                    if preview.scheme != 'https' or not preview.hostname or preview.username or preview.password or preview.port not in (None, 443):
+                        item['preview'] = ''
+                except ValueError:
                     item['preview'] = ''
-            except ValueError:
-                item['preview'] = ''
-            items.append(item)
-    for key, queue in buffers.items():
-        state['providers'][key]['buffer'] = list(queue)
+                items.append(item)
+        for key, queue in buffers.items():
+            state['providers'][key]['buffer'] = list(queue)
+        state['round'] += 1
+        if items or not any(info['buffer'] or info['more'] for info in state['providers'].values()):
+            break
     state['seen'] = list(seen)
-    state['round'] += 1
-    more = state['round'] < 30 and any(state['providers'][key]['buffer'] or state['providers'][key]['more'] for key in buffers)
+    more = state['round'] < 30 and any(
+        info['buffer'] or info['more'] for key, info in state['providers'].items() if key in providers
+    )
     next_cursor = uuid.uuid4().hex if more else None
     if next_cursor:
         cache.set('audio-cursor:' + next_cursor, state, 1800)
-    return {'items': items, 'unavailable': errors, 'next_cursor': next_cursor, 'providers': list(providers)}
+    return {'items': items, 'unavailable': sorted(errors), 'next_cursor': next_cursor, 'providers': list(providers)}

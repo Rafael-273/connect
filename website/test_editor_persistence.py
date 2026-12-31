@@ -68,7 +68,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         from website.external_media.services import SubtitleService
         from website.models.external_media import SubtitleStyle
 
-        model = SubtitleStyle.objects.create(name='Estilo para o editor', font_name='Arial', font_size=61)
+        model = SubtitleStyle.objects.create(name='Estilo para o editor', font_name='Arial', font_size=61, uppercase=True)
         response = self.client.post(
             reverse('external_media_project_preview_caption_design', args=[self.project.public_id]),
             json.dumps({'track_id': self.cue.track_id, 'style_id': model.pk,
@@ -79,6 +79,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         saved = response.json()
         self.assertEqual(saved['timeline']['caption_styles']['source']['color'], '#EEAA44')
+        self.assertTrue(saved['timeline']['caption_styles']['source']['uppercase'])
         changed = self.post(self.cue, {'text': 'Trecho revisado'}, saved['editorial_version'])
         self.assertEqual(changed.status_code, 200, changed.content)
         self.assertEqual(changed.json()['timeline']['caption_styles']['source']['font_size'], 61)
@@ -90,6 +91,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
             path = Path(directory) / 'legenda.ass'
             SubtitleService().write_ass(self.cue.track, path, style)
             self.assertIn('&H0044AAEE', path.read_text())
+            self.assertIn('TRECHO REVISADO', path.read_text())
         model.refresh_from_db()
         self.assertNotEqual(model.primary_color, '#EEAA44')
 

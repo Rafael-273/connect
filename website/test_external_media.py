@@ -275,6 +275,26 @@ class SubtitleIntegrityTests(ExternalMediaFixtureMixin, TestCase):
             ),
         ]
 
+    def test_uppercase_applies_independently_to_each_rendered_language(self):
+        translation = SubtitleTrack.objects.create(job=self.job, language='en', is_source=False)
+        SubtitleCue.objects.create(
+            track=translation, cue_index=1, start_ms=1200, end_ms=4800, text='Hello, church!',
+        )
+        self.style.uppercase = True
+        service = SubtitleService()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'captions.ass'
+            service.write_ass(self.track, path, self.style)
+            self.assertIn('OLÁ, IGREJA!', path.read_text(encoding='utf-8-sig'))
+
+            service.write_dual_ass([self.track, translation], path, self.style,
+                                   translated_style=SubtitleStyle(uppercase=False))
+            output = path.read_text(encoding='utf-8-sig')
+            self.assertIn('OLÁ, IGREJA!', output)
+            self.assertIn('Hello, church!', output)
+        self.cues[0].refresh_from_db()
+        self.assertEqual(self.cues[0].text, 'Olá, igreja!')
+
     def test_ass_fits_long_lines_without_changing_short_caption_size(self):
         self.style.font_name = 'Montserrat'
         self.style.font_size = 72
@@ -3629,11 +3649,13 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
             'style-alignment': '2',
             'style-max_lines': '2',
             'style-max_characters': '38',
+            'style-uppercase': 'on',
             'style-is_active': 'on',
         })
         self.assertRedirects(response, reverse('admin_external_media_version_edit', args=[self.version.pk]))
         style = SubtitleStyle.objects.get(name='Legenda Feed')
         self.assertEqual(style.max_characters, 38)
+        self.assertTrue(style.uppercase)
         self.assertEqual(style.font_weight, 600)
         self.assertEqual(style.shadow, 5)
         self.assertEqual(style.shadow_angle, 135)

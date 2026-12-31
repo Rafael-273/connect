@@ -165,6 +165,7 @@ class SubtitleStyle(BaseModel):
     font_size = models.PositiveIntegerField(default=48)
     primary_color = models.CharField(max_length=10, default='#FFFFFF')
     primary_opacity = models.PositiveSmallIntegerField(default=100)
+    uppercase = models.BooleanField(default=False)
     background_enabled = models.BooleanField(default=False)
     background_color = models.CharField(max_length=10, default='#000000')
     background_opacity = models.PositiveSmallIntegerField(default=70)

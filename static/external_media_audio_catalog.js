@@ -83,7 +83,6 @@
                 if (pending || active(job)) return;
                 confirmation.hidden = !confirmation.hidden;
             });
-            add.disabled = !item.can_import;
             const confirmation = document.createElement('div');
             confirmation.className = 'audio-confirm';
             confirmation.hidden = true;
@@ -118,11 +117,7 @@
                 details.append(summary, credit);
                 footer.append(details);
             }
-            if (!item.can_import) {
-                const unavailable = document.createElement('small');
-                unavailable.textContent = item.provider === 'freesound' ? 'Original indisponível. Verifique a autorização Freesound.' : 'Original indisponível para importação.';
-                row.append(title, meta, unavailable, footer, seek);
-            } else row.append(title, meta, footer, seek, confirmation);
+            row.append(title, meta, footer, seek, confirmation);
             rows.append(row);
         }
 
@@ -155,11 +150,14 @@
             try {
                 const result = await request(panel.dataset.search + '?' + params, {signal:current.signal});
                 if (controller !== current) return;
-                result.items.forEach(renderItem);
+                result.items.filter(item => item.can_import).forEach(renderItem);
                 cursor = result.next_cursor;
                 more.hidden = !cursor;
                 const unavailable = result.unavailable.map(code => providers[code]).join(', ');
-                message.textContent = [rows.children.length ? '' : 'Nenhum áudio encontrado.',
+                const emptyMessage = cursor
+                    ? 'Nenhum áudio disponível nesta página. Carregue mais para continuar.'
+                    : 'Nenhum áudio disponível para adicionar.';
+                message.textContent = [rows.children.length ? '' : emptyMessage,
                     unavailable ? 'Indisponíveis no momento: ' + unavailable : ''].filter(Boolean).join(' ');
             } catch (error) {
                 if (error.name !== 'AbortError') message.textContent = error.message;

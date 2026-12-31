@@ -584,18 +584,20 @@ class PreviewCompositionService:
             'shadow_angle': style.shadow_angle, 'shadow_size': style.shadow_size,
             'shadow_blur': style.shadow_blur, 'shadow_opacity': style.shadow_opacity,
             'max_lines': style.max_lines, 'max_characters': style.max_characters,
+            'uppercase': style.uppercase,
         }
 
     @classmethod
     def caption_styles(cls, project, timeline=None):
         job = project.render_job if project.render_job_id else None
-        source = job.subtitle_style if job else None
-        translated = job.translated_subtitle_style if job else None
+        editor_settings = project_editor_settings(project)
+        source = job.subtitle_style if job else editor_settings.subtitle_style
+        translated = job.translated_subtitle_style if job else editor_settings.translated_subtitle_style
         return {
             'source': cls.subtitle_style_payload(source),
             'translated': cls.subtitle_style_payload(translated or source),
             **((timeline or {}).get('caption_design') or {}),
-            'source_language': job.original_language if job else project_editor_settings(project).original_language,
+            'source_language': job.original_language if job else editor_settings.original_language,
         }
 
     @classmethod
@@ -1999,7 +2001,7 @@ class TimelineRevisionService:
             elif key in {'color', 'outline_color', 'background_color'}:
                 if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
                     raise ValueError('Cor de legenda inválida.')
-            elif key != 'background_enabled' or type(value) is not bool:
+            elif key not in {'background_enabled', 'uppercase'} or type(value) is not bool:
                 raise ValueError('Ajuste de legenda inválido.')
         previous = designs.get(role)
         design = {**design, **changes}

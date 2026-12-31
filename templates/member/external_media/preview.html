@@ -958,7 +958,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <link rel="stylesheet" href="{% static 'external_media_stock.css' %}?v=7">
 <link rel="stylesheet" href="{% static 'external_media_audio_catalog.css' %}?v=1">
 <script src="{% static 'external_media_stock.js' %}?v=7"></script>
-<script src="{% static 'external_media_audio_catalog.js' %}?v=3"></script>
+<script src="{% static 'external_media_audio_catalog.js' %}?v=4"></script>
 <script src="{% static 'external_media_editor_media.js' %}?v=5"></script>
 <script src="{% static 'external_media_editor_precision.js' %}"></script>
 <script src="{% static 'external_media_editor_state.js' %}?v=20261216-history"></script>
@@ -1700,15 +1700,19 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     function persistentThumbnailSource(source){const url=new URL(source,location.href);url.searchParams.set('thumbnail','1');return url.href}
     function rgba(hex, opacity){const value=String(hex||'#000000').replace('#','');const normalized=value.length===3?[...value].map(char=>char+char).join(''):value;const number=parseInt(normalized,16);return `rgba(${(number>>16)&255},${(number>>8)&255},${number&255},${Math.max(0,Math.min(100,Number(opacity??100)))/100})`}
+    function styledCaptionText(value, style){
+        const text=String(value??'');
+        return style?.uppercase ? text.toUpperCase() : text;
+    }
     function wrapCaptionText(value,style){
-        const text=String(value??'').trim(),maxCharacters=Math.max(1,Number(style?.max_characters||42)),maxLines=Math.max(1,Number(style?.max_lines||2));
+        const text=styledCaptionText(value,style).trim(),maxCharacters=Math.max(1,Number(style?.max_characters||42)),maxLines=Math.max(1,Number(style?.max_lines||2));
         let lines;
         if(text.includes('\n'))lines=text.split(/\r?\n/);
         else{const words=text.split(/\s+/).filter(Boolean);lines=[];let line='';words.forEach(word=>{if(!line){line=word;return}if(`${line} ${word}`.length<=maxCharacters){line+=` ${word}`;return}lines.push(line);line=word});if(line||!lines.length)lines.push(line)}
         if(lines.length<=maxLines)return lines.join('\n');
         return [...lines.slice(0,maxLines-1),lines.slice(maxLines-1).join(' ')].join('\n');
     }
-    function singleLineCaptionText(value){return String(value??'').replace(/\s+/g,' ').trim()}
+    function singleLineCaptionText(value,style){return styledCaptionText(value,style).replace(/\s+/g,' ').trim()}
     function resolvedCaptionMargins(sourceStyle,translatedStyle){
         let source=Math.max(0,Number(sourceStyle?.margin_bottom||60)),translated=Math.max(0,Number(translatedStyle?.margin_bottom||60));
         const alignment=style=>Math.max(1,Math.min(9,Number(style?.alignment||2)));
@@ -1912,7 +1916,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             if(cue)node.dataset.cueId=cue.id;
             else delete node.dataset.cueId;
         }
-        if(reviewRenders('CAPTIONS')){sourceCaption.hidden=true;translatedCaption.hidden=true}else{const sourceText=sourceCue?(isBilingual?singleLineCaptionText(sourceCue.text):wrapCaptionText(sourceCue.text,sourceStyle)):'',translatedText=translatedCue?(isBilingual?singleLineCaptionText(translatedCue.text):wrapCaptionText(translatedCue.text,translatedStyle)):'';if(sourceCaption.textContent!==sourceText)sourceCaption.textContent=sourceText;if(translatedCaption.textContent!==translatedText)translatedCaption.textContent=translatedText;sourceCaption.hidden=!sourceCue;translatedCaption.hidden=!translatedCue;applyCaptionStyle(sourceCaption,sourceStyle,captionMargins.source);applyCaptionStyle(translatedCaption,translatedStyle,captionMargins.translated)}
+        if(reviewRenders('CAPTIONS')){sourceCaption.hidden=true;translatedCaption.hidden=true}else{const sourceText=sourceCue?(isBilingual?singleLineCaptionText(sourceCue.text,sourceStyle):wrapCaptionText(sourceCue.text,sourceStyle)):'',translatedText=translatedCue?(isBilingual?singleLineCaptionText(translatedCue.text,translatedStyle):wrapCaptionText(translatedCue.text,translatedStyle)):'';if(sourceCaption.textContent!==sourceText)sourceCaption.textContent=sourceText;if(translatedCaption.textContent!==translatedText)translatedCaption.textContent=translatedText;sourceCaption.hidden=!sourceCue;translatedCaption.hidden=!translatedCue;applyCaptionStyle(sourceCaption,sourceStyle,captionMargins.source);applyCaptionStyle(translatedCaption,translatedStyle,captionMargins.translated)}
         const masterPosition=activeClip?.master_in_ms!==undefined
             ? Number(activeClip.master_in_ms)+Math.max(0,globalMs-Number(activeClip.timeline_in_ms||0))
             : Number(editedToMaster(globalMs));

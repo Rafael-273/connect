@@ -1344,7 +1344,7 @@ class AdminSubtitleStyleForm(forms.ModelForm):
             'outline_color', 'outline_width',
             'shadow', 'shadow_angle', 'shadow_size', 'shadow_blur', 'shadow_opacity',
             'margin_bottom', 'alignment',
-            'max_lines', 'max_characters', 'is_active',
+            'max_lines', 'max_characters', 'uppercase', 'is_active',
         ]
         labels = {
             'name': 'Nome do estilo',
@@ -1370,6 +1370,7 @@ class AdminSubtitleStyleForm(forms.ModelForm):
             'alignment': 'Alinhamento',
             'max_lines': 'Máximo de linhas',
             'max_characters': 'Máximo de caracteres',
+            'uppercase': 'Todas as letras em maiúsculas',
             'is_active': 'Estilo ativo',
         }
         help_texts = {
@@ -1394,7 +1395,7 @@ class AdminSubtitleStyleForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field_name, field in self.fields.items():
-            if field_name in ('is_active', 'background_enabled'):
+            if field_name in ('is_active', 'background_enabled', 'uppercase'):
                 field.widget.attrs.update({'class': CHECKBOX_CLASS})
             elif field_name in ('primary_color', 'background_color', 'outline_color'):
                 field.widget.attrs.update({'class': COLOR_CLASS})
