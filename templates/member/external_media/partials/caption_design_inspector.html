@@ -14,6 +14,7 @@
                     {% for value, label in caption_font_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                 </select>
             </label>
+            <button type="button" data-caption-font-library class="media-btn media-muted w-full">Biblioteca de fontes</button>
             <div class="grid grid-cols-2 gap-2">
                 <label class="text-xs">Tamanho da fonte<input name="font_size" type="number" min="8" max="500" required class="preview-input w-full mt-1"></label>
                 <label class="text-xs">Peso
@@ -49,6 +50,16 @@
                     <label class="text-xs">Altura do fundo (%)<input name="background_height_percent" type="number" min="40" max="100" required class="preview-input w-full mt-1"></label>
                 </div>
             </details>
+            <details>
+                <summary class="cursor-pointer text-sm">Efeitos</summary>
+                <div class="mt-2 grid grid-cols-2 gap-2">
+                    <label class="col-span-2 text-xs flex items-center gap-2"><input name="glow_enabled" type="checkbox"> Brilho pulsante</label>
+                    <label class="text-xs">Cor do brilho<input name="glow_color" type="color" class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Intensidade (%)<input name="glow_opacity" type="number" min="0" max="100" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Alcance (px)<input name="glow_radius" type="number" min="2" max="60" required class="preview-input w-full mt-1"></label>
+                    <label class="text-xs">Duração do pulso (ms)<input name="glow_period_ms" type="number" min="400" max="5000" step="1" required class="preview-input w-full mt-1"></label>
+                </div>
+            </details>
             <label class="block text-xs">Aplicar a
                 <select name="scope" class="preview-input w-full mt-1">
                     <option value="track">Todas as legendas desta faixa</option>
@@ -68,3 +79,4 @@
     </article>
 </template>
 {{ caption_design_presets|json_script:"caption-design-presets" }}
+{{ caption_glow_defaults|json_script:"caption-glow-defaults" }}

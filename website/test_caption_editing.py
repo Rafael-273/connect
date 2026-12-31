@@ -2,17 +2,82 @@ import json
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
+from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
+from fontTools.ttLib import TTFont
 
+from website.external_media.caption_design import caption_font_family, resolve_caption_style
 from website.external_media.preview import TimelineRevisionService
-from website.external_media.services import SubtitleService
+from website.external_media.services import RenderService, SubtitleService
+from website.external_media.text_library import import_face
 from website.models.external_media import SubtitleCue, SubtitleTrack
 from website.test_editor_persistence import EditorFixture
 
 
 class CaptionEditingTests(EditorFixture, TestCase):
+    def test_pulsing_glow_is_saved_and_rendered_behind_the_text(self):
+        changes = {
+            'glow_enabled': True, 'glow_color': '#ff6600', 'glow_opacity': 90,
+            'glow_radius': 16, 'glow_period_ms': 800, 'background_enabled': True, 'shadow_opacity': 0,
+        }
+        revision = TimelineRevisionService.update_caption_design(self.project, self.member, {
+            'track_id': self.cue.track_id, 'scope': 'all', 'design': changes,
+        })
+        for role in ('source', 'translated'):
+            saved = revision.timeline['caption_styles'][role]
+            self.assertEqual({key: saved[key] for key in changes}, changes)
+        style = resolve_caption_style(self.project.render_job, revision, 'source')
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'captions.ass'
+            SubtitleService().write_ass(self.cue.track, path, style)
+            rows = [row for row in path.read_text(encoding='utf-8-sig').splitlines() if row.startswith('Dialogue:')]
+            self.assertIn('Dialogue: 0,0:00:01.00,0:00:02.00,DefaultBG,', rows[0])
+            self.assertIn('Dialogue: 1,0:00:01.00,0:00:02.00,DefaultGlow,', rows[1])
+            self.assertIn(r'\1c&H0066ff&\3c&H0066ff&\bord2\blur8\shad0', rows[1])
+            self.assertIn(r'\t(0,400,\1a&H1A&\3a&H1A&)', rows[1])
+            self.assertIn('Dialogue: 2,0:00:01.00,0:00:02.00,Default,', rows[2])
+            restored = TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+            SubtitleService().write_ass(self.cue.track, path, resolve_caption_style(self.project.render_job, restored, 'source'))
+            self.assertNotIn('DefaultGlow', path.read_text(encoding='utf-8-sig'))
+
+    def test_library_font_is_pinned_and_supplied_to_the_renderer(self):
+        font_file = Path(settings.BASE_DIR) / 'static/fonts/subtitles/Montserrat-SemiBold.ttf'
+        face = import_face(font_file.read_bytes(), self.member, source='upload', license_text='')
+        metadata = self.client.get(reverse('external_media_graphic_fonts'), {'face': face.pk, 'caption': '1'}).json()['font']
+        self.assertEqual(metadata['weight'], 600)
+        self.assertGreater(metadata['font_em_scale'], 0)
+        payload = {'track_id': self.cue.track_id, 'scope': 'all', 'font_face_id': face.pk}
+        revision = TimelineRevisionService.update_caption_design(self.project, self.member, payload)
+        for role in ('source', 'translated'):
+            self.assertEqual(revision.timeline['caption_styles'][role]['font_face'], metadata)
+        face.is_active = False
+        face.save(update_fields=['is_active'])
+        style = resolve_caption_style(self.project.render_job, revision, 'source')
+        with TemporaryDirectory() as workdir:
+            directory = Path(workdir)
+            runner = Mock()
+            runner.run.side_effect = ['{"streams":[{"width":1920,"height":1080}]}', '']
+            RenderService(runner).render_tracks(
+                directory / 'input.mp4', [self.cue.track], directory / 'output.mp4',
+                self.preset, style, directory,
+            )
+            alias = caption_font_family(face.pk)
+            self.assertIn(f'Style: Default,{alias},', (directory / 'pt.ass').read_text(encoding='utf-8-sig'))
+            with TTFont(directory / 'caption-fonts' / f'{alias}.ttf') as rendered_font:
+                self.assertEqual(rendered_font['name'].getBestFamilyName(), alias)
+                self.assertEqual(rendered_font['OS/2'].usWeightClass, 600)
+            command = runner.run.call_args.args[0]
+            self.assertIn(str(directory / 'caption-fonts'), command[command.index('-vf') + 1])
+        cleared = TimelineRevisionService.update_caption_design(self.project, self.member, {
+            **payload, 'font_face_id': None, 'design': {'font': 'Arial'},
+        })
+        self.assertIsNone(cleared.timeline['caption_styles']['source'].get('font_face'))
+        with self.assertRaisesMessage(ValueError, 'não está disponível'):
+            TimelineRevisionService.update_caption_design(self.project, self.member, payload)
+
     def test_apply_character_limit_splits_both_tracks_and_restores_with_history(self):
         english = SubtitleTrack.objects.create(job=self.project.render_job, language='en')
         translated = SubtitleCue.objects.create(

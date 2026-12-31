@@ -45,6 +45,38 @@ const assert = require('node:assert/strict');
             await page.reload();
             await page.locator('.editor-track--caption [data-clip-key]').first().click();
             assert.equal(await field.inputValue(), String(fontSize));
+            await panel.getByRole('button', {name:'Biblioteca de fontes'}).click();
+            const fontRow=page.locator('.graphic-font-row').filter({hasText:'Montserrat'});
+            await fontRow.getByRole('combobox').selectOption('montserrat-600');
+            await fontRow.getByRole('button',{name:'Usar fonte'}).click();
+            await page.waitForFunction(()=>[...document.fonts].some(face=>face.family==='connect-caption-montserrat-600'));
+            await panel.getByText('Efeitos',{exact:true}).click();
+            await panel.getByLabel('Brilho pulsante').check();
+            await panel.locator('[name=glow_period_ms]').fill('400');
+            await panel.locator('[name=glow_opacity]').fill('100');
+            const caption=page.locator('#preview-caption-source');
+            await page.waitForFunction(()=>document.getElementById('preview-caption-source').hasAttribute('data-caption-glow'));
+            const startOpacity=await caption.evaluate(node=>Number(getComputedStyle(node,'::before').opacity));
+            await page.locator('#preview-range').evaluate(node=>{
+                node.value='1200';
+                node.dispatchEvent(new Event('input',{bubbles:true}));
+            });
+            await page.waitForFunction(start=>{
+                const caption=document.getElementById('preview-caption-source');
+                return Number(getComputedStyle(caption,'::before').opacity)>start+.2;
+            },startOpacity);
+            const fontSaved=page.waitForResponse(response=>response.url().includes('/subtitles/design/'));
+            await panel.getByRole('button',{name:'Aplicar estilo'}).click();
+            const fontResponse=await fontSaved;
+            assert.equal(fontResponse.status(),200,await fontResponse.text());
+            const style=(await fontResponse.json()).timeline.caption_styles.source;
+            assert.equal(style.font_face.id,'montserrat-600');
+            assert.equal(style.glow_enabled,true);
+            assert.equal(style.glow_period_ms,400);
+            await page.reload();
+            await page.locator('.editor-track--caption [data-clip-key]').first().click();
+            assert.equal(await panel.locator('[name=font]').inputValue(),'montserrat-600');
+            assert.equal(await panel.getByLabel('Brilho pulsante').isChecked(),true);
             await context.close();
         }
     } finally {

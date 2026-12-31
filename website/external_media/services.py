@@ -3,6 +3,7 @@ from __future__ import annotations
 import bisect
 import inspect
 import json
+from io import BytesIO
 from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -933,6 +934,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             styles.append(cls._ass_style_line(f'{role}Shadow', style, margin_bottom, kind='shadow'))
         if cls._needs_dedicated_background_layer(style):
             styles.append(cls._ass_style_line(f'{role}BG', style, margin_bottom, kind='background'))
+        if getattr(style, 'caption_glow', None):
+            styles.append(cls._ass_style_line(f'{role}Glow', style, margin_bottom, kind='shadow'))
         return styles
 
     @staticmethod
@@ -975,6 +978,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 f'Dialogue: {layer},{start},{end},{role}BG,,0,0,0,,{full_prefix}{bg_override}{text}'
             )
             layer += 1
+        if glow := getattr(style, 'caption_glow', None):
+            for left, right, override in cls._caption_glow_events(start_ms, end_ms, style, glow):
+                rows.append(
+                    f'Dialogue: {layer},{cls._ass_time(left)},{cls._ass_time(right)},'
+                    f'{role}Glow,,0,0,0,,{full_prefix}{override}{text}'
+                )
+            layer += 1
         if cls._needs_shadow_layer(style):
             # A sombra tem que ficar SEMPRE entre o fundo (se houver) e o texto principal —
             # senão a caixa de fundo é desenhada por cima e "engole" a sombra por completo.
@@ -994,10 +1004,38 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         )
         return rows
 
+    @classmethod
+    def _caption_glow_events(cls, start_ms, end_ms, style, glow):
+        color = glow['glow_color'].lstrip('#')
+        bgr = f'&H{color[4:6]}{color[2:4]}{color[:2]}&'
+        opacity = glow['glow_opacity'] * getattr(style, 'primary_opacity', 100) / 100
+        radius = glow['glow_radius']
+        period = glow['glow_period_ms']
+        half = period // 2
+
+        def alpha_tags(value):
+            alpha = cls._ass_alpha_from_opacity(value)
+            return f'\\1a&H{alpha}&\\3a&H{alpha}&'
+
+        low, high = alpha_tags(opacity * .35), alpha_tags(opacity)
+        base = f'\\1c{bgr}\\3c{bgr}\\bord{radius / 8:g}\\blur{radius / 2:g}\\shad0{low}'
+        # Bound the number of ASS transforms per event for unusually long cues.
+        window = period * 8
+        for left in range(start_ms, end_ms, window):
+            right = min(end_ms, left + window)
+            transforms = ''.join(
+                f'\\t({offset},{offset + half},{high})\\t({offset + half},{offset + period},{low})'
+                for offset in range(0, right - left, period)
+            )
+            yield left, right, f'{{{base}{transforms}}}'
+
     @staticmethod
     @lru_cache(maxsize=128)
-    def _measurement_font(font_name, font_weight, font_size):
+    def _measurement_font(font_name, font_weight, font_size, face_id=None):
         """Use the same bundled fonts as libass; fall back to fontconfig's match."""
+        if face_id:
+            from .text_library import font_bytes
+            return ImageFont.truetype(BytesIO(font_bytes(face_id)), font_size)
         font_dir = Path(settings.BASE_DIR) / 'static' / 'fonts' / 'subtitles'
         name = str(font_name or 'Arial')
         if name.lower() == 'montserrat':
@@ -1024,14 +1062,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     @staticmethod
     @lru_cache(maxsize=64)
-    def preview_font_em_scale(font_name, font_weight):
+    def preview_font_em_scale(font_name, font_weight, face_id=None):
         """Map ASS real-dimension font sizes to the browser's em box."""
         nominal_size = 1024
-        font = SubtitleService._measurement_font(font_name, font_weight, nominal_size)
+        font = SubtitleService._measurement_font(font_name, font_weight, nominal_size, face_id)
         if font is None:
             return 1
         try:
-            with open(font.path, 'rb') as face:
+            with (BytesIO(font.font_bytes) if face_id else open(font.path, 'rb')) as face:
                 # OpenType collections store the offset table for each face.
                 if face.read(4) == b'ttcf':
                     face.seek(12 + 4 * font.index)
@@ -1063,6 +1101,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             str(getattr(style, 'font_name', 'Arial') or 'Arial'),
             int(getattr(style, 'font_weight', 700) or 700),
             max(1, int(getattr(style, 'font_size', 48) or 48)),
+            (getattr(style, 'font_face', None) or {}).get('id'),
         )
         if font is None:
             return 100
@@ -1093,7 +1132,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # Precisa de camada própria se a altura for reduzida (via \fscy) OU se houver
         # sombra — assim a sombra entra ENTRE a caixa e o texto, em vez de ficar embutida
         # no mesmo evento do texto (onde a caixa acabaria desenhada por cima dela).
-        return cls._needs_background_layer(style) or cls._needs_shadow_layer(style)
+        return (cls._needs_background_layer(style) or cls._needs_shadow_layer(style)
+                or bool(getattr(style, 'caption_glow', None)))
 
     @staticmethod
     def _needs_background_layer(style):
@@ -1137,7 +1177,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         background_opacity = max(0, min(100, int(getattr(style, 'background_opacity', 70) or 0)))
         background_alpha_hex = SubtitleService._ass_alpha_from_opacity(background_opacity)
         background_enabled = bool(getattr(style, 'background_enabled', False))
+        face = getattr(style, 'font_face', None)
+        font_name = style.font_name
         font_weight = int(getattr(style, 'font_weight', 700) or 700)
+        italic_flag = 0
+        if face:
+            from .caption_design import caption_font_family
+            font_name = caption_font_family(face['id'])
+            font_weight = face['weight']
+            italic_flag = -1 if face['italic'] else 0
         bold_flag = -1 if font_weight >= 600 else 0
         ass_margin_v = SubtitleService._ass_margin_v(style, margin_bottom)
 
@@ -1145,8 +1193,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # Camada fantasma: offsets/tamanho/blur vêm do override no Dialogue.
             back_colour = f'&H{shadow_alpha_hex}000000'
             return (
-                f'Style: {name},{style.font_name},{style.font_size},&HFF000000,&H000000FF,'
-                f'&HFF000000,{back_colour},{bold_flag},0,0,0,100,100,0,0,1,'
+                f'Style: {name},{font_name},{style.font_size},&HFF000000,&H000000FF,'
+                f'&HFF000000,{back_colour},{bold_flag},{italic_flag},0,0,100,100,0,0,1,'
                 f'0,0,{SubtitleService._ass_alignment(style)},40,40,{ass_margin_v},1'
             )
 
@@ -1154,8 +1202,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # Camada só da caixa (BS=4); texto invisível; altura controlada via \fscy no override.
             back_colour = f'&H{background_alpha_hex}{background[4:6]}{background[2:4]}{background[0:2]}'
             return (
-                f'Style: {name},{style.font_name},{style.font_size},&HFF000000,&H000000FF,'
-                f'&HFF000000,{back_colour},{bold_flag},0,0,0,100,100,0,0,4,'
+                f'Style: {name},{font_name},{style.font_size},&HFF000000,&H000000FF,'
+                f'&HFF000000,{back_colour},{bold_flag},{italic_flag},0,0,100,100,0,0,4,'
                 f'0,0,{SubtitleService._ass_alignment(style)},40,40,{ass_margin_v},1'
             )
 
@@ -1176,8 +1224,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             effective_outline = style.outline_width
 
         return (
-            f'Style: {name},{style.font_name},{style.font_size},{primary_color},&H000000FF,'
-            f'{outline_color},{back_colour},{bold_flag},0,0,0,100,100,0,0,{border_style},'
+            f'Style: {name},{font_name},{style.font_size},{primary_color},&H000000FF,'
+            f'{outline_color},{back_colour},{bold_flag},{italic_flag},0,0,100,100,0,0,{border_style},'
             f'{effective_outline},{style_shadow},{SubtitleService._ass_alignment(style)},40,40,{ass_margin_v},1'
         )
 
@@ -1442,7 +1490,9 @@ class RenderService:
         else:
             self.subtitle_service.write_ass(tracks[0], ass_path, style, width, height)
         escaped_ass_path = str(ass_path).replace('\\', r'\\').replace(':', r'\:').replace("'", r"\'")
-        filters = self.build_video_filters(preset, escaped_ass_path, metadata)
+        from .caption_design import caption_fonts_dir
+        fonts_dir = caption_fonts_dir(self.subtitle_fonts_dir(), workdir, style, translated_style if len(tracks) > 1 else None)
+        filters = self.build_video_filters(preset, escaped_ass_path, metadata, fonts_dir=fonts_dir)
         command = [
             settings.FFMPEG_BINARY, '-y', '-i', FFmpegRunner.input_arg(video_path), '-vf', ','.join(filters),
             '-c:v', preset.video_codec,
@@ -1512,7 +1562,7 @@ class RenderService:
         ]
 
     @staticmethod
-    def build_video_filters(preset, escaped_ass_path, metadata):
+    def build_video_filters(preset, escaped_ass_path, metadata, *, fonts_dir=None):
         filters = []
         if metadata.is_hdr:
             filters.extend(RenderService.hdr_to_sdr_filters(metadata))
@@ -1521,7 +1571,7 @@ class RenderService:
                 f'scale={preset.width}:{preset.height}:force_original_aspect_ratio=increase:flags=lanczos',
                 f'crop={preset.width}:{preset.height}:(iw-ow)/2:(ih-oh)/2',
             ])
-        fonts_dir = RenderService.subtitle_fonts_dir()
+        fonts_dir = fonts_dir or RenderService.subtitle_fonts_dir()
         if fonts_dir.is_dir() and any(fonts_dir.glob('*.[ot]tf')):
             escaped_fonts_dir = str(fonts_dir).replace('\\', r'\\').replace(':', r'\:').replace("'", r"\'")
             ass_filter = f"ass='{escaped_ass_path}':fontsdir='{escaped_fonts_dir}'"

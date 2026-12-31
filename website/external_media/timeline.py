@@ -7,6 +7,7 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.conf import settings
 
@@ -1016,7 +1017,7 @@ class InternalTimelineBuilder:
         it for an exact visual result or hide it after importing the packaged SRT
         as native captions in Premiere.
         """
-        from .caption_design import resolve_caption_style
+        from .caption_design import caption_fonts_dir, resolve_caption_style
         from .caption_visibility import editorial_captions_enabled, visible_caption_tracks
         revision = project.approved_timeline_revision or project.current_timeline_revision
         job = getattr(project, 'render_job', None)
@@ -1054,7 +1055,7 @@ class InternalTimelineBuilder:
         movie_path = package_root / movie_relative
 
         # Reuse exactly the same ASS writer as the final platform render.
-        from .services import SubtitleService
+        from .services import RenderService, SubtitleService
 
         subtitle_service = SubtitleService()
         if is_dual:
@@ -1067,7 +1068,11 @@ class InternalTimelineBuilder:
                 source_track, ass_path, source_style, sequence['width'], sequence['height'],
             )
         try:
-            self._render_alpha_caption_movie(ass_path, movie_path, sequence, duration_ms)
+            with TemporaryDirectory(dir=package_root.parent) as workdir:
+                fonts_dir = caption_fonts_dir(
+                    RenderService.subtitle_fonts_dir(), Path(workdir), source_style, translated_style if is_dual else None,
+                )
+                self._render_alpha_caption_movie(ass_path, movie_path, sequence, duration_ms, fonts_dir=fonts_dir)
         except ExternalMediaError:
             # The ProRes layer is a visual convenience. The SRT files are already
             # included, so a worker built without libass or
@@ -1112,9 +1117,9 @@ class InternalTimelineBuilder:
             'locked': True,
         }
 
-    def _render_alpha_caption_movie(self, ass_path, movie_path, sequence, duration_ms):
+    def _render_alpha_caption_movie(self, ass_path, movie_path, sequence, duration_ms, *, fonts_dir=None):
         escaped_ass_path = str(ass_path).replace('\\', r'\\').replace(':', r'\:').replace("'", r"\'")
-        fonts_dir = Path(settings.BASE_DIR) / 'static' / 'fonts' / 'subtitles'
+        fonts_dir = fonts_dir or Path(settings.BASE_DIR) / 'static' / 'fonts' / 'subtitles'
         if fonts_dir.is_dir() and any(fonts_dir.glob('*.[ot]tf')):
             escaped_fonts_dir = str(fonts_dir).replace('\\', r'\\').replace(':', r'\:').replace("'", r"\'")
             ass_filter = f"ass='{escaped_ass_path}':fontsdir='{escaped_fonts_dir}':alpha=1"

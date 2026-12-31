@@ -34,7 +34,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
-from .caption_design import SUBTITLE_FONT_CHOICES, resolve_caption_style
+from .caption_design import CAPTION_GLOW_DEFAULTS, SUBTITLE_FONT_CHOICES, caption_font_face, resolve_caption_style
 from .caption_segmentation import caption_part_windows, split_caption_text
 from .caption_visibility import editorial_captions_enabled
 from . import audio_effects, broll_keyframes, source_audio
@@ -586,6 +586,7 @@ class PreviewCompositionService:
             'shadow_blur': style.shadow_blur, 'shadow_opacity': style.shadow_opacity,
             'max_lines': style.max_lines, 'max_characters': style.max_characters,
             'uppercase': style.uppercase,
+            **CAPTION_GLOW_DEFAULTS,
         }
 
     @classmethod
@@ -2002,6 +2003,7 @@ class TimelineRevisionService:
             'background_padding_x': (0, 200), 'background_padding_y': (0, 200),
             'background_height_percent': (40, 100), 'shadow': (0, 80),
             'shadow_opacity': (0, 100), 'primary_opacity': (0, 100),
+            'glow_opacity': (0, 100), 'glow_radius': (2, 60), 'glow_period_ms': (400, 5000),
         }
         for key, value in changes.items():
             if key in bounds:
@@ -2013,14 +2015,23 @@ class TimelineRevisionService:
             elif key == 'font':
                 if not isinstance(value, str) or value not in dict(SUBTITLE_FONT_CHOICES):
                     raise ValueError('Fonte de legenda inválida.')
-            elif key in {'color', 'outline_color', 'background_color'}:
+            elif key in {'color', 'outline_color', 'background_color', 'glow_color'}:
                 if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
                     raise ValueError('Cor de legenda inválida.')
-            elif key not in {'background_enabled', 'uppercase'} or type(value) is not bool:
+            elif key not in {'background_enabled', 'uppercase', 'glow_enabled'} or type(value) is not bool:
                 raise ValueError('Ajuste de legenda inválido.')
         previous = {target: designs.get(target) for target in roles}
-        design = {**design, **changes}
-        design['font_em_scale'] = SubtitleService.preview_font_em_scale(design['font'], design['font_weight'])
+        design = {**CAPTION_GLOW_DEFAULTS, **design, **changes}
+        if 'font_face_id' in payload:
+            face_id = payload['font_face_id']
+            if face_id is None:
+                design.pop('font_face', None)
+            elif (design.get('font_face') or {}).get('id') != face_id:
+                design['font_face'] = caption_font_face(face_id)
+        face = design.get('font_face')
+        design['font_em_scale'] = face['font_em_scale'] if face else SubtitleService.preview_font_em_scale(
+            design['font'], design['font_weight'],
+        )
         updated = {target: design for target in roles}
         split_count = cls._split_captions_to_limit(
             locked, track.pk if scope == 'track' else None, design,

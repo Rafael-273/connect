@@ -590,6 +590,15 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     #editor-audio-mixer .audio-mix-range span,.editor-music-duck-range{position:absolute;background:#fbbf24;pointer-events:none}
     #editor-audio-mixer .audio-mix-range span{top:0;bottom:0}
     .editor-music-duck-range{height:2px;bottom:0;z-index:6;opacity:.85}
+    .preview-caption[data-caption-glow]::before{
+        content:attr(data-caption-glow);
+        content:attr(data-caption-glow) / "";
+        position:absolute;inset:0;z-index:-1;padding:inherit;pointer-events:none;
+        color:var(--caption-glow-color);text-shadow:none;
+        -webkit-text-stroke:calc(var(--caption-glow-radius) / 4) var(--caption-glow-color);
+        filter:blur(calc(var(--caption-glow-radius) / 2));
+        opacity:var(--caption-glow-opacity);
+    }
 </style>
 <link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20261215-centered-playhead">
 <link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=1">
@@ -1743,6 +1752,22 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         return {source,translated};
     }
     const captionFontsRequested=new Set();
+    const captionLibraryFonts=new Map();
+    function captionLibraryFamily(face){
+        const family=`connect-caption-${face.id}`;
+        if(!captionLibraryFonts.has(face.id)){
+            const font=new FontFace(family,`url(${JSON.stringify(face.url)})`,{
+                weight:String(face.weight),style:face.italic?'italic':'normal',
+            });
+            captionLibraryFonts.set(face.id,font);
+            font.load().then(loaded=>{
+                document.fonts.add(loaded);
+                previewStyleRevision++;
+                requestPreviewRender();
+            }).catch(()=>{});
+        }
+        return family;
+    }
     function applyCaptionStyle(node, style, marginBottom){
         const previous=node._captionStyle;
         if(previous&&previous.style===style&&previous.margin===marginBottom&&previous.text===node.textContent&&previous.revision===previewStyleRevision&&previous.sequence===timeline.sequence)return;
@@ -1757,8 +1782,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         // Mirror the renderer's horizontal fit while preserving the configured
         // font height and the explicit line breaks. Include box padding and
         // decoration in the safe area so no glyphs escape the output frame.
+        const face=style?.font_face;
+        node.style.fontStyle=face?.italic?'italic':'normal';
+        if(face){
+            node.style.fontFamily=`${captionLibraryFamily(face)}, ${JSON.stringify(style.font||'Arial')}`;
+            node.style.fontWeight=face.weight;
+        }
+        if(style?.glow_enabled){
+            node.style.setProperty('--caption-glow-color',style.glow_color);
+            node.style.setProperty('--caption-glow-radius',`${style.glow_radius*height/sequenceHeight}px`);
+        }
         const fontQuery=`${node.style.fontWeight} ${baseFontSize}px ${JSON.stringify(style?.font||'Arial')}`;
-        if(document.fonts&&!document.fonts.check(fontQuery)&&!captionFontsRequested.has(fontQuery)){
+        if(!face&&document.fonts&&!document.fonts.check(fontQuery)&&!captionFontsRequested.has(fontQuery)){
             captionFontsRequested.add(fontQuery);
             document.fonts.load(fontQuery).then(()=>{previewStyleRevision++;requestPreviewRender()}).catch(()=>{});
         }
@@ -1771,6 +1806,27 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         node.style.transform+=` scaleX(${scale})`;
     }
     document.fonts?.ready.then(()=>{previewStyleRevision++;requestPreviewRender()});
+    function renderCaption(node,cue,style,margin,bilingual,pulseStart){
+        node.hidden=!cue;
+        if(!cue){
+            if(node.textContent)node.textContent='';
+            delete node.dataset.captionGlow;
+            return;
+        }
+        const text=bilingual?singleLineCaptionText(cue.text,style):wrapCaptionText(cue.text,style);
+        if(node.textContent!==text)node.textContent=text;
+        applyCaptionStyle(node,style,margin);
+        if(!style.glow_enabled||!style.glow_opacity){
+            delete node.dataset.captionGlow;
+            return;
+        }
+        if(node.dataset.captionGlow!==text)node.dataset.captionGlow=text;
+        const period=style.glow_period_ms;
+        const halfway=Math.floor(period/2);
+        const elapsed=Math.max(0,globalMs-pulseStart)%period;
+        const pulse=elapsed<halfway?elapsed/halfway:(period-elapsed)/(period-halfway);
+        node.style.setProperty('--caption-glow-opacity',String(style.glow_opacity/100*(.35+.65*pulse)));
+    }
     function mixerGain(name,fallback=1){
         const bus=timeline.audio_mix?.buses?.[name];
         return bus?.muted?0:Number(bus?.volume??fallback);
@@ -1932,7 +1988,15 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             if(cue)node.dataset.cueId=cue.id;
             else delete node.dataset.cueId;
         }
-        if(reviewRenders('CAPTIONS')){sourceCaption.hidden=true;translatedCaption.hidden=true}else{const sourceText=sourceCue?(isBilingual?singleLineCaptionText(sourceCue.text,sourceStyle):wrapCaptionText(sourceCue.text,sourceStyle)):'',translatedText=translatedCue?(isBilingual?singleLineCaptionText(translatedCue.text,translatedStyle):wrapCaptionText(translatedCue.text,translatedStyle)):'';if(sourceCaption.textContent!==sourceText)sourceCaption.textContent=sourceText;if(translatedCaption.textContent!==translatedText)translatedCaption.textContent=translatedText;sourceCaption.hidden=!sourceCue;translatedCaption.hidden=!translatedCue;applyCaptionStyle(sourceCaption,sourceStyle,captionMargins.source);applyCaptionStyle(translatedCaption,translatedStyle,captionMargins.translated)}
+        if(reviewRenders('CAPTIONS')){
+            sourceCaption.hidden=true;
+            translatedCaption.hidden=true;
+        }else{
+            const paired=isBilingual&&sourceCue.cue_index!=null&&sourceCue.cue_index===translatedCue.cue_index;
+            renderCaption(sourceCaption,sourceCue,sourceStyle,captionMargins.source,isBilingual,sourceCue?.start_ms);
+            renderCaption(translatedCaption,translatedCue,translatedStyle,captionMargins.translated,isBilingual,
+                paired?sourceCue.start_ms:translatedCue?.start_ms);
+        }
         const masterPosition=activeClip?.master_in_ms!==undefined
             ? Number(activeClip.master_in_ms)+Math.max(0,globalMs-Number(activeClip.timeline_in_ms||0))
             : Number(editedToMaster(globalMs));
@@ -4262,16 +4326,31 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(!cue?.track_id)return;
         const card=document.getElementById('caption-design-inspector').content.firstElementChild.cloneNode(true);
         const form=card.querySelector('form');
-        const {model, scope, font}=form.elements;
+        const {model, scope, font, font_weight:weight}=form.elements;
         const splitCaptions=form.elements.split_captions;
+        const libraryButton=form.querySelector('[data-caption-font-library]');
         const styles=timeline.caption_styles||{};
         const role=cue.is_source||cue.language===styles.source_language?'source':'translated';
-        const current=styles[role]||styles.source||{};
+        const glowDefaults=JSON.parse(document.getElementById('caption-glow-defaults').textContent);
+        const current={...glowDefaults,...(styles[role]||styles.source||{})};
         const presets=JSON.parse(document.getElementById('caption-design-presets').textContent);
-        const controls=[...form.querySelectorAll('input,select')].filter(field=>![model,scope,splitCaptions].includes(field));
+        const controls=[...form.querySelectorAll('input,select')].filter(field=>![model,scope,font,splitCaptions].includes(field));
         const scopeNote=card.querySelector('[data-caption-design-scope]');
         let selectedModel=null;
         let splitPreferenceChanged=false;
+        let face=null, standardFont=current.font;
+        function syncFontChoice(){
+            font.querySelector('[data-library-face]')?.remove();
+            if(face){
+                const label=`${face.family} · ${face.weight}${face.italic?' · Itálico':''}`;
+                const option=new Option(label,face.id);
+                option.dataset.libraryFace='';
+                font.add(option);
+            }
+            font.value=face?.id||standardFont;
+            weight.disabled=Boolean(face);
+            weight.closest('label').classList.toggle('hidden',Boolean(face));
+        }
         function fill(style){
             if(style.font && ![...font.options].some(option=>option.value===style.font)){
                 font.add(new Option(style.font, style.font));
@@ -4280,20 +4359,27 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 if(field.type==='checkbox')field.checked=Boolean(style[field.name]);
                 else if(style[field.name]!=null)field.value=style[field.name];
             }
+            standardFont=style.font;
+            face=style.font_face||null;
+            syncFontChoice();
         }
         function draftValues(){
-            return Object.fromEntries(controls.filter(field=>field.validity.valid).map(field=>[
+            const values=Object.fromEntries(controls.filter(field=>field.validity.valid).map(field=>[
                 field.name, field.type==='checkbox' ? field.checked
-                    : field.name==='font'||field.type==='color' ? field.value : Number(field.value)
+                    : field.type==='color' ? field.value : Number(field.value)
             ]));
+            return {...values,font:standardFont};
         }
         function updateDraft(){
             const base=selectedModel||current;
             const style={...base,...draftValues()};
             if(!splitPreferenceChanged)splitCaptions.checked=style.max_characters<current.max_characters;
-            if(style.font!==base.font || (style.font_weight>=600)!==(base.font_weight>=600)){
+            style.font_face=face;
+            if(face){
+                style.font_em_scale=face.font_em_scale??1;
+            }else if(base.font_face || style.font!==base.font || (style.font_weight>=600)!==(base.font_weight>=600)){
                 const matching=[current,...presets].find(candidate=>candidate.font===style.font
-                    && (candidate.font_weight>=600)===(style.font_weight>=600));
+                    && !candidate.font_face && (candidate.font_weight>=600)===(style.font_weight>=600));
                 style.font_em_scale=matching?.font_em_scale??1;
             }
             const all=scope.value==='all';
@@ -4311,6 +4397,24 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             updateDraft();
         };
         scope.onchange=updateDraft;
+        font.onchange=()=>{
+            if(font.value===face?.id)return;
+            standardFont=font.value;
+            face=null;
+            syncFontChoice();
+            updateDraft();
+        };
+        libraryButton.onclick=()=>graphicLibrary.fonts({style:{font_face:face?.id}},selected=>{
+            if(!card.isConnected)return;
+            face=selected;
+            syncFontChoice();
+            updateDraft();
+            graphicLibrary.face(selected.id,{caption:true}).then(details=>{
+                if(!card.isConnected||face?.id!==details.id)return;
+                face=details;
+                updateDraft();
+            },()=>{});
+        });
         splitCaptions.onchange=()=>{splitPreferenceChanged=true;};
         form.addEventListener('input',event=>{
             if(controls.includes(event.target))updateDraft();
@@ -4321,8 +4425,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const baseline=selectedModel||current;
             const design=Object.fromEntries(Object.entries(draftValues()).filter(([name,value])=>value!==baseline[name]));
             const payload={track_id:cue.track_id,scope:scope.value,design,split_captions:splitCaptions.checked};
+            if(face?.id!==baseline.font_face?.id)payload.font_face_id=face?.id??null;
             if(selectedModel)payload.style_id=selectedModel.id;
-            const fields=[model,scope,splitCaptions,...controls];
+            const fields=[model,scope,font,libraryButton,splitCaptions,...controls];
             fields.forEach(field=>field.disabled=true);
             submit.disabled=true;
             status.textContent='Salvando…';
@@ -4342,6 +4447,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 status.textContent=error.message;
             }finally{
                 fields.forEach(field=>field.disabled=false);
+                weight.disabled=Boolean(face);
                 submit.disabled=false;
             }
         };

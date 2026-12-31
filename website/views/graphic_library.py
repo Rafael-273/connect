@@ -44,6 +44,12 @@ class GraphicFontsView(ExternalMediaRequiredMixin, View):
         search = request.GET.get('q', '').strip()[:150].casefold()
         face_id = request.GET.get('face')
         if face_id:
+            if request.GET.get('caption') == '1':
+                from ..external_media.caption_design import caption_font_face
+                try:
+                    return JsonResponse({'font': caption_font_face(face_id)})
+                except ValueError as error:
+                    return JsonResponse({'error': str(error)}, status=400)
             face = get_object_or_404(GraphicFontFace, pk=face_id)
             return JsonResponse({'font': {**describe_face(face), 'url': reverse('external_media_graphic_font', args=[face.pk])}})
         if request.GET.get('source') == 'google':

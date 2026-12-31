@@ -444,17 +444,19 @@
             } catch (error) { if (version === requestVersion) status.textContent = error.message; }
         }
 
-        function describeFace(id) {
-            if (faces.has(id)) return Promise.resolve(faces.get(id));
-            if (!descriptions.has(id)) {
+        function describeFace(id, {caption = false} = {}) {
+            if (!caption && faces.has(id)) return Promise.resolve(faces.get(id));
+            const key = caption ? `caption-${id}` : id;
+            if (!descriptions.has(key)) {
                 const url = new URL(options.fonts, location.href);
                 url.searchParams.set('face', id);
-                descriptions.set(id, request(url).then(({font}) => {
-                    faces.set(id, font);
+                if (caption) url.searchParams.set('caption', '1');
+                descriptions.set(key, request(url).then(({font}) => {
+                    if (!caption) faces.set(id, font);
                     return font;
-                }).finally(() => descriptions.delete(id)));
+                }).finally(() => descriptions.delete(key)));
             }
-            return descriptions.get(id);
+            return descriptions.get(key);
         }
 
         return {fonts, presets, face: describeFace};
