@@ -35,10 +35,10 @@ class CaptionEditingTests(EditorFixture, TestCase):
             SubtitleService().write_ass(self.cue.track, path, style)
             rows = [row for row in path.read_text(encoding='utf-8-sig').splitlines() if row.startswith('Dialogue:')]
             self.assertIn('Dialogue: 0,0:00:01.00,0:00:02.00,DefaultBG,', rows[0])
-            self.assertIn('Dialogue: 1,0:00:01.00,0:00:02.00,DefaultGlow,', rows[1])
+            self.assertIn('Dialogue: 1,0:00:01.00,0:00:01.20,DefaultGlow,', rows[1])
             self.assertIn(r'\1c&H0066ff&\3c&H0066ff&\bord2\blur8\shad0', rows[1])
-            self.assertIn(r'\t(0,400,\1a&H1A&\3a&H1A&)', rows[1])
-            self.assertIn('Dialogue: 2,0:00:01.00,0:00:02.00,Default,', rows[2])
+            self.assertIn(r'\t(0,200,\1a&H1A&\3a&H1A&)', rows[1])
+            self.assertTrue(any('Dialogue: 2,0:00:01.00,0:00:02.00,Default,' in row for row in rows))
             restored = TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
             SubtitleService().write_ass(self.cue.track, path, resolve_caption_style(self.project.render_job, restored, 'source'))
             self.assertNotIn('DefaultGlow', path.read_text(encoding='utf-8-sig'))

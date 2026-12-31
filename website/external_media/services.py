@@ -1017,17 +1017,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             alpha = cls._ass_alpha_from_opacity(value)
             return f'\\1a&H{alpha}&\\3a&H{alpha}&'
 
-        low, high = alpha_tags(opacity * .35), alpha_tags(opacity)
-        base = f'\\1c{bgr}\\3c{bgr}\\bord{radius / 8:g}\\blur{radius / 2:g}\\shad0{low}'
-        # Bound the number of ASS transforms per event for unusually long cues.
-        window = period * 8
-        for left in range(start_ms, end_ms, window):
-            right = min(end_ms, left + window)
-            transforms = ''.join(
-                f'\\t({offset},{offset + half},{high})\\t({offset + half},{offset + period},{low})'
-                for offset in range(0, right - left, period)
-            )
-            yield left, right, f'{{{base}{transforms}}}'
+        def opacity_at(time_ms):
+            phase = time_ms % period
+            pulse = phase / half if phase < half else (period - phase) / (period - half)
+            return opacity * (.35 + .65 * pulse)
+
+        left = start_ms
+        while left < end_ms:
+            phase = left % period
+            until_boundary = half - phase if phase < half else period - phase
+            right = min(end_ms, left + until_boundary)
+            base = (f'\\1c{bgr}\\3c{bgr}\\bord{radius / 8:g}'
+                    f'\\blur{radius / 2:g}\\shad0{alpha_tags(opacity_at(left))}')
+            transition = f'\\t(0,{right - left},{alpha_tags(opacity_at(right))})'
+            yield left, right, f'{{{base}{transition}}}'
+            left = right
 
     @staticmethod
     @lru_cache(maxsize=128)

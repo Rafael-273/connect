@@ -1806,7 +1806,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         node.style.transform+=` scaleX(${scale})`;
     }
     document.fonts?.ready.then(()=>{previewStyleRevision++;requestPreviewRender()});
-    function renderCaption(node,cue,style,margin,bilingual,pulseStart){
+    function renderCaption(node,cue,style,margin,bilingual){
         node.hidden=!cue;
         if(!cue){
             if(node.textContent)node.textContent='';
@@ -1823,7 +1823,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(node.dataset.captionGlow!==text)node.dataset.captionGlow=text;
         const period=style.glow_period_ms;
         const halfway=Math.floor(period/2);
-        const elapsed=Math.max(0,globalMs-pulseStart)%period;
+        const elapsed=globalMs%period;
         const pulse=elapsed<halfway?elapsed/halfway:(period-elapsed)/(period-halfway);
         node.style.setProperty('--caption-glow-opacity',String(style.glow_opacity/100*(.35+.65*pulse)));
     }
@@ -1992,10 +1992,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             sourceCaption.hidden=true;
             translatedCaption.hidden=true;
         }else{
-            const paired=isBilingual&&sourceCue.cue_index!=null&&sourceCue.cue_index===translatedCue.cue_index;
-            renderCaption(sourceCaption,sourceCue,sourceStyle,captionMargins.source,isBilingual,sourceCue?.start_ms);
-            renderCaption(translatedCaption,translatedCue,translatedStyle,captionMargins.translated,isBilingual,
-                paired?sourceCue.start_ms:translatedCue?.start_ms);
+            renderCaption(sourceCaption,sourceCue,sourceStyle,captionMargins.source,isBilingual);
+            renderCaption(translatedCaption,translatedCue,translatedStyle,captionMargins.translated,isBilingual);
         }
         const masterPosition=activeClip?.master_in_ms!==undefined
             ? Number(activeClip.master_in_ms)+Math.max(0,globalMs-Number(activeClip.timeline_in_ms||0))
