@@ -3556,7 +3556,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     function renderEditorTimeline(){
         if(editorPersistence.gestures)return;
-        const canExport=Boolean(timeline.clips.length||timeline.source_audio_clips?.length);
+        const canExport=Boolean(timeline.clips.length||timeline.source_audio_clips?.length||timeline.brolls?.some(item=>item.enabled!==false));
         document.getElementById('empty-media-state').hidden=canExport||Boolean(timeline.narration_clips?.length);
         document.getElementById('approve-preview').disabled=!canExport;
         const duration=Math.max(1,Number(timeline.sequence.duration_ms||1)), tracks=document.getElementById('editor-tracks');
@@ -5869,7 +5869,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         presignUrl:'{% url "external_media_project_direct_upload_presign" project.public_id %}?editor=1',
         directUpload:{{ use_s3|yesno:"true,false" }},
         csrf,
-        canAddVisual:()=>Boolean(timeline.clips.length),
+        canAddVisual:()=>true,
         position:()=>globalMs,
         pendingKey:'connect.pending-media.{{ project.public_id }}.{{ request.user.pk }}',
         insert:async(media,target,autoInsert=false)=>{
@@ -5883,13 +5883,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         },
         uploadLayer:async file=>{
             const clip=clipAt(globalMs);
-            if(!clip)throw new Error('Adicione um vídeo à faixa principal primeiro.');
             editorPersistence.flushScheduled();
             const body=new FormData();
             body.append('file',file);
             body.append('duration_seconds','5');
             body.append('start_ms',String(Math.round(globalMs)));
-            if(clip.block?.id)body.append('block',String(clip.block.key?.startsWith('custom-')?clip.block.key:clip.block.id));
+            if(clip?.block?.id)body.append('block',String(clip.block.key?.startsWith('custom-')?clip.block.key:clip.block.id));
             applyTimeline(await api('{% url "external_media_project_preview_broll_create" project.public_id %}',body),true,false);
         },
         stock:{

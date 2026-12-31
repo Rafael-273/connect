@@ -2469,9 +2469,14 @@ class TimelineRevisionService:
         locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
         current = locked.current_timeline_revision or cls.ensure_initial(locked, member)
         brolls = deepcopy(current.timeline.get('brolls') or [])
-        duration = int(current.timeline.get('sequence', {}).get('duration_ms') or 1)
-        start = max(0, min(duration - 1, int(start_ms or 0)))
-        end = min(duration, start + min(6000, max(1000, int(asset.duration_ms or 5000))))
+        duration = int(current.timeline.get('sequence', {}).get('duration_ms') or 0)
+        length = min(6000, max(1000, int(asset.duration_ms or 5000)))
+        if current.timeline.get('clips'):
+            start = max(0, min(duration - 1, int(start_ms or 0)))
+            end = min(duration, start + length)
+        else:
+            start = max(0, min(duration, int(start_ms or 0)))
+            end = start + length
         description = (asset.description or asset.original_filename).lower()
         display_mode = 'OVERLAY' if any(word in description for word in ('qr', 'logo', 'card')) else 'FULLSCREEN'
         item = {
@@ -2553,7 +2558,9 @@ class TimelineRevisionService:
             from .person_composition import ready_masks
             ready_masks(locked, revision)
         if locked.is_free:
-            if not revision.timeline.get('clips') and not revision.timeline.get('source_audio_clips'):
+            if not revision.timeline.get('clips') and not revision.timeline.get('source_audio_clips') and not any(
+                item.get('enabled', True) for item in revision.timeline.get('brolls', [])
+            ):
                 raise ValueError('Adicione um vídeo à faixa principal antes de renderizar.')
             ExternalMediaProjectPipeline.ensure_editor_render_job(locked)
         from .editor_duplicate import next_editor_render_job

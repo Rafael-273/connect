@@ -3749,8 +3749,6 @@ class ExternalMediaProjectPreviewBrollUploadView(ExternalMediaRequiredMixin, Pre
         else:
             block = get_object_or_404(MediaTemplateBlock, version=project.template_version, pk=block_ref)
             custom_block = None
-        if not project.current_timeline_revision or not project.current_timeline_revision.timeline.get('clips'):
-            return JsonResponse({'error': 'Adicione um vídeo à faixa principal primeiro.'}, status=400)
         upload = form.cleaned_data['file']
         media_type = (
             ProjectBrollAsset.MediaType.VIDEO

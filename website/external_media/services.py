@@ -3591,7 +3591,9 @@ class ExternalMediaProjectPipeline:
                 trim_start_ms=int((item.get('trim') or {}).get('start_ms') or 0),
                 trim_end_ms=(item.get('trim') or {}).get('end_ms'),
             ))
-        if not sources:
+        if not sources and not (revision and not revision.timeline.get('clips') and (
+            revision.timeline.get('source_audio_clips') or revision.timeline.get('brolls')
+        )):
             raise ExternalMediaError('Nenhum vídeo foi encontrado para montar o projeto.')
         lut_field = self.lut.selected_file(version, codes)
         lut = materialize_small_asset(lut_field, 'template_lut') if lut_field else None
@@ -3781,12 +3783,18 @@ class ExternalMediaProjectPipeline:
             sources, lut_path, music_path = self._materialize(
                 project, plugins, workdir, revision=revision, include_music=False,
             )
-        elif has_editorial_sources or getattr(project, 'version_root_id', None):
+        elif has_editorial_sources or getattr(project, 'version_root_id', None) or (
+            revision and not revision.timeline.get('clips') and (
+                revision.timeline.get('source_audio_clips') or revision.timeline.get('brolls')
+            )
+        ):
             sources, lut_path, music_path = self._materialize(project, plugins, workdir, revision=revision)
         else:
             sources, lut_path, music_path = self._materialize(project, plugins, workdir)
         assembled = workdir / 'project_master_original.mp4'
-        if not preview and revision and not revision.timeline.get('clips') and revision.timeline.get('source_audio_clips'):
+        if not preview and revision and not revision.timeline.get('clips') and (
+            revision.timeline.get('source_audio_clips') or revision.timeline.get('brolls')
+        ):
             sequence = revision.timeline['sequence']
             width = version.preset.width or sequence['width']
             height = version.preset.height or sequence['height']

@@ -34,6 +34,27 @@ from website.test_external_media import ExternalMediaFixtureMixin
 
 
 class FreeProjectTests(ExternalMediaFixtureMixin, TestCase):
+    def test_image_layer_upload_and_export_without_main_video(self):
+        self.open_project()
+        image = io.BytesIO()
+        Image.new('RGB', (160, 90), 'lime').save(image, format='PNG')
+        response = self.client.post(self.url('preview_broll_create'), {
+            'file': SimpleUploadedFile('verde.png', image.getvalue(), content_type='image/png'),
+            'start_ms': '0', 'duration_seconds': '2',
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        timeline = response.json()['timeline']
+        self.assertFalse(timeline['clips'])
+        self.assertEqual(timeline['sequence']['duration_ms'], 2000)
+        self.assertTrue(any(asset['id'].startswith('broll-asset-') for asset in timeline['assets']))
+        with patch('website.views.external_media.ExternalMediaProjectRenderView._enqueue'):
+            approved = self.edit('approve', {})
+        self.assertEqual(approved.status_code, 200, approved.content)
+        ExternalMediaProjectPipeline().render(self.project.pk)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.status, ExternalMediaProject.Status.FINISHED)
+        self.assertTrue(self.project.render_job.assets.filter(kind=MediaAsset.Kind.VIDEO).exists())
+
     def setUp(self):
         super().setUp()
         self.preset.width, self.preset.height = 160, 90

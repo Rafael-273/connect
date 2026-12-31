@@ -305,9 +305,7 @@ def _place(job):
                          for source in references)
             revision = current if placed else TimelineRevisionService.insert_video(project, job.member, job.video_id)
         else:
-            if not current or not current.timeline.get('clips'):
-                raise StockError('Adicione um vídeo à faixa principal primeiro.')
-            placed = any(str(item['asset_id']) == str(job.layer.public_id) for item in current.timeline.get('brolls', []))
+            placed = current and any(str(item['asset_id']) == str(job.layer.public_id) for item in current.timeline.get('brolls', []))
             revision = current if placed else TimelineRevisionService.add_broll(project, job.member, job.layer, job.position_ms)
         StockImport.objects.filter(pk=job.pk).update(
             revision=revision, status=StockImport.State.READY, stage='ready', progress=100, updated_at=timezone.now(),

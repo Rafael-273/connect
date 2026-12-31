@@ -60,6 +60,39 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_visual_layer_can_start_an_empty_free_timeline(self):
+        from unittest.mock import patch
+        from website.external_media.services import ExternalMediaProjectPipeline
+        from django.core.files.base import ContentFile
+
+        project = ExternalMediaProject.objects.create(
+            name='Sem vídeo', free_preset=self.preset, created_by=self.member,
+            status=ExternalMediaProject.Status.AWAITING_REVIEW,
+        )
+        initial = TimelineRevisionService.ensure_initial(project, self.member)
+        asset = ProjectBrollAsset.objects.create(
+            project=project, original_filename='imagem.png',
+            file=ContentFile(b'image', name='imagem.png'),
+            media_type=ProjectBrollAsset.MediaType.IMAGE,
+        )
+        revision = TimelineRevisionService.add_broll(project, self.member, asset, 0)
+        self.assertEqual(revision.timeline['sequence']['duration_ms'], 5000)
+        self.assertEqual((revision.timeline['brolls'][0]['start_ms'], revision.timeline['brolls'][0]['end_ms']), (0, 5000))
+        project.refresh_from_db()
+        with patch('website.external_media.services.FFmpegRunner.run') as run:
+            from tempfile import TemporaryDirectory
+            from pathlib import Path
+            with TemporaryDirectory() as directory:
+                pipeline = ExternalMediaProjectPipeline()
+                pipeline._assemble_revision_base(project, Path(directory), revision)
+                self.assertTrue(any('color=c=black' in str(part) for part in run.call_args.args[0]))
+        undone = TimelineRevisionService.navigate_history(project, self.member, 'undo')
+        self.assertEqual(undone.pk, initial.pk)
+        redone = TimelineRevisionService.navigate_history(project, self.member, 'redo')
+        self.assertEqual(redone.timeline['sequence']['duration_ms'], 5000)
+        approved = TimelineRevisionService.approve(project, self.member)
+        self.assertTrue(approved.timeline['brolls'])
+
     def test_caption_design_survives_edits_and_is_used_in_approved_ass(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

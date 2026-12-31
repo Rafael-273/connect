@@ -127,8 +127,6 @@ class StockImportView(ExternalMediaRequiredMixin, View):
                 return JsonResponse({'import': describe(existing)}, status=202)
             if project.status not in EDITABLE:
                 return JsonResponse({'error': 'O projeto não está disponível para edição.'}, status=409)
-            if target == 'layer' and not (project.current_timeline_revision and project.current_timeline_revision.timeline.get('clips')):
-                return JsonResponse({'error': 'Adicione um vídeo à faixa principal primeiro.'}, status=400)
             expire_imports(jobs)
             if jobs.filter(status__in=ACTIVE).count() >= 3:
                 return JsonResponse({'error': 'Aguarde uma das três importações em andamento.'}, status=429)
@@ -186,9 +184,7 @@ class EditorLayerLibraryView(ExternalMediaRequiredMixin, PreviewMutationMixin, V
         except (ValueError, TypeError, AttributeError):
             return JsonResponse({'error': 'Camada inválida.'}, status=400)
         current = project.current_timeline_revision
-        if not current or not current.timeline.get('clips'):
-            return JsonResponse({'error': 'Adicione um vídeo à faixa principal primeiro.'}, status=400)
-        if any(str(item.get('asset_id')) == str(asset_id) for item in current.timeline.get('brolls', [])):
+        if current and any(str(item.get('asset_id')) == str(asset_id) for item in current.timeline.get('brolls', [])):
             return JsonResponse({'error': 'Esta camada já está na timeline.'}, status=400)
         asset = get_object_or_404(ProjectBrollAsset, project=project, public_id=asset_id, is_enabled=True)
         if asset.preview_status != ProjectBrollAsset.PreviewStatus.READY:

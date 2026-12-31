@@ -234,7 +234,8 @@ def compose_source_audio(timeline, previous=None, *, audio_override=None, video_
     timeline['source_audio_clips'] = sorted(result, key=lambda item: (item['start_ms'], item['id']))
     video_duration = max((clip['timeline_out_ms'] for clip in clips), default=0)
     narration_duration = max((clip['end_ms'] for clip in timeline.get('narration_clips', [])), default=0) if not clips else 0
-    timeline['sequence']['duration_ms'] = max(video_duration, narration_duration, *(item['end_ms'] for item in result))
+    visual_duration = max((item['end_ms'] for item in timeline.get('brolls', []) if item.get('enabled', True)), default=0) if not clips else 0
+    timeline['sequence']['duration_ms'] = max(video_duration, narration_duration, visual_duration, *(item['end_ms'] for item in result))
     timeline['source_audio_requires_mix'] = needs_source_audio_mix(timeline)
     return timeline
 
