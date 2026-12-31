@@ -60,6 +60,24 @@ class EditorFixture(ExternalMediaFixtureMixin):
 
 
 class EditorPersistenceTests(EditorFixture, TestCase):
+    def test_visual_layer_at_end_extends_timeline_and_preserves_captions(self):
+        asset = ProjectBrollAsset.objects.create(
+            project=self.project, file='final.png', original_filename='final.png',
+            media_type=ProjectBrollAsset.MediaType.IMAGE, duration_ms=5000,
+        )
+        self.project.refresh_from_db()
+        before = self.project.current_timeline_revision
+        end = before.timeline['sequence']['duration_ms']
+        revision = TimelineRevisionService.add_broll(self.project, self.member, asset, end)
+        item = revision.timeline['brolls'][-1]
+        self.assertEqual((item['start_ms'], item['end_ms']), (end, end + 5000))
+        self.assertEqual(revision.timeline['sequence']['duration_ms'], end + 5000)
+        self.assertEqual(revision.timeline['captions'], before.timeline['captions'])
+        undone = TimelineRevisionService.navigate_history(self.project, self.member, 'undo')
+        self.assertEqual(undone.timeline['sequence']['duration_ms'], end)
+        redone = TimelineRevisionService.navigate_history(self.project, self.member, 'redo')
+        self.assertEqual(redone.timeline['sequence']['duration_ms'], end + 5000)
+
     def test_visual_layer_can_start_an_empty_free_timeline(self):
         from unittest.mock import patch
         from website.external_media.services import ExternalMediaProjectPipeline

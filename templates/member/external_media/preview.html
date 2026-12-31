@@ -5883,8 +5883,6 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         },
         uploadLayer:async (file,startMs)=>{
             const clip=clipAt(startMs);
-            if(timeline.clips.length&&startMs>=timeline.sequence.duration_ms)
-                throw new Error('A timeline terminou. Aumente sua duração para adicionar mais arquivos.');
             editorPersistence.flushScheduled();
             const body=new FormData();
             body.append('file',file);

@@ -2471,12 +2471,8 @@ class TimelineRevisionService:
         brolls = deepcopy(current.timeline.get('brolls') or [])
         duration = int(current.timeline.get('sequence', {}).get('duration_ms') or 0)
         length = min(6000, max(1000, int(asset.duration_ms or 5000)))
-        if current.timeline.get('clips'):
-            start = max(0, min(duration - 1, int(start_ms or 0)))
-            end = min(duration, start + length)
-        else:
-            start = max(0, min(duration, int(start_ms or 0)))
-            end = start + length
+        start = max(0, min(duration, int(start_ms or 0)))
+        end = start + length
         description = (asset.description or asset.original_filename).lower()
         display_mode = 'OVERLAY' if any(word in description for word in ('qr', 'logo', 'card')) else 'FULLSCREEN'
         item = {

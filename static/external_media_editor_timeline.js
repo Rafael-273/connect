@@ -216,10 +216,8 @@
     function sequenceDuration(timeline) {
         const videoEnd = timeline.clips.at(-1)?.timeline_out_ms || 0;
         const sourceEnd = (timeline.source_audio_clips || []).reduce((end, clip) => Math.max(end, clip.end_ms), 0);
-        const narrationEnd = timeline.clips.length ? 0
-            : (timeline.narration_clips || []).reduce((end, clip) => Math.max(end, clip.end_ms), 0);
-        const visualEnd = timeline.clips.length ? 0
-            : (timeline.brolls || []).filter(item => item.enabled !== false).reduce((end, item) => Math.max(end, item.end_ms), 0);
+        const narrationEnd = (timeline.narration_clips || []).reduce((end, clip) => Math.max(end, clip.end_ms), 0);
+        const visualEnd = (timeline.brolls || []).filter(item => item.enabled !== false).reduce((end, item) => Math.max(end, item.end_ms), 0);
         return Math.max(videoEnd, sourceEnd, narrationEnd, visualEnd);
     }
 
