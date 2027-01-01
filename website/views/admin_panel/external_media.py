@@ -1,3 +1,4 @@
+import copy
 import json
 
 from django.contrib import messages
@@ -282,20 +283,40 @@ class AdminExternalMediaVersionFormView(LoginRequiredMixin, AdminRequiredMixin, 
                     saved_template = template_form.save()
                     saved_version = form.save(commit=False)
                     saved_version.template = saved_template
-                    saved_version.version = version.version or 1
+                    fork_version = bool(version.pk and any(
+                        item.cleaned_data.get('DELETE') and item.instance.pk
+                        for item in block_formset.forms
+                        if hasattr(item, 'cleaned_data')
+                    ))
+                    original_version_id = version.pk
+                    if fork_version:
+                        # Serialize version number allocation and keep the old version
+                        # and its block IDs intact for all existing projects.
+                        MediaTemplate.objects.select_for_update().get(pk=saved_template.pk)
+                        latest = MediaTemplateVersion.all_objects.filter(template=saved_template).order_by('-version').first()
+                        saved_version.pk = None
+                        saved_version.version = (latest.version if latest else 0) + 1
+                        saved_version.published_at = None
+                    else:
+                        saved_version.version = version.version or 1
                     saved_version.status = MediaTemplateVersion.Status.PUBLISHED
                     saved_version.published_at = saved_version.published_at or timezone.now()
                     saved_version.save()
-                    block_formset.instance = saved_version
-                    block_formset.save()
-                    for block_form in block_formset.forms:
-                        if block_form.instance.pk and not block_form.cleaned_data.get('DELETE') and block_form.cleaned_data.get('name'):
-                            block_form.save_brolls()
+                    if fork_version:
+                        self._save_new_version_blocks(block_formset, saved_version)
+                        old_version = MediaTemplateVersion.objects.get(pk=original_version_id)
+                        for plugin in old_version.plugins.all():
+                            plugin.pk = None
+                            plugin.version = saved_version
+                            plugin.save()
+                    else:
+                        block_formset.instance = saved_version
+                        block_formset.save()
+                        for block_form in block_formset.forms:
+                            if block_form.instance.pk and not block_form.cleaned_data.get('DELETE') and block_form.cleaned_data.get('name'):
+                                block_form.save_brolls()
                     form.sync_advanced_plugins(saved_version)
             except ProtectedError:
-                # The formset's own validation already blocks deleting a block that is
-                # in use; this is only a safety net for a race (e.g. media uploaded to
-                # the block between the page load and this submit).
                 messages.error(
                     request,
                     'Um dos blocos não pôde ser removido porque já existem vídeos de projetos '
@@ -316,6 +337,30 @@ class AdminExternalMediaVersionFormView(LoginRequiredMixin, AdminRequiredMixin, 
             self.template_name,
             self._context(template, version, form, block_formset, template_form, is_create=is_create),
         )
+
+    @staticmethod
+    def _save_new_version_blocks(block_formset, version):
+        for block_form in block_formset.forms:
+            data = getattr(block_form, 'cleaned_data', {})
+            if not data or data.get('DELETE') or not (data.get('name') or '').strip():
+                continue
+            original = block_form.instance
+            brolls = list(original.default_brolls.all()) if original.pk else []
+            block_form.instance = copy.copy(original)
+            block_form.instance.pk = None
+            block_form.instance.version = version
+            block_form.save()
+            ids = {}
+            for broll in brolls:
+                old_id = str(broll.pk)
+                broll.pk = None
+                broll.block = block_form.instance
+                broll.save()
+                ids[old_id] = broll.pk
+            for entry in data.get('_brolls', []):
+                if entry.get('id'):
+                    entry['id'] = ids[str(entry['id'])]
+            block_form.save_brolls()
 
     @staticmethod
     def _purge_deleted_template_conflicts(name):

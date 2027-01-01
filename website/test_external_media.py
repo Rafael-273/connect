@@ -3860,7 +3860,7 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
         )
         self.assertEqual(self.version.blocks.count(), 1)
 
-    def test_admin_panel_cannot_delete_a_block_already_used_by_a_project(self):
+    def test_admin_panel_removes_used_block_only_from_new_version(self):
         block = MediaTemplateBlock.objects.create(
             version=self.version, key='video', name='Vídeo', order=1,
             is_required=True, min_occurrences=1, max_occurrences=1,
@@ -3891,11 +3891,13 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
             ),
         )
 
-        # A ProtectedError must never surface as a 500: the formset validation
-        # rejects the deletion up front and the page re-renders with a hint.
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Anúncio de outubro')
+        self.assertRedirects(response, reverse('admin_external_media_template_detail', args=[self.template.pk]))
         self.assertTrue(MediaTemplateBlock.objects.filter(pk=block.pk).exists())
+        project.refresh_from_db()
+        self.assertEqual(project.template_version_id, self.version.pk)
+        self.assertTrue(project.block_media.filter(block=block).exists())
+        self.assertNotEqual(self.template.current_version.pk, self.version.pk)
+        self.assertFalse(self.template.current_version.blocks.exists())
 
     def test_admin_panel_can_still_delete_a_block_never_used_by_a_project(self):
         block = MediaTemplateBlock.objects.create(
@@ -3925,7 +3927,36 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
             response,
             reverse('admin_external_media_template_detail', args=[self.template.pk]),
         )
-        self.assertFalse(MediaTemplateBlock.objects.filter(pk=block.pk).exists())
+        self.assertTrue(MediaTemplateBlock.objects.filter(pk=block.pk).exists())
+        self.assertFalse(self.template.current_version.blocks.exists())
+
+    def test_new_version_preserves_remaining_blocks_and_brolls(self):
+        from website.models.external_media import TemplateBrollAsset
+
+        removed = MediaTemplateBlock.objects.create(version=self.version, key='remove', name='Remover', order=1)
+        kept = MediaTemplateBlock.objects.create(version=self.version, key='keep', name='Manter', order=2)
+        asset = TemplateBrollAsset.objects.create(
+            block=kept, file='broll/test.jpg', original_filename='test.jpg', description='Imagem', position=0,
+        )
+        response = self.client.post(
+            reverse('admin_external_media_version_edit', args=[self.version.pk]),
+            self._version_edit_payload(**{
+                'blocks-TOTAL_FORMS': '2', 'blocks-INITIAL_FORMS': '2',
+                'blocks-0-id': str(removed.pk), 'blocks-0-name': removed.name,
+                'blocks-0-order': '1', 'blocks-0-DELETE': 'on',
+                'blocks-1-id': str(kept.pk), 'blocks-1-name': kept.name,
+                'blocks-1-order': '2', 'blocks-1-is_required': 'on',
+                'blocks-1-min_occurrences': '1', 'blocks-1-max_occurrences': '0',
+                'blocks-1-brolls_raw': json.dumps([{'id': asset.pk, 'description': 'Imagem atualizada'}]),
+            }),
+        )
+        self.assertRedirects(response, reverse('admin_external_media_template_detail', args=[self.template.pk]))
+        new_block = self.template.current_version.blocks.get()
+        self.assertEqual(new_block.name, 'Manter')
+        self.assertNotEqual(new_block.pk, kept.pk)
+        self.assertEqual(new_block.default_brolls.get().description, 'Imagem atualizada')
+        asset.refresh_from_db()
+        self.assertEqual(asset.description, 'Imagem')
 
     def test_admin_panel_uses_checkboxes_for_advanced_plugins(self):
         response = self.client.post(

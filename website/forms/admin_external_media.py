@@ -808,15 +808,6 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         if cleaned_data.get('DELETE'):
-            if self.instance.pk:
-                usage = self._block_usage_summary(self.instance)
-                if usage:
-                    self.add_error(
-                        None,
-                        f'Não é possível remover o bloco "{self.instance.name}" porque ele já foi usado em '
-                        f'{usage}. Para preservar o histórico desses projetos, edite o bloco em vez de excluí-lo.',
-                    )
-                    cleaned_data['DELETE'] = False
             return cleaned_data
         name = (cleaned_data.get('name') or '').strip()
         if not name:
