@@ -118,7 +118,9 @@
         for (const row of rows) {
             const trim = row.querySelector('[data-media-trim]');
             if (!trim) {
-                status.textContent = 'Aguarde todos os vídeos do bloco ficarem prontos para assistir à sequência.';
+                status.textContent = rows.some(item => item.querySelector('[data-preview-deferred]'))
+                    ? 'A prévia deste bloco será preparada quando você clicar em Gerar vídeo.'
+                    : 'Aguarde todos os vídeos do bloco ficarem prontos para assistir à sequência.';
                 segments = [];
                 dialog.showModal();
                 return;

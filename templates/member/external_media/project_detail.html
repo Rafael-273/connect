@@ -25,10 +25,21 @@
 {% endblock %}
 
 {% block media_header_actions %}
+{% if project.status == 'DRAFT' and not has_template_scenes %}
+            <details class="project-actions-menu">
+                <summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary>
+                <div class="project-actions-menu__list">
+                    {% if direct_media %}<button type="button" class="project-actions-menu__item" onclick="const card=document.querySelector('[data-broll-assets-list]');card.classList.remove('hidden');document.getElementById('direct-elements-panel').open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button>{% endif %}
+                    <button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('direct-camera-panel');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button>
+                </div>
+            </details>
+{% endif %}
+{% if project.status != 'DRAFT' or has_template_scenes %}
 {% if project.current_timeline_revision_id and project.status == 'FINISHED' or project.current_timeline_revision_id and project.status == 'AWAITING_REVIEW' %}
 <button type="button" id="editor-versions-open" class="media-btn media-muted" title="Versões" aria-label="Versões"><i class="fas fa-code-branch" aria-hidden="true"></i></button>
 {% else %}
 <a href="{% url 'external_media_project_versions' project.public_id %}" class="media-btn media-muted" title="Versões" aria-label="Versões"><i class="fas fa-code-branch" aria-hidden="true"></i></a>
+{% endif %}
 {% endif %}
 {% if project.status == 'AWAITING_REVIEW' %}<a href="{% url 'external_media_project_preview' project.public_id %}" class="media-btn media-primary"><i class="fas fa-wand-magic-sparkles"></i>Revisar edição</a>{% endif %}
 {% if project.status == 'FINISHED' and project.render_job %}{% for asset in assets %}{% if asset.kind == 'VIDEO' %}<a data-no-loading-overlay href="{% url 'external_media_asset' project.render_job.public_id asset.pk %}?download=1" download class="media-btn media-primary project-header-download" aria-label="Baixar vídeo" title="Baixar vídeo"><i class="fas fa-download"></i><span>Baixar vídeo</span></a>{% endif %}{% endfor %}{% endif %}
@@ -291,9 +302,79 @@
     :is(.labareda-project-detail,.labareda-project-status) .project-detail-header-title__meta i { color:#d10b12; }
     .labareda-project-detail .media-shell { display:flex; flex:1; flex-direction:column; min-height:0; padding-top:0; padding-bottom:0; }
     .labareda-project-detail .project-detail-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:1rem 2px; }
+    .labareda-project-detail .project-detail-scroll--direct { display:flex; flex-direction:column; }
+    .labareda-project-detail .project-detail-scroll--direct > .project-media-block { display:flex; flex:1; flex-direction:column; margin-bottom:0; }
+    .labareda-project-detail .project-detail-scroll--direct > .project-media-block > .project-media-block__body { display:flex; flex:1; flex-direction:column; }
+    .labareda-project-detail .project-detail-scroll--direct .project-upload-slot--main { flex:1; }
+    .labareda-project-detail .project-upload-slot--empty { display:flex; flex-direction:column; justify-content:center; padding:clamp(1.25rem, 4vw, 3rem); }
+    .labareda-project-detail .project-upload-slot--empty > .project-upload-content { width:100%; max-width:38rem; margin:auto; }
+    .labareda-project-detail .project-upload-slot--empty .project-upload-heading { flex-direction:column; text-align:center; gap:1rem; margin-bottom:1.5rem; }
+    .labareda-project-detail .project-upload-slot--empty .project-upload-heading > span { width:3.5rem; height:3.5rem; font-size:1.25rem; }
+    .labareda-project-detail .project-upload-slot--empty .project-upload-heading strong { font-size:1.15rem; }
+    .labareda-project-detail .project-upload-slot--empty .project-upload-heading .text-xs { margin-top:.4rem; line-height:1.5; }
+    .labareda-project-detail .project-upload-slot--empty form > p { text-align:center; }
+    .labareda-project-detail .project-media-block__header--empty { display:none; }
+    @media (max-width:600px) {
+        .labareda-project-detail .project-detail-scroll--direct { padding:.75rem 0; }
+        .labareda-project-detail .project-detail-scroll--direct > .project-media-block > .project-media-block__body { padding:.75rem; }
+        .labareda-project-detail .project-upload-slot--empty { padding:1.25rem; }
+        .labareda-project-detail .project-upload-slot--empty .project-upload-heading { gap:.75rem; margin-bottom:1.25rem; }
+        .labareda-project-detail .project-upload-slot--empty .project-upload-heading > span { width:3rem; height:3rem; }
+        .labareda-project-detail .project-upload-slot--empty .project-upload-heading strong { font-size:1rem; }
+        .labareda-project-detail .project-detail-footer { padding:.75rem 0 max(.75rem, env(safe-area-inset-bottom)); }
+        .labareda-project-detail .project-upload-input { min-width:0; font-size:.75rem; }
+    }
     .labareda-project-detail .project-detail-footer { flex:none; padding:1rem 0; background:#101113; border-top:1px solid #2c2d31; }
     :is(.labareda-project-detail,.labareda-project-status) .media-card { background:#191a1e; border:1px solid #2c2d31; border-radius:.75rem; box-shadow:none; }
+    .labareda-project-detail .project-detail-scroll--direct > .project-media-block:has(.project-upload-slot--empty):not(:has([data-camera-list] .project-uploaded-media)):not(:has(#direct-camera-panel[open])) { background:transparent; border:0; }
+    .labareda-project-detail .project-detail-scroll--direct > .project-media-block:has(.project-upload-slot--empty):not(:has([data-camera-list] .project-uploaded-media)):not(:has(#direct-camera-panel[open])) > .project-media-block__body { padding:0; }
     .labareda-project-detail .project-media-block.is-ready { border-color:#315343; }
+    .labareda-project-detail .project-detail-scroll--direct .project-media-block.is-ready { border-color:#2c2d31; }
+    .labareda-project-detail .project-detail-scroll--direct > .project-media-block--has-media { flex:1; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body { flex:1; justify-content:center; }
+    .labareda-project-detail .project-media-block--has-media .project-media-list-heading { text-align:center; margin:0 auto 1rem; }
+    .labareda-project-detail .project-media-block--has-media .project-media-list-heading__icon { display:grid; place-items:center; width:3.5rem; height:3.5rem; margin:0 auto 1rem; border-radius:.75rem; background:#dc1c23; color:#fff; font-size:1.25rem; }
+    .labareda-project-detail .project-media-block--has-media .project-media-list-heading h3 { color:#f5f5f5; font-size:1.15rem; font-weight:600; }
+    .labareda-project-detail .project-media-block--has-media .project-media-list-heading p { color:#a1a1aa; font-size:.8rem; margin-top:.4rem; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body > [data-camera-list],
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body > .project-add-more,
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body > #direct-camera-panel,
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body > [data-broll-assets-list] { width:100%; max-width:48rem; margin-left:auto; margin-right:auto; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__header { gap:1rem; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__header { display:none; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__body > .project-media-block__controls { width:100%; max-width:48rem; margin:0 auto .75rem; justify-content:center; }
+    .labareda-project-detail .project-media-block--has-media .project-media-block__controls:empty { display:none; }
+    .labareda-project-detail .project-media-block--has-media [data-preview-deferred] { display:none; }
+    .labareda-project-detail .project-media-block--has-media:has([data-block-preview-item] [data-preview-deferred]) .project-media-block__body > .project-media-block__controls { display:none; }
+    .labareda-project-detail .project-media-block--has-media .project-add-more { text-align:center; }
+    .labareda-project-detail .project-media-block--has-media .project-add-more .project-upload-slot { text-align:left; }
+    .labareda-project-detail .project-media-block--has-media .project-add-more { margin-top:.5rem; }
+    .labareda-project-detail .project-media-block--has-media [data-block-preview-direct] { margin-bottom:0; }
+    .labareda-project-detail .project-media-block--has-media .project-add-video > summary {
+        display:flex; width:100%; justify-content:center; gap:.65rem; min-height:3.25rem;
+        border:1px dashed #55565d; border-radius:.65rem; background:transparent; color:#e4e4e7;
+    }
+    .labareda-project-detail .project-media-block--has-media .project-add-video > summary:hover,
+    .labareda-project-detail .project-media-block--has-media .project-add-video[open] > summary {
+        background:#242125; border-color:#cf565b; color:#fff;
+    }
+    .labareda-project-detail .project-media-block--has-media .project-add-video > summary i { color:#f16b70; }
+    .labareda-project-detail .project-media-block--has-media:has([data-block-preview-item] [data-preview-deferred]) [data-block-preview] { display:none; }
+    @media (max-width:600px) {
+        .labareda-project-detail .project-media-block--has-media .project-media-block__header { flex-wrap:wrap; }
+        .labareda-project-detail .project-media-block--has-media .project-media-block__identity { min-width:0; }
+        .labareda-project-detail .project-media-block--has-media .project-media-list-heading { margin-bottom:1rem; }
+        .labareda-project-detail .project-media-block--has-media .project-media-list-heading__icon { width:3rem; height:3rem; margin-bottom:.75rem; }
+        .labareda-project-detail .project-media-block--has-media .project-media-list-heading p { line-height:1.45; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media { flex-wrap:wrap; gap:.5rem; padding:.85rem; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media > .min-w-0 { flex:1 1 0; min-width:0; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media > .min-w-0 strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media > .flex.shrink-0 { justify-content:flex-end; margin-left:auto; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media > .flex.shrink-0 > [data-preview-deferred],
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media > .flex.shrink-0 > [data-preview-pending] { margin-right:auto; }
+        .labareda-project-detail .project-media-block--has-media .project-uploaded-media form button { min-width:2.75rem; min-height:2.75rem; }
+        .labareda-project-detail .project-media-block--has-media .project-add-more > summary { width:100%; justify-content:center; }
+    }
     .labareda-project-detail .project-media-block__header, .labareda-project-detail .project-media-block.is-ready .project-media-block__header { background:#191a1e; border-color:#2c2d31; }
     @media (max-width:640px) {
         .labareda-project-detail .project-media-block__header { flex-direction:row; align-items:center; }
@@ -332,6 +413,7 @@
     .labareda-project-detail .media-shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { background-color:#191a1e; color:#f5f5f5; border-color:#414249; }
     .labareda-project-detail .media-shell input::placeholder { color:#92929b; }
     .labareda-project-detail #project-validation-errors { background:#202126; border-color:#414249; color:#d4d4d8; }
+    .labareda-project-detail #project-validation-errors:not(:has(li)) { display:none; }
     .camera-upload-form [hidden] { display:none; }
     .labareda-project-detail .media-shell :is(a,button,summary,input,select,textarea):focus-visible { outline:2px solid #f3777b; outline-offset:3px; }
     .labareda-project-detail :is([data-custom-block-edit-modal],[data-custom-block-delete-modal],[data-media-trim-modal],[data-media-preview-modal]) > section { background:#202125; color:#f5f5f5; }
@@ -503,7 +585,7 @@
 {% endif %}
 
 {% if project.status == 'DRAFT' %}
-<div class="project-detail-scroll">
+<div class="project-detail-scroll{% if not has_template_scenes %} project-detail-scroll--direct{% endif %}">
 {% if restore_processed_result %}
 <section class="mb-7 rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-4">
     <div>
@@ -517,30 +599,21 @@
 </section>
 {% endif %}
 {% if not has_template_scenes %}
-<section class="media-card project-media-block {% if direct_primary_media %}is-ready{% endif %} mb-7" data-project-block-id="project-main">
-    <div class="project-media-block__header">
-        <div class="project-media-block__identity">
-            <span class="project-media-block__number"><i class="fas fa-video"></i></span>
-            <div>
-                <h3 class="project-media-block__title">Vídeo do projeto</h3>
-                <p class="text-sm text-gray-500 mt-0.5">Envio direto, sem cenas predefinidas</p>
-            </div>
-        </div>
-        <div class="project-media-block__controls">
-            {% if direct_primary_media %}<button type="button" class="media-btn media-muted text-sm" data-block-preview><i class="fas fa-play"></i> Assistir bloco</button>{% endif %}
-            <details class="project-actions-menu">
-                <summary class="project-media-action cursor-pointer" aria-label="Mais opções"><i class="fas fa-ellipsis"></i></summary>
-                <div class="project-actions-menu__list">
-                    {% if direct_media %}<button type="button" class="project-actions-menu__item" onclick="const card=document.querySelector('[data-broll-assets-list]');card.classList.remove('hidden');document.getElementById('direct-elements-panel').open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-photo-film text-violet-600"></i>Adicionar elemento</button>{% endif %}
-                    <button type="button" class="project-actions-menu__item" onclick="const panel=document.getElementById('direct-camera-panel');panel.classList.remove('hidden');panel.open=true;this.closest('details').removeAttribute('open')"><i class="fas fa-camera text-sky-600"></i>Adicionar câmera extra</button>
-                </div>
-            </details>
-        </div>
-    </div>
+<section class="media-card project-media-block {% if direct_media %}project-media-block--has-media{% endif %} {% if direct_primary_media %}is-ready{% endif %} mb-7" data-project-block-id="project-main">
     <div class="project-media-block__body">
+        {% if direct_media %}
+        <div class="project-media-list-heading">
+            <span class="project-media-list-heading__icon"><i class="fas fa-video" aria-hidden="true"></i></span>
+            <h3>Vídeos do projeto</h3>
+            <p>Confira os vídeos enviados ou adicione outros arquivos.</p>
+        </div>
+        {% endif %}
+        <div class="project-media-block__controls">
+            {% if direct_primary_media %}<button type="button" class="media-btn media-muted text-sm" data-block-preview><i class="fas fa-play"></i> Assistir vídeos</button>{% endif %}
+        </div>
         <div data-camera-list>
         {% if direct_media %}<div class="space-y-2 mb-4" data-block-preview-direct>{% for media in direct_media %}
-        <div {% if media.camera_role != 'SECONDARY' %}data-block-preview-item{% endif %} class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm"><div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">{% if media.camera_role == 'SECONDARY' %}{{ media.camera_label|default:"Câmera extra" }}{% if media.position == 0 %} · Aguardando vídeo principal{% endif %} · {% endif %}{{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div><div class="flex items-center gap-1 shrink-0">{% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}<form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover"><i class="fas fa-trash"></i></button></form></div></div>
+        <div {% if media.camera_role != 'SECONDARY' %}data-block-preview-item{% endif %} class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm"><div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">{% if media.camera_role == 'SECONDARY' %}{{ media.camera_label|default:"Câmera extra" }}{% if media.position == 0 %} · Aguardando vídeo principal{% endif %} · {% endif %}{{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div><div class="flex items-center gap-1 shrink-0">{% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'DEFERRED' %}<span class="text-xs text-gray-500" data-preview-deferred>Prévia ao gerar vídeo</span>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}<form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover"><i class="fas fa-trash"></i></button></form></div></div>
         {% endfor %}</div>{% endif %}
         </div>
         {% if direct_media %}
@@ -551,8 +624,21 @@
         </section>
         {% endif %}
         <details id="direct-camera-panel" class="project-upload-slot relative hidden mt-4 rounded-xl p-3"><summary class="cursor-pointer text-sm font-semibold text-gray-700"><i class="fas fa-camera mr-2" style="color:#C90905"></i>Adicionar câmera extra</summary><button type="button" class="project-media-action absolute right-3 top-3" aria-label="Fechar câmera extra" onclick="const panel=this.closest('details');panel.open=false;panel.classList.add('hidden')"><i class="fas fa-xmark"></i></button><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="camera-upload-form mt-3 grid gap-3 md:grid-cols-2"{% if use_s3 %} data-presign-url="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="hidden" name="camera_role" value="SECONDARY">{% include 'member/external_media/partials/camera_primary_select.html' with primary_media=direct_primary_media %}<div><label class="text-xs font-semibold text-gray-600">Nome da câmera</label><input name="camera_label" maxlength="80" placeholder="Ex.: Câmera lateral" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"></div><div class="md:col-span-2"><label class="text-xs font-semibold text-gray-600">Arquivo da câmera</label><input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" required class="project-upload-input mt-1" data-camera-upload-file></div><p class="text-xs text-gray-500 md:col-span-2">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo. Para vídeos grandes no iPhone, selecione uma cópia local em Arquivos.</p><p class="hidden text-xs font-semibold text-red-700 md:col-span-2" data-camera-upload-status role="status" aria-live="polite"></p></form></details>
-        {% if direct_primary_media %}<details class="project-add-more mt-4"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar outro vídeo</summary>{% endif %}
-        <section class="project-upload-slot {% if direct_primary_media %}mt-3{% endif %} rounded-xl p-3"><div class="mb-3 flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-xs text-white"><i class="fas fa-upload"></i></span><div><strong class="block text-sm text-gray-900">{% if direct_primary_media %}Adicionar outro vídeo{% else %}Enviar vídeos do projeto{% endif %}</strong><span class="block text-xs text-gray-500">Selecione um ou mais vídeos. O envio começa automaticamente; cada vídeo poderá ser cortado depois que o preview estiver pronto.</span></div></div><form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="space-y-2"{% if use_s3 %} data-direct-upload-presign="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>{% csrf_token %}<input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input"{% if not use_s3 %} onchange="if (this.files.length) this.form.requestSubmit()"{% endif %}><p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo.</p><p data-direct-upload-status aria-live="polite" class="text-sm text-gray-700"></p></form></section>
+        {% if direct_primary_media %}<details class="project-add-more project-add-video mt-4"><summary class="media-btn media-muted cursor-pointer text-sm"><i class="fas fa-plus"></i>Adicionar outro vídeo</summary>{% endif %}
+        <section class="project-upload-slot project-upload-slot--main {% if direct_primary_media %}mt-3{% else %}project-upload-slot--empty{% endif %} rounded-xl p-3">
+          <div class="project-upload-content">
+            <div class="project-upload-heading mb-3 flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-xs text-white"><i class="fas fa-upload"></i></span><div><strong class="block text-sm text-gray-900">{% if direct_primary_media %}Adicionar outro vídeo{% else %}Enviar vídeos do projeto{% endif %}</strong><span class="block text-xs text-gray-500">Selecione um ou mais vídeos. O envio começa automaticamente.{% if not project.is_free and project.template_version.upload_processing == 'ON_GENERATE' %} A preparação dos vídeos começa ao gerar o projeto.{% else %} Você poderá cortar cada vídeo quando a prévia estiver pronta.{% endif %}</span></div></div>
+            <form method="post" enctype="multipart/form-data" action="{% url 'external_media_project_direct_upload' project.public_id %}" class="space-y-3"{% if use_s3 %} data-direct-upload-presign="{% url 'external_media_project_direct_upload_presign' project.public_id %}"{% endif %}>
+                {% csrf_token %}
+                <div class="flex flex-col sm:flex-row gap-3">
+                    <input type="file" name="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple required class="project-upload-input flex-1"{% if not use_s3 %} onchange="if (this.files.length) this.form.requestSubmit()"{% endif %}>
+                    <span class="hidden media-btn media-muted" data-direct-upload-status role="status" aria-live="polite"><i class="fas fa-upload"></i><span data-direct-upload-status-label>Enviando 0%</span></span>
+                </div>
+                <p class="text-xs text-gray-500">MP4, MOV, MKV, WEBM, AVI ou M4V · máx. {{ external_media_max_upload_display }} por arquivo.</p>
+                <p class="hidden rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" data-direct-upload-error role="alert"></p>
+            </form>
+          </div>
+        </section>
         {% if direct_primary_media %}</details>{% endif %}
     </div>
 </section>
@@ -605,16 +691,16 @@
             <div class="flex items-center justify-between border-b border-green-100 bg-green-50/70 px-3 py-2"><div class="flex items-center gap-2"><span class="flex h-7 w-7 items-center justify-center rounded-lg bg-green-600 text-xs text-white"><i class="fas fa-check"></i></span><div><strong class="block text-sm text-gray-900">Vídeo do bloco</strong><span class="block text-xs text-gray-500">Câmera principal da cena</span></div></div><span class="rounded-full bg-white px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-green-700">Adicionado</span></div>
             <div class="space-y-2 p-2" data-media-sortable data-reorder-url="{% if item.is_custom %}{% url 'external_media_project_custom_block_media_reorder' project.public_id item.definition.pk %}{% else %}{% url 'external_media_project_media_reorder' project.public_id item.definition.pk %}{% endif %}">
         {% for media in item.primary_media %}
-        <div class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm media-sort-item" draggable="{% if media.preview_status == 'READY' %}true{% else %}false{% endif %}" data-media-id="{{ media.pk }}">
+        <div class="project-uploaded-media flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm media-sort-item" draggable="{% if media.preview_status == 'READY' or media.preview_status == 'DEFERRED' %}true{% else %}false{% endif %}" data-media-id="{{ media.pk }}">
             <div class="flex items-center min-w-0 gap-3">
-                <button type="button" data-media-drag-handle class="text-gray-400 cursor-grab active:cursor-grabbing p-1 {% if media.preview_status != 'READY' %}invisible{% endif %}" aria-label="Reordenar vídeo" title="Arraste para mudar a ordem"><i class="fas fa-grip-vertical"></i></button>
+                <button type="button" data-media-drag-handle class="text-gray-400 cursor-grab active:cursor-grabbing p-1 {% if media.preview_status != 'READY' and media.preview_status != 'DEFERRED' %}invisible{% endif %}" aria-label="Reordenar vídeo" title="Arraste para mudar a ordem"><i class="fas fa-grip-vertical"></i></button>
                 <div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">Câmera principal · {{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div>
             </div>
             <div class="flex items-center gap-1 shrink-0">
                 {% if media.preview_status == 'READY' %}
                 <button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button>
                 <button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">{% if media.trim_ranges or media.trim_start_ms or media.trim_end_ms %}Editar corte{% else %}Cortar{% endif %}</span></button>
-                {% elif media.preview_status == 'ERROR' %}
+                {% elif media.preview_status == 'DEFERRED' %}<span class="text-xs text-gray-500" data-preview-deferred>Prévia ao gerar vídeo</span>{% elif media.preview_status == 'ERROR' %}
                 <span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>
                 {% else %}
                 <span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>
@@ -641,7 +727,7 @@
             <div class="flex items-center justify-between gap-3 rounded-lg border border-white bg-white p-3 shadow-sm" data-media-id="{{ media.pk }}">
                 <div class="flex items-center min-w-0 gap-3"><span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700"><i class="fas fa-camera"></i></span><div class="min-w-0"><strong class="block truncate">{{ media.original_filename }}</strong><span class="text-xs text-gray-500">{{ media.camera_label|default:"Câmera extra" }}{% if media.position == 0 %} · Aguardando vídeo principal{% endif %} · {{ media.file_size|filesizeformat }}<span data-trim-summary>{% if media.trim_ranges %} · {{ media.trim_ranges|length }} trechos aplicados{% elif media.trim_start_ms or media.trim_end_ms %} · corte aplicado{% endif %}</span></span></div></div>
                 <div class="flex items-center gap-1 shrink-0">
-                    {% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}
+                    {% if media.preview_status == 'READY' %}<button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-preview data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-preview-start="{{ media.trim_start_ms|default:0 }}" data-media-preview-end="{{ media.trim_end_ms|default_if_none:'' }}"><i class="fas fa-play"></i><span class="hidden sm:inline">Ver</span></button><button type="button" class="media-btn media-muted text-sm !px-3 !py-2" data-media-trim data-media-name="{{ media.original_filename }}" data-media-url="{% url 'external_media_project_media_preview' project.public_id media.pk %}" data-media-trim-url="{% url 'external_media_project_media_trim' project.public_id media.pk %}" data-media-trim-start="{{ media.trim_start_ms|default:0 }}" data-media-trim-end="{{ media.trim_end_ms|default_if_none:'' }}" data-media-trim-duration-ms="{{ media.duration_ms|default_if_none:'' }}" data-media-trim-ranges="{{ media.trim_ranges_json }}" data-take-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}" data-trim-reviewed="{{ media.trim_reviewed|yesno:'true,false' }}"><i class="fas fa-scissors"></i><span class="hidden sm:inline">Cortar</span></button>{% elif media.preview_status == 'DEFERRED' %}<span class="text-xs text-gray-500" data-preview-deferred>Prévia ao gerar vídeo</span>{% elif media.preview_status == 'ERROR' %}<span class="text-xs text-amber-700" title="{{ media.preview_error }}">Preview indisponível</span>{% else %}<span class="text-xs text-gray-500" data-preview-pending data-preview-status-url="{% url 'external_media_project_media_status' project.public_id media.pk %}"><i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview</span>{% endif %}
                     <form method="post" action="{% url 'external_media_project_media_delete' project.public_id media.pk %}">{% csrf_token %}<button class="text-red-600 p-2" title="Remover câmera extra"><i class="fas fa-trash"></i></button></form>
                 </div>
             </div>
@@ -818,7 +904,7 @@
 {% if validation_errors %}
 <div id="project-validation-errors" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800" role="note">
     <strong class="block font-bold">Para gerar o vídeo final, conclua estas etapas</strong>
-    <ul class="mt-2 list-disc pl-5 space-y-1">{% for error in validation_errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    <ul class="mt-2 list-disc pl-5 space-y-1">{% for error in validation_errors %}{% if has_template_scenes or error != 'Envie o vídeo principal do projeto.' %}<li>{{ error }}</li>{% endif %}{% endfor %}</ul>
 </div>
 {% endif %}
 </div>
@@ -868,7 +954,22 @@
         const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
         return `${(bytes / Math.pow(1024, index)).toFixed(index ? 1 : 0)} ${units[index]}`;
     }
+    function uploadDeleteForm(url) {
+        const deleteForm = document.createElement('form');
+        deleteForm.method = 'post';
+        deleteForm.action = url;
+        const csrf = document.createElement('input');
+        csrf.type = 'hidden'; csrf.name = 'csrfmiddlewaretoken';
+        csrf.value = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'text-red-600 p-2';
+        deleteButton.title = 'Remover';
+        deleteButton.innerHTML = '<i class="fas fa-trash"></i>';
+        deleteForm.append(csrf, deleteButton);
+        return deleteForm;
+    }
     function addUploadResult(form, media) {
+        const deferred = media.preview_status === 'DEFERRED';
         const projectBlock = form.closest('.project-media-block');
         projectBlock.querySelector('[data-no-upload]')?.remove();
         let results = projectBlock.querySelector('[data-media-sortable]');
@@ -882,7 +983,7 @@
         const row = document.createElement('div');
         row.className = 'project-uploaded-media flex items-center justify-between gap-3 rounded-xl bg-gray-50 p-3 media-sort-item';
         row.dataset.mediaId = media.id;
-        row.draggable = false;
+        row.draggable = deferred;
         const identity = document.createElement('div');
         identity.className = 'flex items-center min-w-0 gap-3';
         const handle = document.createElement('button');
@@ -890,6 +991,7 @@
         handle.dataset.mediaDragHandle = '';
         handle.setAttribute('aria-label', 'Reordenar vídeo');
         handle.className = 'text-gray-400 cursor-grab active:cursor-grabbing p-1 invisible';
+        handle.classList.toggle('invisible', !deferred);
         handle.title = 'Arraste para mudar a ordem';
         handle.innerHTML = '<i class="fas fa-grip-vertical"></i>';
         const details = document.createElement('div');
@@ -906,11 +1008,17 @@
         actions.className = 'flex items-center gap-1 shrink-0';
         const status = document.createElement('span');
         status.className = 'text-xs text-gray-500';
-        status.dataset.previewPending = '';
-        status.dataset.previewStatusUrl = media.status_url;
-        status.dataset.deleteUrl = media.delete_url;
-        status.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview';
-        actions.append(status);
+        if (deferred) {
+            status.dataset.previewDeferred = '';
+            status.textContent = 'Prévia ao gerar vídeo';
+            actions.append(status, uploadDeleteForm(media.delete_url));
+        } else {
+            status.dataset.previewPending = '';
+            status.dataset.previewStatusUrl = media.status_url;
+            status.dataset.deleteUrl = media.delete_url;
+            status.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Preparando preview';
+            actions.append(status);
+        }
         row.append(identity, actions);
         results.append(row);
         projectBlock.classList.add('is-ready');
@@ -953,18 +1061,7 @@
                     trimButton.dataset.mediaTrimStart = media.trim_start_ms || 0;
                     trimButton.dataset.mediaTrimEnd = media.trim_end_ms || '';
                     trimButton.innerHTML = `<i class="fas fa-scissors"></i><span class="hidden sm:inline">${media.trim_start_ms || media.trim_end_ms ? 'Editar corte' : 'Cortar'}</span>`;
-                    const deleteForm = document.createElement('form');
-                    deleteForm.method = 'post';
-                    deleteForm.action = status.dataset.deleteUrl;
-                    const csrf = document.createElement('input');
-                    csrf.type = 'hidden'; csrf.name = 'csrfmiddlewaretoken';
-                    csrf.value = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
-                    const deleteButton = document.createElement('button');
-                    deleteButton.className = 'text-red-600 p-2';
-                    deleteButton.title = 'Remover';
-                    deleteButton.innerHTML = '<i class="fas fa-trash"></i>';
-                    deleteForm.append(csrf, deleteButton);
-                    actions.replaceChildren(previewButton, trimButton, deleteForm);
+                    actions.replaceChildren(previewButton, trimButton, uploadDeleteForm(status.dataset.deleteUrl));
                 } else {
                     status.className = 'text-xs text-amber-700';
                     status.textContent = 'Preview indisponível';
@@ -1013,14 +1110,19 @@
     document.querySelectorAll('[data-direct-upload-presign]').forEach(form => {
         const input = form.querySelector('[name=file]');
         const status = form.querySelector('[data-direct-upload-status]');
+        const statusLabel = form.querySelector('[data-direct-upload-status-label]');
+        const errorMessage = form.querySelector('[data-direct-upload-error]');
         const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]').value;
         input.addEventListener('change', async () => {
             const files = Array.from(input.files);
             if (!files.length) return;
+            input.value = '';
             input.disabled = true;
+            errorMessage.classList.add('hidden');
+            status.classList.remove('hidden');
             try {
                 for (const file of files) {
-                    const show = message => { status.textContent = `${file.name} · ${message}`; };
+                    const show = message => { statusLabel.textContent = `${file.name} · ${message}`; };
                     show('Preparando envio…');
                     const response = await fetch(form.dataset.directUploadPresign, {
                         method: 'POST',
@@ -1037,7 +1139,9 @@
                 }
                 window.location.reload();
             } catch (error) {
-                status.textContent = error.message;
+                status.classList.add('hidden');
+                errorMessage.textContent = error.message || 'Não foi possível enviar o vídeo. Tente novamente.';
+                errorMessage.classList.remove('hidden');
                 input.value = '';
                 input.disabled = false;
             }

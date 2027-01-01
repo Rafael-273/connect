@@ -2485,6 +2485,42 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertContains(detail, 'Vídeo principal')
         self.assertNotContains(detail, 'Adicionar cena personalizada')
 
+    @override_settings(RENDER_WORKFLOW_ENABLED=True, EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED=True)
+    def test_template_controls_processing_when_uploading_and_generating(self):
+        modes = MediaTemplateVersion.UploadProcessing
+        for mode, operations in (
+            (modes.FULL, ['project-preview', 'take-analysis']),
+            (modes.PREVIEW_ONLY, ['project-preview']),
+            (modes.ON_GENERATE, []),
+        ):
+            with self.subTest(mode=mode):
+                self.version.upload_processing = mode
+                self.version.save(update_fields=['upload_processing'])
+                project = self.make_project()
+                with patch('website.views.external_media.enqueue_video_work') as preview, patch(
+                    'website.external_media.render_workflow.enqueue_video_work',
+                ) as analysis:
+                    response = self.client.post(
+                        reverse('external_media_project_upload', args=[project.public_id, self.block.pk]),
+                        {'file': SimpleUploadedFile('aviso.mp4', b'video', content_type='video/mp4')},
+                        HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                    )
+                self.assertEqual(response.status_code, 200)
+                item = project.block_media.get()
+                self.assertEqual(
+                    [call.args[0] for mock in (preview, analysis) for call in mock.call_args_list],
+                    operations,
+                )
+                self.assertEqual(item.take_analysis_status, 'pending' if mode == modes.FULL else 'unavailable')
+                if mode == modes.ON_GENERATE:
+                    self.assertEqual(response.json()['preview_status'], ProjectBlockMedia.PreviewStatus.DEFERRED)
+                    detail = self.client.get(reverse('external_media_project_detail', args=[project.public_id]))
+                    self.assertContains(detail, 'Prévia ao gerar vídeo')
+                    with patch('website.views.external_media.ExternalMediaProjectRunView._enqueue') as enqueue:
+                        response = self.client.post(reverse('external_media_project_run', args=[project.public_id]))
+                    self.assertEqual(response.status_code, 302)
+                    enqueue.assert_called_once_with(project.pk)
+
     def test_project_detail_checks_each_uploaded_file_once(self):
         self.block.delete()
         project = self.make_project()
@@ -3748,6 +3784,16 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
         self.assertTrue(self.version.audio_mastering_enabled)
         self.assertEqual(self.version.mastering_profile_id, profile.pk)
         self.assertEqual(self.version.audio_mixing_config, {'base_duck_db': 6})
+
+    def test_admin_panel_saves_upload_processing_mode(self):
+        mode = MediaTemplateVersion.UploadProcessing.ON_GENERATE
+        response = self.client.post(
+            reverse('admin_external_media_version_edit', args=[self.version.pk]),
+            self._version_edit_payload(upload_processing=mode),
+        )
+        self.assertRedirects(response, reverse('admin_external_media_template_detail', args=[self.template.pk]))
+        self.version.refresh_from_db()
+        self.assertEqual(self.version.upload_processing, mode)
 
     def test_admin_panel_saves_bilingual_language_strategy(self):
         response = self.client.post(

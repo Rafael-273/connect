@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from website.ai import TranscriptionSegment, get_ai_service
-from website.models import ExternalMediaProject, ProjectBlockMedia, SourceTakeAnalysis
+from website.models import ExternalMediaProject, MediaTemplateVersion, ProjectBlockMedia, SourceTakeAnalysis
 from .workspace import JobWorkspace
 
 logger = logging.getLogger(__name__)
@@ -160,6 +160,8 @@ def apply_automatic_suggestions(cache):
         project = ExternalMediaProject.objects.select_for_update().get(pk=cache.project_id)
         if project.status != ExternalMediaProject.Status.DRAFT or project.is_free:
             return
+        if project.template_version.upload_processing != MediaTemplateVersion.UploadProcessing.FULL:
+            return
         ProjectBlockMedia.objects.filter(
             project=project, take_analysis=cache, trim_reviewed=False,
             trim_start_ms=0, trim_end_ms__isnull=True, trim_ranges=[],
@@ -184,7 +186,10 @@ def analyze_source(media_id):
         return
     if free and not item.project.editor_settings.subtitles_enabled:
         return
-    if not free and not editor_captions and not settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED:
+    if not free and not editor_captions and (
+        not settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED
+        or item.project.template_version.upload_processing != MediaTemplateVersion.UploadProcessing.FULL
+    ):
         ProjectBlockMedia.objects.filter(pk=media_id).update(take_analysis_status='unavailable')
         return
     version = item.project.editor_settings
@@ -238,9 +243,7 @@ def analyze_source(media_id):
                 return
             owned = SourceTakeAnalysis.objects.filter(pk=cache.pk, lease=token)
             if not cache.transcript_ready:
-                chunks = AudioExtractor().extract(source, workspace.path) if (
-                    (not free and not editor_captions) or VideoAssemblyService()._has_audio(source)
-                ) else []
+                chunks = AudioExtractor().extract(source, workspace.path) if VideoAssemblyService()._has_audio(source) else []
                 transcription = TranscriptionService() if chunks else None
                 for index, chunk in enumerate(chunks):
                     key = str(index)

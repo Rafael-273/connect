@@ -71,6 +71,7 @@ from ..models.external_media import (
     GlossaryTerm,
     MediaAsset,
     MediaTemplateBlock,
+    MediaTemplateVersion,
     ProjectPipelineStep,
     ProjectBlockMedia,
     ProjectBrollAsset,
@@ -1077,6 +1078,12 @@ def _camera_primary_id(media, raw_position):
 
 def _save_project_camera(item, *, primary_id=None):
     """Save under the project lock and attach any angles waiting for a take."""
+    if (
+        not item.editor_only and not item.project.is_free
+        and item.project.template_version.upload_processing == MediaTemplateVersion.UploadProcessing.ON_GENERATE
+    ):
+        item.preview_status = ProjectBlockMedia.PreviewStatus.DEFERRED
+        item.take_analysis_status = 'unavailable'
     scope = dict(project=item.project, block=item.block, custom_block=item.custom_block)
     all_media = ProjectBlockMedia.all_objects.filter(**scope)
     active = ProjectBlockMedia.objects.filter(**scope, editor_only=item.editor_only)
@@ -1106,6 +1113,8 @@ def _save_project_camera(item, *, primary_id=None):
 class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
     @staticmethod
     def _enqueue_preview(item):
+        if item.preview_status == ProjectBlockMedia.PreviewStatus.DEFERRED:
+            return None
         try:
             if settings.RENDER_WORKFLOW_ENABLED:
                 task_id = enqueue_video_work('project-preview', item.pk)
@@ -1234,6 +1243,7 @@ class ExternalMediaProjectUploadView(ExternalMediaRequiredMixin, View):
                 'id': item.pk,
                 'name': item.original_filename,
                 'size': item.file_size,
+                'preview_status': item.preview_status,
                 'status_url': reverse('external_media_project_media_status', args=[project.public_id, item.pk]),
                 'delete_url': reverse('external_media_project_media_delete', args=[project.public_id, item.pk]),
             })
@@ -1326,6 +1336,7 @@ class ExternalMediaProjectDirectUploadView(ExternalMediaProjectUploadView):
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             payload = [{
                 'id': item.pk, 'name': item.original_filename, 'size': item.file_size,
+                'preview_status': item.preview_status,
                 'status_url': reverse('external_media_project_media_status', args=[project.public_id, item.pk]),
                 'delete_url': reverse('external_media_project_media_delete', args=[project.public_id, item.pk]),
             } for item in created]
@@ -1886,6 +1897,7 @@ class ExternalMediaProjectUploadCompleteView(ExternalMediaRequiredMixin, View):
             'id': item.pk,
             'name': item.original_filename,
             'size': item.file_size,
+            'preview_status': item.preview_status,
             'status_url': reverse('external_media_project_media_status', args=[project.public_id, item.pk]),
             'delete_url': reverse('external_media_project_media_delete', args=[project.public_id, item.pk]),
         })

@@ -211,6 +211,12 @@
                                 <span class="block text-xs text-gray-500 mt-1">Ative para criar a legenda no idioma principal.</span>
                             </span>
                         </label>
+                        <div>
+                            <label class="form-label" for="{{ form.upload_processing.id_for_label }}">{{ form.upload_processing.label }}</label>
+                            {{ form.upload_processing }}
+                            {% if form.upload_processing.errors %}<p class="text-xs text-red-600 mt-1">{{ form.upload_processing.errors.0 }}</p>{% endif %}
+                            <p class="text-xs text-gray-500 mt-1">Para vídeos principais e câmeras extras. Ao adiar, os arquivos são salvos no envio e preparados junto com o projeto, sem sugestões individuais de cortes.</p>
+                        </div>
                         <div id="language-mode-field" class="md:col-span-2">
                             <label class="form-label">{{ form.language_mode.label }}</label>
                             {{ form.language_mode }}

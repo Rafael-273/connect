@@ -880,6 +880,11 @@ class MediaTemplateVersion(BaseModel):
         PUBLISHED = 'PUBLISHED', 'Publicado'
         ARCHIVED = 'ARCHIVED', 'Arquivado'
 
+    class UploadProcessing(models.TextChoices):
+        FULL = 'FULL', 'Preparar prévia e sugerir cortes por IA'
+        PREVIEW_ONLY = 'PREVIEW_ONLY', 'Preparar prévia sem sugestões de IA'
+        ON_GENERATE = 'ON_GENERATE', 'Processar ao clicar em Gerar vídeo'
+
     template = models.ForeignKey(MediaTemplate, on_delete=models.CASCADE, related_name='versions')
     version = models.PositiveIntegerField(default=1)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
@@ -900,6 +905,9 @@ class MediaTemplateVersion(BaseModel):
     )
     output_languages = models.JSONField(default=default_output_languages)
     interactive_preview_enabled = models.BooleanField(default=True, verbose_name='Preview interativo')
+    upload_processing = models.CharField(
+        max_length=16, choices=UploadProcessing.choices, default=UploadProcessing.FULL,
+    )
     preview_proxy_profile = models.ForeignKey(
         ProxyProfile, on_delete=models.PROTECT, related_name='template_versions', blank=True, null=True,
     )
@@ -1294,6 +1302,7 @@ class ProjectBlockMedia(BaseModel):
         PENDING = 'PENDING', 'Preparando preview'
         READY = 'READY', 'Preview pronto'
         ERROR = 'ERROR', 'Falha no preview'
+        DEFERRED = 'DEFERRED', 'Prévia adiada'
 
     project = models.ForeignKey(ExternalMediaProject, on_delete=models.CASCADE, related_name='block_media')
     block = models.ForeignKey(MediaTemplateBlock, on_delete=models.PROTECT, related_name='project_media', null=True, blank=True)

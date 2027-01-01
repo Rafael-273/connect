@@ -16,6 +16,7 @@ from ..models.external_media import (
     ExternalMediaJob,
     ExternalMediaProject,
     ExternalMediaProjectExport,
+    MediaTemplateVersion,
     ProjectBlockMedia,
     ProjectBrollAsset,
     SubtitleReviewEvent,
@@ -58,13 +59,16 @@ def analyze_source_take(self, media_id):
 def enqueue_source_analysis(media_id):
     """Optional dispatch failures must never invalidate an upload preview."""
     from .render_workflow import enqueue_video_work
-    item = ProjectBlockMedia.objects.select_related('project').filter(pk=media_id).first()
+    item = ProjectBlockMedia.objects.select_related('project__template_version').filter(pk=media_id).first()
     if not item:
         return
-    enabled = (
-        item.project.editor_settings.subtitles_enabled if item.project.is_free
-        else (item.editor_only and item.project.editor_settings.subtitles_enabled) or (settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED and not item.editor_only)
-    )
+    if item.project.is_free or item.editor_only:
+        enabled = item.project.editor_settings.subtitles_enabled
+    else:
+        enabled = (
+            settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED
+            and item.project.template_version.upload_processing == MediaTemplateVersion.UploadProcessing.FULL
+        )
     if not enabled:
         ProjectBlockMedia.objects.filter(pk=media_id).update(take_analysis_status='unavailable')
         return
@@ -88,7 +92,10 @@ def recover_source_analysis():
     eligible = Q(project__template_version__isnull=True, project__configuration__automatic_captions=True)
     eligible |= Q(project__template_version__subtitles_enabled=True, editor_only=True)
     if settings.EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED:
-        eligible |= Q(project__status='DRAFT', project__template_version__isnull=False, editor_only=False)
+        eligible |= Q(
+            project__status='DRAFT', editor_only=False,
+            project__template_version__upload_processing=MediaTemplateVersion.UploadProcessing.FULL,
+        )
     cutoff = timezone.now() - timedelta(hours=2)
     # A worker may be killed while hashing, before it can associate a cache.
     for item_id in ProjectBlockMedia.objects.filter(

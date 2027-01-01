@@ -280,7 +280,7 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
     class Meta:
         model = MediaTemplateVersion
         fields = [
-            'preset', 'interactive_preview_enabled',
+            'preset', 'interactive_preview_enabled', 'upload_processing',
             'subtitles_enabled', 'subtitle_style', 'translated_subtitle_style',
             'original_language',
             'intro_video', 'intro_enabled', 'outro_video', 'outro_enabled',
@@ -293,6 +293,7 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
         labels = {
             'preset': 'Preset de renderização',
             'interactive_preview_enabled': 'Revisão interativa antes da renderização',
+            'upload_processing': 'Processamento ao enviar vídeos',
             'subtitles_enabled': 'Gerar legendas no vídeo',
             'subtitle_style': 'Estilo da legenda original',
             'translated_subtitle_style': 'Estilo da legenda traduzida',
@@ -433,6 +434,7 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
                 field.widget.attrs.update({'class': CHECKBOX_CLASS})
             else:
                 field.widget.attrs.update({'class': FIELD_CLASS})
+        self.fields['upload_processing'].required = False
         preset_qs = RenderPreset.objects.filter(is_active=True).order_by('name')
         list(preset_qs)
         subtitle_styles_qs = SubtitleStyle.objects.filter(is_active=True).order_by('name')
@@ -502,6 +504,9 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
         if not isinstance(value, dict):
             raise forms.ValidationError('Use um objeto JSON, por exemplo {"base_duck_db": 8}.')
         return value
+
+    def clean_upload_processing(self):
+        return self.cleaned_data['upload_processing'] or self.instance.upload_processing
 
     def clean_audio_mixing_profile(self):
         value = self.cleaned_data.get('audio_mixing_profile') or DEFAULT_DUCKING_PROFILE

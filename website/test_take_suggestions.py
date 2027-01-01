@@ -134,17 +134,32 @@ class SourceAnalysisIntegrationTests(ExternalMediaFixtureMixin, TestCase):
         self.response = json.dumps({'attempts': [attempt(0, 1)]})
         self.patches = [
             patch('website.external_media.services.VideoAssemblyService._duration_ms', return_value=5000),
+            patch('website.external_media.services.VideoAssemblyService._has_audio', return_value=True),
             patch('website.external_media.services.AudioExtractor.extract', return_value=[SimpleNamespace(path=Path('audio_0000.mp3'), offset_ms=0)]),
             patch('website.external_media.services.TranscriptionService.transcribe_detailed', return_value=self.words),
             patch('website.external_media.take_suggestions.get_ai_service'),
         ]
-        self.duration, self.extract, self.transcribe, self.ai = [p.start() for p in self.patches]
+        self.duration, self.has_audio, self.extract, self.transcribe, self.ai = [p.start() for p in self.patches]
         for p in self.patches:
             self.addCleanup(p.stop)
         self.ai.return_value.generate_text.return_value = self.response
 
     def make_media(self, block, content=b'same-source'):
         return ProjectBlockMedia.objects.create(project=self.project, block=block, original_filename='take.mp4', file=SimpleUploadedFile('take.mp4', content), file_size=len(content))
+
+    def test_video_without_audio_finishes_without_suggestions(self):
+        self.has_audio.return_value = False
+        analyze_source(self.item.pk)
+        self.item.refresh_from_db()
+        analysis = self.item.take_analysis
+        self.assertEqual(analysis.status, 'ready')
+        self.assertTrue(analysis.transcript_ready)
+        self.assertEqual(analysis.transcript, [])
+        self.assertEqual(analysis.suggestions, [])
+        self.assertEqual(self.item.trim_ranges, [])
+        self.extract.assert_not_called()
+        self.transcribe.assert_not_called()
+        self.ai.return_value.generate_text.assert_not_called()
 
     @override_settings(EXTERNAL_MEDIA_TAKE_SUGGESTIONS_ENABLED=False)
     def test_editor_take_in_template_transcribes_with_captions_enabled(self):
