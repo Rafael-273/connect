@@ -14,13 +14,17 @@ const assert = require('node:assert/strict');
                 domain: new URL(url).hostname, path: '/'}]);
             const page = await context.newPage();
             await page.goto(url);
-            await page.locator('#editor-versions-open').click();
+            const openVersions = async () => {
+                if (await page.locator('#editor-more-actions').count()) await page.locator('#editor-more-actions').click();
+                await page.locator('#editor-versions-open').click();
+            };
+            await openVersions();
             await page.getByRole('button', {name: 'Fechar versões'}).click();
             assert.equal(await page.locator('#editor-versions').evaluate(dialog => dialog.open), false);
             assert.equal(await page.locator('[data-media-loading-overlay]').isVisible(), false);
             const projectOverlay = page.locator('[data-project-submit-overlay]');
             if (await projectOverlay.count()) assert.equal(await projectOverlay.isVisible(), false);
-            await page.locator('#editor-versions-open').click();
+            await openVersions();
             assert.equal(await page.locator('#editor-versions').evaluate(dialog => dialog.open), true);
             await context.close();
         }

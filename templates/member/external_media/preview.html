@@ -22,14 +22,10 @@
     <button type="button" class="media-btn media-muted disabled:opacity-40" data-history="redo" {% if not session.redo_stack %}disabled{% endif %} title="Refazer"><i class="fas fa-rotate-right"></i><span class="sr-only">Refazer</span></button>
 </div>
 <div class="editor-version-actions">
-<button type="button" class="media-btn media-muted editor-header-menu__trigger" id="editor-versions-open" title="Versões · {{ project.edition_name }}" aria-label="Versões · {{ project.edition_name }}">
-    <i class="fas fa-code-branch" aria-hidden="true"></i>
-</button>
 <div class="editor-header-menu">
     <button type="button" class="media-btn media-muted editor-header-menu__trigger" id="editor-more-actions" aria-expanded="false" aria-controls="editor-more-menu" title="Mais ações"><i class="fas fa-ellipsis"></i><span class="sr-only">Mais ações</span></button>
     <div class="editor-header-menu__popover" id="editor-more-menu" role="menu" hidden>
-        <button type="button" class="editor-header-menu__item" data-open-audio-mixer role="menuitem"><i class="fas fa-sliders" aria-hidden="true"></i>Mixagem</button>
-        <button type="button" class="editor-header-menu__item" data-open-narration role="menuitem"><i class="fas fa-microphone-lines" aria-hidden="true"></i>Narração com IA</button>
+        <button type="button" class="editor-header-menu__item" id="editor-versions-open" role="menuitem" title="Versões · {{ project.edition_name }}"><i class="fas fa-code-branch" aria-hidden="true"></i>Versões</button>
         {% if not project.is_free %}<button type="button" class="editor-header-menu__item" id="btn-reprocess" role="menuitem"><i class="fas fa-rotate"></i>Reprocessar</button>{% endif %}
         <a class="editor-header-menu__item" href="{% url 'external_media_project_subtitle_reviews' project.public_id %}" role="menuitem"><i class="fas fa-paper-plane"></i>Revisar legendas</a>
     </div>
@@ -600,8 +596,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         opacity:var(--caption-glow-opacity);
     }
 </style>
-<link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20261215-centered-playhead">
-<link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=1">
+<link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20270101-speed-position">
+<link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=2">
 <script src="{% static 'external_media_timeline_presentation.js' %}?v=1"></script>
 <link rel="stylesheet" href="{% static 'external_media_editor_theme.css' %}?v=20261118-4">
 {% endblock %}
@@ -613,7 +609,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 {% include 'member/external_media/partials/version_dialog.html' %}
 
 <script src="{% static 'external_media_multicam.js' %}"></script>
-<script src="{% static 'external_media_editor_mobile.js' %}?v=20261215-centered-playhead"></script>
+<script src="{% static 'external_media_editor_mobile.js' %}?v=20270101-caption-hold"></script>
 <script src="{% static 'external_media_transitions.js' %}"></script>
 <link rel="stylesheet" href="{% static 'external_media_text_graphics.css' %}?v=7">
 <script src="{% static 'external_media_text_graphics.js' %}?v=6"></script>
@@ -676,6 +672,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     <p class="editor-mobile-help" id="mobile-gesture-help">Arraste os takes para mover · arraste o espaço vazio para navegar · pinça para zoom</p>
     <div class="editor-timeline" aria-label="Linha do tempo da edição"><div class="editor-timeline__bar" id="mobile-timeline-tools"><strong class="text-xs uppercase tracking-wider text-gray-500">Timeline</strong><div class="flex items-center gap-2"><button type="button" class="editor-tool is-active" data-tool="select" title="Ferramenta de seleção (V)" aria-label="Ferramenta de seleção"><i class="fas fa-arrow-pointer"></i><span class="sr-only">Seleção</span></button><button type="button" class="editor-tool" data-tool="blade" title="Lâmina: clique em vídeo, música, legenda ou elemento para dividir (B)" aria-label="Ferramenta lâmina"><i class="fas fa-scissors"></i><span class="sr-only">Lâmina</span></button><button type="button" class="editor-tool" id="add-timeline-media" data-open-media title="Adicionar mídia" aria-label="Adicionar mídia"><i class="fas fa-folder-plus" aria-hidden="true"></i><span class="sr-only">Adicionar mídia</span></button><button type="button" class="editor-tool" id="add-timeline-element" title="Adicionar elemento visual" aria-label="Adicionar elemento visual"><i class="fas fa-photo-film"></i><span class="sr-only">Adicionar elemento</span></button><button type="button" class="editor-tool" id="add-timeline-camera" title="Adicionar take de câmera extra no cursor" aria-label="Adicionar câmera extra" hidden><i class="fas fa-camera"></i></button><button type="button" class="editor-tool" id="add-timeline-text" title="Adicionar texto" aria-label="Adicionar texto"><i class="fas fa-font"></i><span class="sr-only">Adicionar texto</span></button><button type="button" class="editor-tool" id="add-timeline-music" title="Adicionar música à timeline" aria-label="Adicionar música à timeline"><i class="fas fa-music"></i><span class="sr-only">Adicionar música</span></button><button type="button" class="editor-tool" id="add-timeline-narration" data-open-narration title="Narração com IA" aria-label="Narração com IA"><i class="fas fa-microphone-lines" aria-hidden="true"></i></button><span class="editor-timeline__tool-divider" aria-hidden="true"></span><button type="button" class="editor-tool" data-timeline-zoom="out" title="Diminuir zoom da timeline" aria-label="Diminuir zoom da timeline"><i class="fas fa-minus"></i></button><output class="editor-timeline__zoom-value" id="timeline-zoom-value" aria-live="polite">100%</output><button type="button" class="editor-tool" data-timeline-zoom="in" title="Aumentar zoom da timeline" aria-label="Aumentar zoom da timeline"><i class="fas fa-plus"></i><span class="sr-only">Aumentar zoom</span></button><button type="button" class="editor-tool is-active" id="timeline-snap" aria-pressed="true" title="Encaixe magnético (S); Alt suspende durante o arraste" aria-label="Encaixe magnético"><i class="fas fa-magnet"></i></button><button type="button" class="editor-tool" id="timeline-precision" title="Ajustar início e fim por quadro (T)" aria-label="Ajustar tempos por quadro"><i class="fas fa-stopwatch"></i></button><button type="button" class="editor-tool" id="timeline-shortcuts" title="Ajuda e atalhos (?)" aria-label="Ajuda e atalhos"><i class="fas fa-circle-question" aria-hidden="true"></i></button><button type="button" id="source-av-link" class="editor-tool" hidden><i class="fas fa-link" aria-hidden="true"></i><span class="sr-only"></span></button><button type="button" id="delete-segment" disabled class="text-xs font-bold rounded bg-red-600 px-2 py-1 text-white disabled:opacity-40" title="Remover trecho selecionado (Del)" aria-label="Remover trecho selecionado"><i class="fas fa-trash"></i><span class="sr-only">Remover</span></button></div></div><div class="editor-timeline__scroller" id="editor-scroller" title="Use a roda do mouse para ampliar ou reduzir a timeline"><div class="editor-timeline__canvas" id="editor-canvas"><div class="editor-ruler"><span></span><div class="editor-ruler__scale"><span>00:00</span><span id="timeline-middle">00:00</span><span id="timeline-end">00:00</span></div></div><div id="editor-tracks"></div></div></div></div>
     <nav class="editor-mobile-actions" aria-label="Ferramentas da edição" aria-describedby="mobile-gesture-help">
+        <div class="editor-mobile-actions__side" data-mobile-actions-left>
         {% if person_segmentation_enabled %}<button type="button" data-mobile-adjustment="cutout" hidden><i class="fas fa-user" aria-hidden="true"></i><span>Recorte Inteligente</span></button>{% endif %}
             <button type="button" data-mobile-adjustment="framing" hidden><i class="fas fa-crop-simple" aria-hidden="true"></i><span>Enquadrar</span></button>
         <button type="button" data-mobile-adjustment="color" hidden><i class="fas fa-palette" aria-hidden="true"></i><span>Cor</span></button>
@@ -687,11 +684,14 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         <button type="button" data-mobile-adjustment="transitions" hidden><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i><span>Transições</span></button>
         <button type="button" data-mobile-adjustment="caption-design" hidden><i class="fas fa-sliders" aria-hidden="true"></i><span>Estilo</span></button>
         <button type="button" data-mobile-adjustment="captions" hidden><i class="fas fa-closed-captioning" aria-hidden="true"></i><span>Legendas</span></button>
+        </div>
+        <button type="button" id="mobile-split"><i class="fas fa-scissors" aria-hidden="true"></i><span>Cortar</span></button>
+        <div class="editor-mobile-actions__side" data-mobile-actions-right>
         <button type="button" data-caption-edit="mobile" aria-label="Editar legenda" hidden><i class="fas fa-pen" aria-hidden="true"></i><span>Editar</span></button>
         <button type="button" id="mobile-properties" disabled><i class="fas fa-sliders" aria-hidden="true"></i><span>Ajustes</span></button>
-        <button type="button" id="mobile-split"><i class="fas fa-scissors" aria-hidden="true"></i><span>Cortar</span></button>
         <button type="button" id="mobile-add" aria-haspopup="dialog"><i class="fas fa-plus" aria-hidden="true"></i><span>Adicionar</span></button>
         <button type="button" id="mobile-tools" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobile-tools-modal"><i class="fas fa-ellipsis" aria-hidden="true"></i><span>Mais</span></button>
+        </div>
     </nav>
 </div>
 
@@ -1198,7 +1198,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
     let avSelection=new Set(), pickingAVPartner=false;
     const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1] || '';
-    let activeClip = null, globalMs = {{ session.position_ms|default:0 }}, loading = false, saveTimer, timelineZoom = 1, editTool = 'select', bladePoints = [...(timeline.video_splits_ms||[])], selectedSegment = null, editingSubtitleCue = null, inspectorSelection = null, activePreviewRevision = {{ revision.revision }};
+    let activeClip = null, globalMs = {{ session.position_ms|default:0 }}, loading = false, saveTimer, timelineZoom = isMobileEditor() ? 2 : 1, editTool = 'select', bladePoints = [...(timeline.video_splits_ms||[])], selectedSegment = null, editingSubtitleCue = null, inspectorSelection = null, activePreviewRevision = {{ revision.revision }};
     let selectedMusicIds = new Set();
     let selectedBrollIds = new Set(), selectedCaptionIds = new Set(), activeAdjustmentTab = '', activeTranscriptCueId = null;
     const captionClipboardKey='connect-caption-clipboard-{{ project.public_id }}';
@@ -1310,6 +1310,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         versionsDialog.showModal();
         refreshVersionReframe();
     };
+    versionsDialog.addEventListener('close',()=>moreActionsButton.focus({preventScroll:true}));
     const adaptationFields=document.getElementById('editor-version-adaptation');
     const customSizeFields=document.getElementById('editor-version-size');
     const versionDescriptions={
@@ -3227,9 +3228,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             let nextStart=originalStart,nextEnd=originalEnd,nextLayer=Number(item.layer||0),nextDepth=timeline.person_depth?.[`${kind}:${item.id}`]||'front',moved=false;
             const originalDepth=nextDepth;
             editorPersistence.beginGesture();clip.setPointerCapture?.(event.pointerId);
-            clip.classList.add('is-timeline-dragging');
+            const waitForCaptionHold=kind==='caption'&&event.pointerType==='touch'&&isMobileEditor();
+            let captionHoldReady=!waitForCaptionHold;
+            const captionHoldTimer=waitForCaptionHold?setTimeout(()=>{
+                captionHoldReady=true;
+                clip.dataset.mobileDragReady='true';
+                clip.classList.add('is-timeline-dragging');
+            },600):null;
+            if(!waitForCaptionHold)clip.classList.add('is-timeline-dragging');
             const touchStart={x:event.clientX,y:event.clientY};
             const move=frameLatest(pointerEvent=>{
+                if(!captionHoldReady)return;
                 if(pointerEvent.pointerType==='touch'&&!moved&&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;
                 const delta=timelinePoint(pointerEvent,lane,duration,laneRect)-pointerStart;
                 if(resizeMode==='start')nextStart=Math.max(0,Math.min(originalEnd-minimumCutMs(),snapToFrame(originalStart+delta)));
@@ -3263,6 +3272,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 clip.style.width=`${Math.max(.02,(nextEnd-nextStart)/duration*100)}%`;
             });
             const finish=pointerEvent=>{move.flush();
+                clearTimeout(captionHoldTimer);
+                delete clip.dataset.mobileDragReady;
                 clip.removeEventListener('pointermove',move);clip.removeEventListener('pointerup',finish);clip.removeEventListener('pointercancel',finish);
                 if(clip.hasPointerCapture?.(pointerEvent.pointerId))clip.releasePointerCapture(pointerEvent.pointerId);
                 clip.classList.remove('is-timeline-dragging');magnetic.finish();editorPersistence.endGesture();
@@ -4019,6 +4030,11 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         if(kind==='video'&&segment&&(globalMs<segment.start||globalMs>=segment.end))seek(segment.start,isPreviewPlaying());
         if(kind==='caption'&&!options.keepPanel){
             const cue=selectedCaption();
+            if(isMobileEditor()){
+                setReviewPanel(false);
+                renderList();renderDirectTransformControl();updateEditControls();
+                return;
+            }
             if(cue&&(globalMs<cue.start_ms||globalMs>=cue.end_ms))seek(cue.start_ms,false);
             openDirectAdjustment('caption-design');
             renderDirectTransformControl();
@@ -5093,12 +5109,17 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const categories=new Set([...list.querySelectorAll('.preview-decision[data-adjustment-category]')].map(card=>card.dataset.adjustmentCategory));
         if(kind==='overlay'&&['TEXT','TEXT_GROUP'].includes(graphicEditor.model(inspectorSelection.id)?.type)){for(const category of categories)if(!['text','transitions'].includes(category))categories.delete(category)}
         if(list.querySelector('.broll-inspector'))categories.add('framing');
+        const mobileCategories={
+            caption:['caption-design','captions'], video:['framing','color','cuts','audio','audio-effects','cutout'],
+            audio:['audio','audio-effects'], music:['audio','audio-effects'], narration:['audio','audio-effects'],
+            broll:['framing','elements','transitions'], overlay:['text','elements','transitions'], 'person-mask':['cutout'],
+        };
         const direct=new Set(['text','framing','color','cuts','audio','audio-effects','captions','caption-design','transitions']);
         if(kind==='broll')direct.add('elements');
         bar.classList.toggle('has-item-context',hasContext);
         bar.querySelectorAll('[data-mobile-adjustment]').forEach(button=>{
             const category=button.dataset.mobileAdjustment;
-            button.hidden=!hasContext||!categories.has(category)||(category==='elements'&&kind!=='broll');
+            button.hidden=!hasContext||!categories.has(category)||!(mobileCategories[kind]||[]).includes(category);
             button.classList.toggle('is-active',!button.hidden&&reviewPanel.classList.contains('is-open')&&activeAdjustmentTab===category);
         });
         const tools=document.querySelector('.editor-preview-tools');
@@ -5120,7 +5141,9 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         document.querySelectorAll('[data-caption-edit]').forEach(button=>button.hidden=kind!=='caption'||selectedCaptionIds.size!==1);
         tools.querySelector('.editor-preview-tools__divider').hidden=true;
         const properties=document.getElementById('mobile-properties');
-        properties.hidden=hasContext&&![...categories].some(category=>!direct.has(category));
+        properties.hidden=!hasContext||![...categories].some(category=>!direct.has(category));
+        document.getElementById('mobile-add').hidden=hasContext;
+        document.getElementById('mobile-tools').hidden=hasContext;
     }
     function updateEditControls(){
         const properties=document.getElementById('mobile-properties');if(properties)properties.disabled=!inspectorSelection;
@@ -5130,6 +5153,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         updateAVControls();
         const remove=document.getElementById('delete-segment'),item=selectedTimelineItemForDeletion();
         remove.disabled=!selectedSegment&&!item;
+        remove.hidden=isMobileEditor()&&!inspectorSelection;
         remove.title=selectedSegment
             ? `Remover trecho selecionado (${fmt(selectedSegment.start)} — ${fmt(selectedSegment.end)})`
             : item?.kind==='audio'?'Remover áudio selecionado':item?.kind==='person-mask'?'Remover recorte selecionado':item?.kind==='music'?'Remover trecho de música selecionado':item?.kind==='narration'?'Remover narração selecionada':item?.kind==='caption'?'Remover legenda selecionada':item?.kind==='broll'?'Remover elemento selecionado':item?.kind==='overlay'?'Remover texto selecionado':'Selecione um trecho, legenda, elemento ou texto para remover';
@@ -5551,6 +5575,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     document.addEventListener('pointerdown',event=>{if(!captionContextMenu.hidden&&!captionContextMenu.contains(event.target))closeCaptionContext()},true);
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!captionContextMenu.hidden){event.preventDefault();event.stopImmediatePropagation();closeCaptionContext(true)}},true);
     editorScroller.addEventListener('scroll',()=>closeCaptionContext(),{passive:true});
+    let lastMobileCaptionTap=null;
+    editorScroller.addEventListener('scroll',()=>{lastMobileCaptionTap=null},{passive:true});
     ConnectEditorMobile.bind({scroller:editorScroller,isMobile:isMobileEditor,isEditing:()=>editTool==='blade',getZoom:()=>timelineZoom,
         setZoom:value=>{
             timelineZoom=value;updateTimelineZoomControls();
@@ -5599,6 +5625,18 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 return;
             }
             const clip=target.closest('[data-clip-key]');
+            const item=clip?._timeline;
+            if(editTool!=='blade'&&item?.kind==='caption'){
+                const now=performance.now(),id=String(item.item.id);
+                if(lastMobileCaptionTap?.id===id&&now-lastMobileCaptionTap.time<=400
+                    &&Math.hypot(event.clientX-lastMobileCaptionTap.x,event.clientY-lastMobileCaptionTap.y)<=32){
+                    lastMobileCaptionTap=null;
+                    const cue=(timeline.captions||[]).find(value=>String(value.id)===id);
+                    if(cue)openSubtitleEditor(cue);
+                    return;
+                }
+                lastMobileCaptionTap={id,time:now,x:event.clientX,y:event.clientY};
+            }else lastMobileCaptionTap=null;
             const targetNode=clip||(editTool==='blade'?target.closest('.editor-track--video .editor-track__lane'):null);
             if(clip)delete clip.dataset.timelineDrag;
             targetNode?.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:event.clientX,clientY:event.clientY}));
@@ -6172,12 +6210,12 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     const placeMobileControls=()=>{
         mobileControls.forEach(({button,anchor,section})=>{
             if(!isMobileEditor()){anchor.after(button);return}
-            if(section==='bar')document.getElementById('mobile-split').before(button);
+            if(section==='bar')document.querySelector('[data-mobile-actions-right]').append(button);
             else mobileToolsModal.querySelector(`[data-mobile-section="${section}"]`).append(button);
         });
         if(!isMobileEditor())placeTimelineActions();
     };
-    mobileEditorQuery.addEventListener('change',()=>{placeTimelineActions();placeMobileControls()});
+    mobileEditorQuery.addEventListener('change',()=>{placeTimelineActions();placeMobileControls();updateEditControls()});
     // Keep the mobile sheet and desktop toolbar in sync at the breakpoint.
     wideTimelineActions.addEventListener('change',placeMobileControls);
     placeMobileControls();

@@ -46,6 +46,12 @@
     #editor-scroller.is-timeline-compact .editor-music-waveform__label,
     #editor-scroller .editor-music-transition .editor-clip__text { display: none; }
 }
+@media (max-width: 760px) {
+    #editor-scroller .editor-track--caption .editor-track__clip { padding-inline: .2rem; }
+    @container (min-width: 25px) {
+        #editor-scroller .editor-track--caption .editor-clip__text { display: block; }
+    }
+}
 @container (min-width: 67px) and (max-width: 125px) {
     #editor-scroller .editor-track--caption .editor-clip__text { color: #b9c9da; font-weight: 600; }
 }

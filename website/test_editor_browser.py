@@ -151,6 +151,33 @@ class EditorBrowserTests(EditorFixture, StaticLiveServerTestCase):
     def test_mobile_touch_editing_and_responsive_workspace(self):
         self.browser_check('editor_mobile.browser.cjs')
 
+    def test_mobile_caption_timeline_default_zoom(self):
+        self.browser_check('editor_mobile_caption_zoom.browser.cjs')
+
+    def test_mobile_playback_speed_beside_time(self):
+        self.browser_check('editor_mobile_playback_speed.browser.cjs')
+
+    def test_mobile_caption_drag_requires_hold(self):
+        self.browser_check('editor_mobile_caption_hold.browser.cjs')
+
+    def test_mobile_context_actions_keep_cut_centered(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from website.models.external_media import BackgroundMusicTrack, ProjectBrollAsset
+
+        asset = ProjectBrollAsset.objects.create(
+            project=self.project, file='fixture-broll.png', media_type=ProjectBrollAsset.MediaType.IMAGE,
+            original_filename='fixture-broll.png',
+        )
+        TimelineRevisionService.add_broll(self.project, self.member, asset, 1000)
+        TimelineRevisionService.mutate_overlay(self.project, self.member, 'text-test', {
+            'type': 'TEXT', 'start_ms': 1000, 'end_ms': 4000, 'content': {'text': 'Aviso'},
+        }, create=True)
+        music = BackgroundMusicTrack.objects.create(name='Música', audio_file=SimpleUploadedFile('music.wav', b'music'))
+        TimelineRevisionService.update_music_tracks(self.project, self.member, [{
+            'track_id': music.pk, 'start_ms': 0, 'end_ms': 4000,
+        }])
+        self.browser_check('editor_mobile_context_actions.browser.cjs')
+
     def test_visual_transition_toolbar_saves_on_mobile_and_desktop(self):
         from website.models.external_media import ProjectBrollAsset
 

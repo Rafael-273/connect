@@ -32,8 +32,10 @@
     #preview-previous{grid-area:previous}#preview-next{grid-area:next}
     .preview-shell>.editor-timeline__transport .preview-play{grid-area:play;position:relative;background:transparent;border-radius:50%;isolation:isolate;font-size:12px}
     .preview-shell>.editor-timeline__transport .preview-play:before{content:'';position:absolute;inset:6px;border-radius:50%;background:#c90905;z-index:-1}
-    #preview-time{grid-area:time;display:flex;flex-direction:column;gap:2px;min-width:0;font-size:9px!important;white-space:nowrap;text-align:left;line-height:11px;letter-spacing:.01em}
-    #preview-current-time{color:#edf2f7}#preview-total-time{color:#8f9fb2;font-weight:500}
+    #preview-time{grid-area:time;display:grid;grid-template-columns:max-content minmax(0,27px);grid-template-rows:11px 11px;align-content:center;align-items:center;column-gap:1px;row-gap:2px;min-width:0;font-size:9px!important;white-space:nowrap;text-align:left;line-height:11px;letter-spacing:.01em}
+    #preview-current-time{grid-column:1;grid-row:1;color:#edf2f7}#preview-total-time{grid-column:1;grid-row:2;color:#8f9fb2;font-weight:500}
+    #preview-time .preview-speed-control{grid-column:2;grid-row:1 / 3;width:27px;height:44px;justify-self:start;font-size:.8rem}
+    #preview-time .preview-speed-control select{min-width:0;min-height:0;padding:0!important;box-sizing:border-box}
     #preview-time .preview-time-separator{display:none}
     .timeline-zoom-control{grid-area:zoom;position:static;justify-self:end;margin:0;gap:0;padding:0;border:0}.timeline-zoom-control button{width:44px;height:44px;font-size:12px}.timeline-zoom-control input{display:none}
     .timeline-zoom-control #timeline-zoom-decrease,.timeline-zoom-control #timeline-zoom-increase,.editor-header-history{display:none}
@@ -312,19 +314,18 @@
 }
 
 @media (max-width:760px) {
-    .editor-mobile-actions.has-item-context { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(50px,1fr); }
-    .editor-mobile-actions.has-item-context [data-mobile-adjustment="framing"] { order:2; }
-    .editor-mobile-actions.has-item-context [data-mobile-adjustment="color"] { order:3; }
-    .editor-mobile-actions.has-item-context [data-mobile-adjustment="audio"],
-    .editor-mobile-actions.has-item-context [data-mobile-adjustment="captions"] { order:2; }
-    .editor-mobile-actions.has-item-context [data-caption-edit="mobile"] { order:3; }
-    .editor-mobile-actions.has-item-context:has([data-caption-edit="mobile"]:not([hidden])) { grid-auto-columns:minmax(0,1fr); gap:0; padding-left:max(2px,env(safe-area-inset-left)); padding-right:max(2px,env(safe-area-inset-right)); }
-    .editor-mobile-actions.has-item-context:has([data-caption-edit="mobile"]:not([hidden]))::before { content:""; order:1; }
-    .editor-mobile-actions.has-item-context #mobile-split { order:4; }
-    .editor-mobile-actions.has-item-context #delete-segment { order:5; }
-    .editor-mobile-actions.has-item-context #mobile-properties { order:6; }
-    .editor-mobile-actions.has-item-context #mobile-add { order:7; }
-    .editor-mobile-actions.has-item-context #mobile-tools { order:8; }
+    .editor-mobile-actions,.editor-mobile-actions.has-item-context {
+        grid-template-columns:minmax(0,1fr) 64px minmax(0,1fr);
+        grid-auto-flow:row;gap:0;overflow:hidden;
+    }
+    .editor-mobile-actions__side {
+        display:flex;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;
+    }
+    .editor-mobile-actions__side::-webkit-scrollbar { display:none; }
+    .editor-mobile-actions__side > button { flex:0 0 50%; }
+    .editor-mobile-actions__side[data-mobile-actions-left]::before { content:''; margin-left:auto; }
+    .editor-mobile-actions__side[data-mobile-actions-right] { justify-content:flex-start; }
+    .editor-mobile-actions #mobile-split { width:64px; }
     .editor-mobile-actions.has-item-context button span { font-size:9px; }
     .editor-mobile-actions [data-mobile-adjustment].is-active { background:#2d1a1a; color:#fff; }
     .editor-mobile-actions [data-mobile-adjustment].is-active i { color:#ff625c; }

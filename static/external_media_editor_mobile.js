@@ -52,14 +52,15 @@
                 pan=null;blocked=true;intercept(event);scroller.setPointerCapture(event.pointerId);return;
             }
             const direct=event.target.closest('button:not([data-clip-key]),input');
-            const holdTarget=canHold?.(event.target);
+            const captionClip=event.target.closest('.editor-track--caption [data-clip-key]');
+            const holdTarget=captionClip ? null : canHold?.(event.target);
             if(direct)return;
             if(!isEditing()&&event.target.closest('[data-clip-key]')){
                 // Keep the existing clip handler available until the swipe
                 // commits to scrolling or the long press starts reordering.
                 event.preventDefault();
                 const initial={x:event.clientX,y:event.clientY,target:event.target};
-                pan={...initial,pointerId:event.pointerId,left:scroller.scrollLeft,top:scroller.scrollTop,moved:false,shared:true};
+                pan={...initial,pointerId:event.pointerId,left:scroller.scrollLeft,top:scroller.scrollTop,moved:false,shared:true,captionClip};
                 if(holdTarget)holdTimer=setTimeout(()=>{
                     if(!pan||pan.moved||pointers.size!==1)return;
                     takeOverClip(event.pointerId,initial.target);
@@ -83,12 +84,16 @@
             if(!pan&&!blocked)return;
             if(pan&&pan.pointerId!==event.pointerId){intercept(event);return}
             if(reorder){intercept(event);reorder.move(event.clientX,event.clientY);return}
+            if(pan?.captionClip?.dataset.mobileDragReady==='true'){
+                if(Math.hypot(event.clientX-pan.x,event.clientY-pan.y)>movementTolerance)pan.moved=true;
+                return;
+            }
             if(pan&&!pan.moved){
                 const dx=Math.abs(event.clientX-pan.x),dy=Math.abs(event.clientY-pan.y);
                 if(Math.hypot(dx,dy)>movementTolerance){
                     pan.moved=true;clearHold();
                     pan.axis=dy>=dx?'vertical':'horizontal';
-                    if(pan.shared&&pan.axis==='vertical'){
+                    if(pan.shared&&(pan.axis==='vertical'||pan.captionClip)){
                         takeOverClip(event.pointerId,pan.target);
                         pan.shared=false;
                     }
@@ -116,7 +121,12 @@
                 }else if(pan&&!pan.moved&&event.type==='pointerup')onTap(pan.target,event);
             }
             if(pan?.shared&&!pan.moved&&!reorder&&!blocked&&event.type==='pointerup'){
-                const target=pan.target;queueMicrotask(()=>onTap(target,event));
+                const target=pan.target;
+                if(pan.captionClip?.dataset.mobileDragReady==='true'){
+                    onHold(pan.captionClip,pointers.get(event.pointerId))?.finish(true);
+                }else{
+                    queueMicrotask(()=>onTap(target,event));
+                }
             }
             pointers.delete(event.pointerId);pan=null;pinch=null;blocked=pointers.size>0;
             if(scroller.hasPointerCapture(event.pointerId))scroller.releasePointerCapture(event.pointerId);
