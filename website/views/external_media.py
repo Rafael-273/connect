@@ -103,7 +103,7 @@ from ..external_media.preview import (
 )
 from ..external_media.overlays import OverlayAssetRenderer, OverlayTimelineService
 from ..external_media.broll import (
-    BrollTimelineService, copy_template_brolls, import_missing_template_brolls, template_broll_updates,
+    BrollTimelineService, copy_template_brolls, import_missing_template_brolls,
 )
 from ..external_media.render_workflow import (
     RenderWorkflowError, enqueue_project as enqueue_render_project, enqueue_video_work, reconcile_project_render,
@@ -595,7 +595,7 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
             prefetch_related_objects(
                 [project],
                 'template_version__blocks', 'template_version__plugins',
-                'block_media', 'broll_assets', 'custom_blocks', 'pipeline_steps', 'render_job__assets',
+                'block_media', 'custom_blocks', 'pipeline_steps', 'render_job__assets',
                 'processing_history__assets', 'subtitle_review_sessions',
             )
         return project
@@ -631,6 +631,12 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
             ))
         if project.is_free and project.status == project.Status.AWAITING_REVIEW:
             return redirect('external_media_project_preview', public_id=public_id)
+        if project.template_version_id and project.status == project.Status.DRAFT:
+            try:
+                import_missing_template_brolls(project, draft_only=True)
+            except (OSError, BotoCoreError, ClientError):
+                logger.warning('template_broll_sync_failed project=%s', project.public_id, exc_info=True)
+                messages.warning(request, 'Alguns B-rolls do modelo não puderam ser carregados. Atualize a página para tentar novamente.')
         # Storage checks can require network requests; reuse their result only
         # within this page load, including upload validation below.
         file_existence = {}
@@ -694,10 +700,6 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
                 continue
             key = ('custom', asset.custom_block_id) if asset.custom_block_id else ('template', asset.block_id)
             broll_by_block.setdefault(key, []).append(asset)
-        pending_brolls = (
-            {block.pk: len(missing) for block, missing, _ in template_broll_updates(project)}
-            if project.status == project.Status.DRAFT else {}
-        )
         blocks = [
             {
                 'definition': block,
@@ -708,7 +710,6 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
                 'is_custom': False,
                 'overlays': overlays_by_block.get(block.pk, []),
                 'brolls': broll_by_block.get(('template', block.pk), []),
-                'pending_brolls': pending_brolls.get(block.pk, 0),
             }
             for block in project.editor_settings.blocks.all()
         ]

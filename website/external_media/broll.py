@@ -52,11 +52,9 @@ def copy_template_brolls(project, block, *, sources=None, position=0):
         yield asset
 
 
-def _legacy_copy_matches(asset, source, *, verify):
+def _legacy_copy_matches(asset, source):
     if asset.original_filename != source.original_filename:
         return False
-    if not verify:
-        return asset.description == source.description
     # Older project assets lack provenance. Compare the files once before
     # claiming them so another upload with the same name cannot hide a new row.
     try:
@@ -70,7 +68,7 @@ def _legacy_copy_matches(asset, source, *, verify):
         return bool(asset.deleted and asset.description == source.description)
 
 
-def template_broll_updates(project, *, block_id=None, reconcile=False):
+def _template_broll_updates(project, *, block_id=None):
     """Find missing source files for the project's existing block IDs."""
     version = project.template_version
     if not version:
@@ -101,15 +99,14 @@ def template_broll_updates(project, *, block_id=None, reconcile=False):
         for name, source in sources.items():
             if name in known:
                 continue
-            match = next((asset for asset in legacy if _legacy_copy_matches(asset, source, verify=reconcile)), None)
+            match = next((asset for asset in legacy if _legacy_copy_matches(asset, source)), None)
             if match is None:
                 missing.append(source)
                 continue
             legacy.remove(match)
-            if reconcile:
-                match.defaults = {**(match.defaults or {}), TEMPLATE_BROLL_SOURCE: name}
-                # Also register matches for soft-deleted assets without reviving them.
-                ProjectBrollAsset.all_objects.filter(pk=match.pk).update(defaults=match.defaults)
+            match.defaults = {**(match.defaults or {}), TEMPLATE_BROLL_SOURCE: name}
+            # Also register matches for soft-deleted assets without reviving them.
+            ProjectBrollAsset.all_objects.filter(pk=match.pk).update(defaults=match.defaults)
         if missing:
             updates.append((block, missing, max((asset.position for asset in assets), default=0)))
     return updates
@@ -132,12 +129,12 @@ def enqueue_broll_preview(asset):
 
 
 @transaction.atomic
-def import_missing_template_brolls(project, *, block_id=None):
+def import_missing_template_brolls(project, *, block_id=None, draft_only=False):
     locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
-    if block_id is not None and locked.status != ExternalMediaProject.Status.DRAFT:
+    if (draft_only or block_id is not None) and locked.status != ExternalMediaProject.Status.DRAFT:
         return 0
     count = 0
-    for block, missing, position in template_broll_updates(locked, block_id=block_id, reconcile=True):
+    for block, missing, position in _template_broll_updates(locked, block_id=block_id):
         for asset in copy_template_brolls(locked, block, sources=missing, position=position):
             count += 1
             if asset.media_type == ProjectBrollAsset.MediaType.VIDEO:
@@ -224,15 +221,31 @@ class BrollTimelineService:
     def _fill_block_defaults(cls, project, assets, config, generated, existing):
         ranges = cls._configured_block_ranges(project)
         groups = {}
+        template_ids = set()
         for asset in assets:
             key = cls._asset_block_key(asset)
-            if not (asset.description or '').strip() and key != 'project-main' and key in ranges:
+            asset_id = str(asset.public_id)
+            if (asset.defaults or {}).get(TEMPLATE_BROLL_SOURCE):
+                template_ids.add(asset_id)
+            if key != 'project-main' and key in ranges and (asset_id in template_ids or not (asset.description or '').strip()):
                 groups.setdefault(key, []).append(asset)
         result = list(generated)
         selected = {item['asset_id'] for item in generated}
         for key, block_assets in groups.items():
             unplaced = [asset for asset in block_assets if str(asset.public_id) not in selected]
-            result.extend(cls._place_block_assets(unplaced, ranges[key], config, existing + result))
+            defaults = cls._place_block_assets(unplaced, ranges[key], config, existing + result)
+            required = [asset for asset in block_assets if str(asset.public_id) in template_ids]
+            placed_templates = sum(item['asset_id'] in template_ids and item['block_key'] == key for item in result + defaults)
+            if placed_templates < len(required):
+                # Rebalance automatic template placements if their semantic slots leave
+                # no room for a sibling. Existing editorial placements remain occupied.
+                other = [item for item in result if item['asset_id'] not in template_ids or item['block_key'] != key]
+                compact = cls._place_block_assets(required, ranges[key], config, existing + other)
+                if len(compact) > placed_templates:
+                    optional = [asset for asset in unplaced if str(asset.public_id) not in template_ids]
+                    result = other + compact
+                    defaults = cls._place_block_assets(optional, ranges[key], config, existing + result)
+            result.extend(defaults)
         return result
 
     @classmethod

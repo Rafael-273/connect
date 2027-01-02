@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 
 from website.ai import AIServiceError, TranscriptionSegment
-from website.external_media.broll import BrollTimelineService
+from website.external_media.broll import BrollTimelineService, TEMPLATE_BROLL_SOURCE
 from website.external_media.take_suggestions import cached_project_transcript
 
 
@@ -89,6 +89,21 @@ class BrollPlacementTests(SimpleTestCase):
             project, self.assets, BrollTimelineService.DEFAULTS, [chosen], [],
         )
         self.assertEqual(result, [chosen])
+
+    def test_template_siblings_share_space_when_the_semantic_match_fills_the_block(self):
+        project = SimpleNamespace(configuration={'block_ranges': [
+            {'block_key': 'convite', 'start_ms': 0, 'end_ms': 6000},
+        ]})
+        for row in self.assets:
+            row.defaults[TEMPLATE_BROLL_SOURCE] = f'template/{row.public_id}'
+        occupied = [{'asset_id': 'manual', 'start_ms': 0, 'end_ms': 1000, 'source': 'USER'}]
+        chosen = BrollTimelineService._decision(self.assets[0], 1000, 6000, 'FULLSCREEN', .9, BrollTimelineService.DEFAULTS)
+        result = BrollTimelineService._fill_block_defaults(
+            project, self.assets, BrollTimelineService.DEFAULTS, [chosen], occupied,
+        )
+        self.assertEqual([(item['asset_id'], item['start_ms'], item['end_ms']) for item in result], [
+            ('a', 1000, 3500), ('b', 3500, 6000),
+        ])
 
     def test_layered_matches_preserve_configured_trim_and_respect_block_end(self):
         first, second = self.assets

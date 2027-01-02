@@ -64,7 +64,7 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         self.assertEqual(list(self.block.default_brolls.values_list('description', flat=True)), ['Pessoas reunidas'])
         self.assertEqual(list(project.broll_assets.values_list('description', flat=True)), ['Pessoas adorando', 'Congregação'])
 
-    def test_existing_project_imports_template_brolls_once(self):
+    def test_opening_existing_project_imports_template_brolls_once(self):
         project = ExternalMediaProject.objects.create(
             name='Projeto anterior', template_version=self.version, created_by=self.member,
             status=ExternalMediaProject.Status.DRAFT,
@@ -75,17 +75,17 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         )
         MinistryMembership.objects.create(member=self.member, ministry=self.ministry)
         self.client.force_login(self.user)
-        detail = self.client.get(reverse('external_media_project_detail', args=[project.public_id]))
-        self.assertContains(detail, 'Adicionar B-rolls do modelo')
-        url = reverse('external_media_project_broll_upload', args=[project.public_id, self.block.pk])
-        self.client.post(url, {'import_template_brolls': '1'})
+        url = reverse('external_media_project_detail', args=[project.public_id])
+        detail = self.client.get(url)
+        self.assertContains(detail, 'foto.jpeg')
+        self.assertNotContains(detail, 'Adicionar B-rolls do modelo')
         asset = project.broll_assets.get()
         self.assertEqual(asset.description, 'Área para crianças')
         self.assertEqual(asset.media_type, 'IMAGE')
-        self.client.post(url, {'import_template_brolls': '1'})
+        self.client.get(url)
         self.assertEqual(project.broll_assets.count(), 1)
 
-    def test_existing_block_shows_missing_template_brolls_alongside_manual_uploads(self):
+    def test_opening_block_adds_late_template_brolls_alongside_manual_uploads(self):
         project = ExternalMediaProject.objects.create(name='Projeto em andamento', template_version=self.version, created_by=self.member)
         manual = ProjectBrollAsset.objects.create(
             project=project, block=self.block, media_type='IMAGE', original_filename='manual.png',
@@ -97,18 +97,26 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         MinistryMembership.objects.create(member=self.member, ministry=self.ministry)
         self.client.force_login(self.user)
         detail = reverse('external_media_project_detail', args=[project.public_id])
-        url = reverse('external_media_project_broll_upload', args=[project.public_id, self.block.pk])
-
         response = self.client.get(detail)
-        self.assertContains(response, '1 B-roll do modelo aguardando importação.')
+        self.assertContains(response, 'tardio.png')
         self.assertContains(response, 'manual.png')
-        self.assertEqual(project.broll_assets.count(), 1)
-        self.assertRedirects(self.client.post(url, {'import_template_brolls': '1'}), detail)
-        self.assertRedirects(self.client.post(url, {'import_template_brolls': '1'}), detail)
+        self.assertNotContains(response, 'aguardando importação')
+        self.client.get(detail)
         self.assertEqual(list(project.broll_assets.values_list('original_filename', 'position')), [
             (manual.original_filename, 7), ('tardio.png', 8),
         ])
         self.assertNotContains(self.client.get(detail), 'Adicionar B-rolls do modelo')
+
+    def test_unavailable_storage_does_not_block_opening_the_project(self):
+        project = ExternalMediaProject.objects.create(
+            name='Projeto em edição', template_version=self.version, created_by=self.member,
+        )
+        MinistryMembership.objects.create(member=self.member, ministry=self.ministry)
+        self.client.force_login(self.user)
+        with patch('website.views.external_media.import_missing_template_brolls', side_effect=OSError), \
+             self.assertLogs('website.views.external_media', level='WARNING'):
+            response = self.client.get(reverse('external_media_project_detail', args=[project.public_id]))
+        self.assertContains(response, 'Alguns B-rolls do modelo não puderam ser carregados.')
 
     def test_new_published_version_adds_media_to_the_old_block_without_changing_project_version(self):
         project = ExternalMediaProject.objects.create(name='Projeto anterior', template_version=self.version, created_by=self.member)
@@ -242,7 +250,7 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
             for item in project.current_timeline_revision.timeline['brolls']
         ], [('convite', 0, 2500), ('convite', 2500, 5000), ('final', 5000, 8000)])
 
-    def test_pipeline_freezes_matching_template_asset_and_omits_unmatched_one(self):
+    def test_pipeline_places_one_template_asset_semantically_and_one_by_default(self):
         self.version.interactive_preview_enabled = False
         self.version.subtitles_enabled = False
         self.version.save(update_fields=['interactive_preview_enabled', 'subtitles_enabled'])
@@ -288,5 +296,7 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         pipeline.render.assert_called_once_with(project.pk)
         project.refresh_from_db()
         self.assertEqual(project.broll_assets.count(), 2)
-        [placed] = project.current_timeline_revision.timeline['brolls']
-        self.assertEqual((placed['start_ms'], placed['end_ms'], placed['source']), (10000, 13000, 'AI'))
+        self.assertEqual([
+            (item['start_ms'], item['end_ms'], item['source'])
+            for item in project.current_timeline_revision.timeline['brolls']
+        ], [(10000, 13000, 'AI'), (0, 3000, 'TEMPLATE')])
