@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
+from website.external_media.broll import copy_template_brolls, import_missing_template_brolls
 from website.forms.admin_external_media import AdminMediaTemplateBlockForm
 from website.external_media.services import ExternalMediaProjectPipeline
 from website.models.external_media import (
@@ -84,6 +85,74 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         self.client.post(url, {'import_template_brolls': '1'})
         self.assertEqual(project.broll_assets.count(), 1)
 
+    def test_existing_block_shows_missing_template_brolls_alongside_manual_uploads(self):
+        project = ExternalMediaProject.objects.create(name='Projeto em andamento', template_version=self.version, created_by=self.member)
+        manual = ProjectBrollAsset.objects.create(
+            project=project, block=self.block, media_type='IMAGE', original_filename='manual.png',
+            file=SimpleUploadedFile('manual.png', b'manual'), position=7,
+        )
+        TemplateBrollAsset.objects.create(
+            block=self.block, original_filename='tardio.png', file=SimpleUploadedFile('tardio.png', b'late'),
+        )
+        MinistryMembership.objects.create(member=self.member, ministry=self.ministry)
+        self.client.force_login(self.user)
+        detail = reverse('external_media_project_detail', args=[project.public_id])
+        url = reverse('external_media_project_broll_upload', args=[project.public_id, self.block.pk])
+
+        response = self.client.get(detail)
+        self.assertContains(response, '1 B-roll do modelo aguardando importação.')
+        self.assertContains(response, 'manual.png')
+        self.assertEqual(project.broll_assets.count(), 1)
+        self.assertRedirects(self.client.post(url, {'import_template_brolls': '1'}), detail)
+        self.assertRedirects(self.client.post(url, {'import_template_brolls': '1'}), detail)
+        self.assertEqual(list(project.broll_assets.values_list('original_filename', 'position')), [
+            (manual.original_filename, 7), ('tardio.png', 8),
+        ])
+        self.assertNotContains(self.client.get(detail), 'Adicionar B-rolls do modelo')
+
+    def test_new_published_version_adds_media_to_the_old_block_without_changing_project_version(self):
+        project = ExternalMediaProject.objects.create(name='Projeto anterior', template_version=self.version, created_by=self.member)
+        original = TemplateBrollAsset.objects.create(
+            block=self.block, original_filename='removida.png', file=SimpleUploadedFile('removida.png', b'original'),
+        )
+        [copied] = list(copy_template_brolls(project, self.block))
+        # Verify older removals from before the provenance marker was added.
+        copied.defaults = {}
+        copied.save(update_fields=['defaults'])
+        copied.delete()
+        newer = MediaTemplateVersion.objects.create(
+            template=self.version.template, version=2, status=MediaTemplateVersion.Status.PUBLISHED, preset=self.preset,
+        )
+        same_block = MediaTemplateBlock.objects.create(version=newer, key=self.block.key, name='Novo nome')
+        extra_block = MediaTemplateBlock.objects.create(version=newer, key='outro', name='Outro')
+        TemplateBrollAsset.objects.create(block=same_block, original_filename=original.original_filename, file=original.file.name)
+        TemplateBrollAsset.objects.create(block=same_block, original_filename='novo.png', file=SimpleUploadedFile('novo.png', b'new'))
+        TemplateBrollAsset.objects.create(block=extra_block, original_filename='outro.png', file=SimpleUploadedFile('outro.png', b'other'))
+
+        self.assertEqual(import_missing_template_brolls(project), 1)
+        self.assertEqual(import_missing_template_brolls(project), 0)
+        [asset] = list(project.broll_assets.all())
+        self.assertEqual((asset.block_id, asset.original_filename), (self.block.pk, 'novo.png'))
+        project.refresh_from_db()
+        self.assertEqual(project.template_version_id, self.version.pk)
+
+    def test_legacy_copy_with_the_same_name_does_not_hide_a_different_file(self):
+        project = ExternalMediaProject.objects.create(name='Projeto anterior', template_version=self.version, created_by=self.member)
+        for content in (b'old', b'new'):
+            TemplateBrollAsset.objects.create(
+                block=self.block, original_filename='foto.png', file=SimpleUploadedFile('foto.png', content),
+            )
+        ProjectBrollAsset.objects.create(
+            project=project, block=self.block, media_type='IMAGE', original_filename='foto.png',
+            file=SimpleUploadedFile('foto.png', b'old'), file_size=3,
+        )
+        self.assertEqual(import_missing_template_brolls(project), 1)
+        [old, new] = list(project.broll_assets.all())
+        self.assertNotEqual(old.defaults, new.defaults)
+        with new.file.open('rb') as content:
+            self.assertEqual(content.read(), b'new')
+        self.assertEqual(import_missing_template_brolls(project), 0)
+
     def test_image_is_validated_and_copied_as_image(self):
         image = io.BytesIO()
         Image.new('RGB', (8, 8), 'red').save(image, format='PNG')
@@ -139,6 +208,10 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         project = ExternalMediaProject.objects.create(
             name='Projeto sem revisão', template_version=self.version, created_by=self.member, render_job=job,
         )
+        ProjectBrollAsset.objects.create(
+            project=project, block=self.block, media_type='IMAGE', original_filename='manual.png',
+            file=SimpleUploadedFile('manual.png', b'manual'),
+        )
         ranges = []
         for index, block in enumerate([self.block, other]):
             ProjectBlockMedia.objects.create(
@@ -163,11 +236,11 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         ai.assert_not_called()
         pipeline.render.assert_called_once_with(project.pk)
         project.refresh_from_db()
-        self.assertEqual(project.broll_assets.count(), 2)
+        self.assertEqual(project.broll_assets.count(), 3)
         self.assertEqual([
             (item['block_key'], item['start_ms'], item['end_ms'])
             for item in project.current_timeline_revision.timeline['brolls']
-        ], [('convite', 0, 3000), ('final', 5000, 8000)])
+        ], [('convite', 0, 2500), ('convite', 2500, 5000), ('final', 5000, 8000)])
 
     def test_pipeline_freezes_matching_template_asset_and_omits_unmatched_one(self):
         self.version.interactive_preview_enabled = False

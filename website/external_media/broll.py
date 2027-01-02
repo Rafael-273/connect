@@ -7,6 +7,7 @@ import logging
 import re
 import tempfile
 from copy import deepcopy
+from itertools import zip_longest
 from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -29,12 +30,18 @@ from .workspace import JobWorkspace
 logger = logging.getLogger(__name__)
 
 
-def copy_template_brolls(project, block):
-    for source in block.default_brolls.all():
+TEMPLATE_BROLL_SOURCE = 'template_source_file'
+
+
+def copy_template_brolls(project, block, *, sources=None, position=0):
+    if sources is None:
+        sources = block.default_brolls.all()
+    for offset, source in enumerate(sources, start=1):
         is_image = Path(source.original_filename).suffix.lower() in IMAGE_EXTENSIONS
         asset = ProjectBrollAsset(
             project=project, block=block, original_filename=source.original_filename,
-            description=source.description, position=source.position + 1,
+            description=source.description, position=position + offset,
+            defaults={TEMPLATE_BROLL_SOURCE: source.file.name},
             media_type=ProjectBrollAsset.MediaType.IMAGE if is_image else ProjectBrollAsset.MediaType.VIDEO,
             preview_status=ProjectBrollAsset.PreviewStatus.READY if is_image else ProjectBrollAsset.PreviewStatus.PENDING,
         )
@@ -45,24 +52,98 @@ def copy_template_brolls(project, block):
         yield asset
 
 
+def _legacy_copy_matches(asset, source, *, verify):
+    if asset.original_filename != source.original_filename:
+        return False
+    if not verify:
+        return asset.description == source.description
+    # Older project assets lack provenance. Compare the files once before
+    # claiming them so another upload with the same name cannot hide a new row.
+    try:
+        with source.file.open('rb') as original:
+            if asset.file_size and asset.file_size != original.size:
+                return False
+            with asset.file.open('rb') as copied:
+                return all(left == right for left, right in zip_longest(original.chunks(), copied.chunks()))
+    except FileNotFoundError:
+        # A legacy removal can already have purged its own file.
+        return bool(asset.deleted and asset.description == source.description)
+
+
+def template_broll_updates(project, *, block_id=None, reconcile=False):
+    """Find missing source files for the project's existing block IDs."""
+    version = project.template_version
+    if not version:
+        return []
+    blocks = version.blocks.all()
+    if block_id is not None:
+        blocks = blocks.filter(pk=block_id)
+    blocks = list(blocks.prefetch_related('default_brolls'))
+    latest = version.template.published_version
+    updated_blocks = {}
+    if latest and latest.version > version.version:
+        updated_blocks = {block.key: block for block in latest.blocks.filter(
+            key__in=[block.key for block in blocks],
+        ).prefetch_related('default_brolls')}
+    existing = {}
+    for asset in ProjectBrollAsset.all_objects.filter(project=project, block__in=blocks).order_by('position', 'pk'):
+        existing.setdefault(asset.block_id, []).append(asset)
+
+    updates = []
+    for block in blocks:
+        sources = {item.file.name: item for item in block.default_brolls.all()}
+        if block.key in updated_blocks:
+            sources.update({item.file.name: item for item in updated_blocks[block.key].default_brolls.all()})
+        assets = existing.get(block.pk, [])
+        known = {(asset.defaults or {}).get(TEMPLATE_BROLL_SOURCE) for asset in assets}
+        legacy = [asset for asset in assets if not (asset.defaults or {}).get(TEMPLATE_BROLL_SOURCE)]
+        missing = []
+        for name, source in sources.items():
+            if name in known:
+                continue
+            match = next((asset for asset in legacy if _legacy_copy_matches(asset, source, verify=reconcile)), None)
+            if match is None:
+                missing.append(source)
+                continue
+            legacy.remove(match)
+            if reconcile:
+                match.defaults = {**(match.defaults or {}), TEMPLATE_BROLL_SOURCE: name}
+                # Also register matches for soft-deleted assets without reviving them.
+                ProjectBrollAsset.all_objects.filter(pk=match.pk).update(defaults=match.defaults)
+        if missing:
+            updates.append((block, missing, max((asset.position for asset in assets), default=0)))
+    return updates
+
+
+def enqueue_broll_preview(asset):
+    if asset.media_type != ProjectBrollAsset.MediaType.VIDEO:
+        return None
+    from .render_workflow import enqueue_video_work
+
+    try:
+        return enqueue_video_work('broll-preview', asset.pk)
+    except Exception:
+        logger.warning('broll_preview_enqueue_failed asset=%s', asset.pk, exc_info=True)
+        ProjectBrollAsset.objects.filter(pk=asset.pk).update(
+            preview_status=ProjectBrollAsset.PreviewStatus.ERROR,
+            preview_error='Não foi possível iniciar a prévia no worker de vídeo.',
+        )
+        return None
+
+
 @transaction.atomic
-def import_missing_template_brolls(project):
-    ExternalMediaProject.objects.select_for_update().only('pk').get(pk=project.pk)
-    # Include removed assets so a rerun respects editorial removals.
-    occupied = ProjectBrollAsset.all_objects.filter(project=project).values_list('block_id', flat=True)
-    blocks = project.template_version.blocks.exclude(pk__in=occupied.exclude(block_id__isnull=True))
+def import_missing_template_brolls(project, *, block_id=None):
+    locked = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
+    if block_id is not None and locked.status != ExternalMediaProject.Status.DRAFT:
+        return 0
     count = 0
-    for block in blocks.prefetch_related('default_brolls'):
-        for asset in copy_template_brolls(project, block):
+    for block, missing, position in template_broll_updates(locked, block_id=block_id, reconcile=True):
+        for asset in copy_template_brolls(locked, block, sources=missing, position=position):
             count += 1
             if asset.media_type == ProjectBrollAsset.MediaType.VIDEO:
-                from .render_workflow import enqueue_video_work
-
-                if settings.RENDER_WORKFLOW_ENABLED:
-                    enqueue_video_work('broll-preview', asset.pk)
-                else:
-                    enqueue_video_work('broll-preview', asset.pk)
+                transaction.on_commit(lambda asset=asset: enqueue_broll_preview(asset))
     logger.info('template_broll_import project=%s imported=%s', project.public_id, count)
+    return count
 
 
 class BrollTimelineService:

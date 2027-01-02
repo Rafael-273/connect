@@ -102,7 +102,9 @@ from ..external_media.preview import (
     PreviewCompositionService, ProjectProxyService, REVIEW_MASTER_PROXY_ID, TimelineRevisionService,
 )
 from ..external_media.overlays import OverlayAssetRenderer, OverlayTimelineService
-from ..external_media.broll import BrollTimelineService, copy_template_brolls
+from ..external_media.broll import (
+    BrollTimelineService, copy_template_brolls, import_missing_template_brolls, template_broll_updates,
+)
 from ..external_media.render_workflow import (
     RenderWorkflowError, enqueue_project as enqueue_render_project, enqueue_video_work, reconcile_project_render,
 )
@@ -692,6 +694,10 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
                 continue
             key = ('custom', asset.custom_block_id) if asset.custom_block_id else ('template', asset.block_id)
             broll_by_block.setdefault(key, []).append(asset)
+        pending_brolls = (
+            {block.pk: len(missing) for block, missing, _ in template_broll_updates(project)}
+            if project.status == project.Status.DRAFT else {}
+        )
         blocks = [
             {
                 'definition': block,
@@ -702,6 +708,7 @@ class ExternalMediaProjectDetailView(ExternalMediaRequiredMixin, ExternalMediaCo
                 'is_custom': False,
                 'overlays': overlays_by_block.get(block.pk, []),
                 'brolls': broll_by_block.get(('template', block.pk), []),
+                'pending_brolls': pending_brolls.get(block.pk, 0),
             }
             for block in project.editor_settings.blocks.all()
         ]
@@ -1965,18 +1972,11 @@ class ExternalMediaProjectBrollUploadView(ExternalMediaRequiredMixin, View):
         else:
             block = get_object_or_404(MediaTemplateBlock, pk=block_id, version=project.template_version)
         if request.POST.get('import_template_brolls') == '1' and block:
-            with transaction.atomic():
-                project = ExternalMediaProject.objects.select_for_update().get(pk=project.pk)
-                if project.status != ExternalMediaProject.Status.DRAFT:
-                    return self._error_response(request, project, 'Volte aos blocos antes de importar os elementos.', status=409)
-                if project.broll_assets.filter(block=block).exists():
-                    return self._error_response(request, project, 'Este bloco já possui elementos. A importação está disponível para blocos sem elementos.')
-                for asset in copy_template_brolls(project, block):
-                    if settings.RENDER_WORKFLOW_ENABLED:
-                        self._enqueue_preview(asset)
-                    else:
-                        transaction.on_commit(lambda asset=asset: self._enqueue_preview(asset))
-            messages.success(request, 'B-rolls do modelo adicionados ao bloco.')
+            imported = import_missing_template_brolls(project, block_id=block.pk)
+            if imported:
+                messages.success(request, 'B-rolls do modelo adicionados ao bloco.')
+            else:
+                messages.info(request, 'Nenhum novo B-roll do modelo foi adicionado ao bloco.')
             return redirect('external_media_project_detail', public_id=public_id)
         form = ProjectBrollAssetForm(request.POST, request.FILES)
         if not form.is_valid():
