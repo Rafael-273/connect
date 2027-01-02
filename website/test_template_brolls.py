@@ -38,7 +38,8 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         self.block = MediaTemplateBlock.objects.create(version=self.version, key='convite', name='Convite')
 
     def test_multiple_uploads_edits_removal_and_project_snapshot(self):
-        entries = [{'upload': 'a', 'description': 'Pessoas adorando'}, {'upload': 'b', 'description': 'Congregação'}]
+        entries = [{'upload': 'a', 'description': 'Pessoas adorando', 'blend_mode': 'screen', 'opacity': .8},
+                   {'upload': 'b', 'description': 'Congregação'}]
         data = {'name': 'Convite', 'key': 'convite', 'brolls_raw': json.dumps(entries)}
         files = {'broll-a': SimpleUploadedFile('a.mp4', b'video-a'), 'broll-b': SimpleUploadedFile('b.mp4', b'video-b')}
         form = AdminMediaTemplateBlockForm(data, files, instance=self.block)
@@ -55,6 +56,8 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         project = self.member.external_media_projects.get(name='Projeto')
         copied = list(project.broll_assets.all())
         self.assertEqual([item.description for item in copied], ['Pessoas adorando', 'Congregação'])
+        self.assertEqual((originals[0].blend_mode, originals[0].opacity), ('screen', .8))
+        self.assertEqual((copied[0].defaults['blend_mode'], copied[0].defaults['opacity']), ('screen', .8))
         self.assertNotEqual(copied[0].file.name, originals[0].file.name)
         data['brolls_raw'] = json.dumps([{'id': originals[1].pk, 'description': 'Pessoas reunidas'}])
         form = AdminMediaTemplateBlockForm(data, instance=self.block)
@@ -265,6 +268,7 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
         for index, description in enumerate(('Quando mencionar a expansão da igreja', 'Quando anunciar o batismo')):
             TemplateBrollAsset.objects.create(
                 block=self.block, position=index, description=description, original_filename=f'foto-{index}.png',
+                blend_mode='screen', opacity=.8,
                 file=SimpleUploadedFile(f'foto-{index}.png', b'image'),
             )
         track = SubtitleTrack.objects.create(job=job, is_source=True, language='pt')
@@ -300,3 +304,5 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
             (item['start_ms'], item['end_ms'], item['source'])
             for item in project.current_timeline_revision.timeline['brolls']
         ], [(10000, 13000, 'AI'), (0, 3000, 'TEMPLATE')])
+        self.assertTrue(all((item['blend_mode'], item['opacity']) == ('screen', .8)
+                            for item in project.current_timeline_revision.timeline['brolls']))

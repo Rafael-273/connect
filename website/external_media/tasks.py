@@ -222,9 +222,26 @@ def create_project_broll_preview(self, asset_id):
     try:
         from .preview import ProjectProxyService
         from .source_proxies import SharedSourceProxyService
-        shared = SharedSourceProxyService.resolve(asset.file, ProjectProxyService._profile(asset.project), asset.pk, project_id=asset.project_id, operation='broll-preview')
-        asset.preview_file.name = shared.file.name
-        asset.duration_ms = shared.source_duration_ms
+        from .alpha_video import encode_alpha_preview, video_alpha
+        from .media_input import media_input_factory
+
+        profile = ProjectProxyService._profile(asset.project)
+        media = media_input_factory(asset.file)
+        source = media.get_ffmpeg_input()
+        assembly = VideoAssemblyService()
+        has_alpha, decoder = video_alpha(assembly.runner, source)
+        if has_alpha:
+            with JobWorkspace(asset.pk, 'broll-alpha-preview',
+                              estimated_bytes=media.workspace_estimate(needs_proxy=True)) as workspace:
+                output = workspace.path / 'preview.webm'
+                encode_alpha_preview(assembly.runner, source, output, profile.max_width, decoder)
+                asset.duration_ms = assembly._duration_ms(source)
+                with output.open('rb') as handle:
+                    asset.preview_file.save(output.name, File(handle), save=False)
+        else:
+            shared = SharedSourceProxyService.resolve(asset.file, profile, asset.pk, project_id=asset.project_id, operation='broll-preview')
+            asset.preview_file.name = shared.file.name
+            asset.duration_ms = shared.source_duration_ms
         asset.preview_status = ProjectBrollAsset.PreviewStatus.READY
         asset.preview_error = ''
         asset.save(update_fields=['preview_file', 'preview_status', 'preview_error', 'duration_ms', 'update_at'])

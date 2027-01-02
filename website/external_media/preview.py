@@ -34,6 +34,7 @@ from .quality_control import MediaQualityService
 from .overlays import OverlayTimelineService
 from .transitions import normalize_transitions
 from .broll import BrollTimelineService
+from .blend_modes import blend_patch
 from .caption_design import CAPTION_GLOW_DEFAULTS, SUBTITLE_FONT_CHOICES, caption_font_face, resolve_caption_style
 from .caption_segmentation import caption_part_windows, split_caption_text
 from .caption_visibility import editorial_captions_enabled
@@ -2315,6 +2316,10 @@ class TimelineRevisionService:
             ):
                 raise ValueError('Este elemento não aceita transições.')
             target['transitions'] = normalize_transitions(payload['transitions'])
+        if not delete and ('blend_mode' in payload or 'opacity' in payload):
+            if target.get('locked') or target.get('parent_id'):
+                raise ValueError('A mesclagem está disponível para elementos editáveis no nível principal.')
+            target.update(blend_patch(payload))
         if operation == 'UPDATE_OVERLAY' and target == previous:
             return (current, overlay_id) if return_overlay else current
         revision = cls._create(
@@ -2439,6 +2444,7 @@ class TimelineRevisionService:
                 from .transitions import number
                 target['audio_gain'] = number(payload['audio_gain'], 0, 1)
             target['source'] = 'USER'
+            target.update(blend_patch(payload))
             reason, operation = 'B-roll ajustado', 'UPDATE_BROLL'
         if not delete and 'transitions' in payload:
             target['transitions'] = normalize_transitions(payload['transitions'])
@@ -2478,6 +2484,7 @@ class TimelineRevisionService:
         item = {
             'id': f'broll-{asset.public_id}', 'type': 'BROLL', 'asset_id': str(asset.public_id),
             'media_type': asset.media_type, 'start_ms': start, 'end_ms': max(start + 1, end),
+            **blend_patch({key: value for key, value in (asset.defaults or {}).items() if key in {'blend_mode', 'opacity'}}),
             'source_in_ms': int(asset.trim_start_ms or 0),
             'source_out_ms': int(asset.trim_end_ms or (asset.trim_start_ms or 0) + max(1, end - start)),
             'display_mode': display_mode, 'fit': 'COVER', 'crop_mode': 'CENTER',

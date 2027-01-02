@@ -94,7 +94,8 @@ def external_media_broll_asset_path(instance, filename):
 
 
 def external_media_broll_preview_path(instance, filename):
-    return f'external_media/projects/{instance.project.public_id}/broll/previews/{instance.public_id}.mp4'
+    suffix = '.webm' if Path(filename).suffix.lower() == '.webm' else '.mp4'
+    return f'external_media/projects/{instance.project.public_id}/broll/previews/{instance.public_id}{suffix}'
 
 
 def external_media_source_proxy_path(instance, filename):
@@ -1055,6 +1056,8 @@ class TemplateBrollAsset(BaseModel):
     original_filename = models.CharField(max_length=255)
     description = models.CharField(max_length=500)
     position = models.PositiveSmallIntegerField(default=0)
+    blend_mode = models.CharField(max_length=20, default='normal')
+    opacity = models.FloatField(default=1, validators=[MinValueValidator(0), MaxValueValidator(1)])
 
     class Meta:
         ordering = ['position', 'pk']

@@ -833,7 +833,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         updated = TimelineRevisionService.mutate_broll(self.project, self.member, clip_id, {'transitions': {
             'in': {'duration_ms': 800, 'effects': [{'type': 'zoom', 'scale': .8}]},
             'out': {'duration_ms': 500, 'effects': [{'type': 'slide', 'direction': 'bottom'}]},
-        }})
+        }, 'blend_mode': 'screen', 'opacity': .8})
         moved = TimelineRevisionService.mutate_broll(self.project, self.member, clip_id, {
             'start_ms': 3000, 'end_ms': 3500, 'layer': 1,
         })
@@ -842,6 +842,7 @@ class EditorPersistenceTests(EditorFixture, TestCase):
         copied = TimelineRevisionService.mutate_broll(self.project, self.member, clip_id, {'duplicate': True})
         self.assertEqual(copied.timeline['brolls'][1]['transitions'], moved.timeline['brolls'][0]['transitions'])
         self.assertEqual(copied.timeline['brolls'][1]['start_ms'], 3500)
+        self.assertEqual((copied.timeline['brolls'][1]['blend_mode'], copied.timeline['brolls'][1]['opacity']), ('screen', .8))
         deleted = TimelineRevisionService.mutate_broll(self.project, self.member, clip_id, {}, delete=True)
         self.assertEqual(len(deleted.timeline['brolls']), 1)
 

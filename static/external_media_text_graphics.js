@@ -174,6 +174,7 @@
             const node = ensureNode(item, container);
             node.hidden = false;
             node.style.zIndex = order;
+            node.style.mixBlendMode = origin ? 'normal' : (root.ConnectBlendModes?.mode(item) || 'normal');
             const position = pose(item, time - item.start_ms);
             const group = item.type === GROUP;
             if (item.pending_asset) pendingText(item, node, frame);
@@ -196,7 +197,7 @@
             setPixels('height', height);
             root.ConnectVisualTransitions.apply(node, item, time - visibleStart(item), item.end_ms - visibleStart(item), {
                 x: '-50%', y: '-50%', scale: position.scale, centerX: position.x, centerY: position.y,
-                rotation: position.rotation, opacity: position.opacity, width, height, stage: scene,
+                rotation: position.rotation, opacity: position.opacity * (item.opacity ?? 1), width, height, stage: scene,
             });
             if (group) {
                 const origin = {x: item.origin.x * frame.width - width / 2, y: item.origin.y * frame.height - height / 2};

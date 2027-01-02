@@ -53,6 +53,15 @@ class GraphicTimelineTests(EditorFixture, TestCase):
         self.assertEqual(layers, [second, first, third])
         self.mutation({'graphic_action': 'reorder', 'target_id': 'inexistente', 'placement': 'after'}, first, want=400)
 
+    def test_root_graphic_keeps_blend_mode_and_existing_position_opacity(self):
+        layer = self.layer('Celebração', position={'opacity': .65})
+        self.mutation({'blend_mode': 'soft-light'}, layer)
+        result = self.mutation({'content': {'text': 'Culto de celebração'}}, layer)
+        graphic = next(item for item in result['timeline']['overlays'] if item['id'] == layer)
+        self.assertEqual(graphic['blend_mode'], 'soft-light')
+        self.assertEqual(graphic['position']['opacity'], .65)
+        self.mutation({'blend_mode': 'invalid'}, layer, want=400)
+
     def test_paste_preserves_copied_group_and_spacing_in_one_revision(self):
         first = self.layer('Primeiro', end_ms=1500, style={'font_size': 93})
         second = self.layer('Segundo', start_ms=700, end_ms=1700)

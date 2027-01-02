@@ -788,6 +788,7 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
             if instance.pk:
                 initial.setdefault('brolls_raw', json.dumps([
                     {'id': item.pk, 'description': item.description, 'name': item.original_filename,
+                     'blend_mode': item.blend_mode, 'opacity': item.opacity,
                      'url': item.file.url if item.file else ''}
                     for item in instance.default_brolls.all()
                 ], ensure_ascii=False))
@@ -888,6 +889,8 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
                 self.add_error('overlay_definitions_raw', f'Os campos do overlay {index} precisam ser um objeto.')
         cleaned_data['_overlay_definitions'] = definitions
         try:
+            from ..external_media.blend_modes import blend_patch
+
             brolls = json.loads(cleaned_data.get('brolls_raw') or '[]')
             if not isinstance(brolls, list):
                 raise ValueError
@@ -896,6 +899,10 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
             for item in brolls:
                 if not isinstance(item, dict) or not isinstance(item.get('description'), str) or len(item['description']) > 500:
                     raise ValueError
+                try:
+                    item.update(blend_patch(item))
+                except ValueError as exc:
+                    raise forms.ValidationError(str(exc)) from exc
                 if item.get('id'):
                     key = str(item['id'])
                     if key not in existing or key in seen:
@@ -935,6 +942,8 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
                 upload = self.files[self.add_prefix(f"broll-{entry['upload']}")]
                 item = TemplateBrollAsset(block=self.instance, file=upload, original_filename=upload.name)
             item.description = entry['description'].strip()
+            item.blend_mode = entry.get('blend_mode', item.blend_mode)
+            item.opacity = entry.get('opacity', item.opacity)
             item.position = position
             item.save()
         for key, item in existing.items():

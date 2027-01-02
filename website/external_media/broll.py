@@ -19,6 +19,8 @@ from website.ai import AIServiceError, get_ai_service
 from website.forms.external_media import IMAGE_EXTENSIONS
 from website.models.external_media import ExternalMediaProject, MediaTemplatePlugin, ProjectBrollAsset, SubtitleCue
 
+from .alpha_video import video_alpha
+from .blend_modes import blend_mode, composite_layer
 from .broll_placement import PLACEMENT_INSTRUCTIONS, PLACEMENT_SCHEMA, placement_duration_ms, rank_candidates
 from .ffmpeg_runner import FFmpegRunner
 from .exceptions import ExternalMediaError
@@ -41,7 +43,7 @@ def copy_template_brolls(project, block, *, sources=None, position=0):
         asset = ProjectBrollAsset(
             project=project, block=block, original_filename=source.original_filename,
             description=source.description, position=position + offset,
-            defaults={TEMPLATE_BROLL_SOURCE: source.file.name},
+            defaults={TEMPLATE_BROLL_SOURCE: source.file.name, 'blend_mode': source.blend_mode, 'opacity': source.opacity},
             media_type=ProjectBrollAsset.MediaType.IMAGE if is_image else ProjectBrollAsset.MediaType.VIDEO,
             preview_status=ProjectBrollAsset.PreviewStatus.READY if is_image else ProjectBrollAsset.PreviewStatus.PENDING,
         )
@@ -512,6 +514,7 @@ class BrollTimelineService:
             'id': f'broll-{asset.public_id}', 'type': 'BROLL', 'asset_id': str(asset.public_id),
             'media_type': asset.media_type, 'block_key': cls._asset_block_key(asset),
             'layer': max(0, min(20, layer)) if type(layer) is int else 0,
+            'blend_mode': blend_mode(defaults), 'opacity': defaults.get('opacity', 1),
             'start_ms': int(start), 'end_ms': int(end), 'source_in_ms': source_in,
             'source_out_ms': max(source_in + 1, source_out), 'display_mode': display_mode,
             'fit': 'COVER', 'crop_mode': 'SMART' if config.get('smart_crop') else 'CENTER',
@@ -526,7 +529,7 @@ class BrollTimelineService:
     @classmethod
     def _normalize_decision(cls, asset, decision, start, end, config):
         base = cls._decision(asset, start, end, decision.get('display_mode', 'FULLSCREEN'), decision.get('confidence', 1), config)
-        for key in ('source_in_ms', 'source_out_ms', 'display_mode', 'fit', 'crop_mode', 'transform', 'motion', 'entry', 'exit', 'source', 'enabled', 'layer'):
+        for key in ('source_in_ms', 'source_out_ms', 'display_mode', 'fit', 'crop_mode', 'transform', 'motion', 'entry', 'exit', 'source', 'enabled', 'layer', 'blend_mode', 'opacity'):
             if key in decision:
                 base[key] = deepcopy(decision[key])
         base['auto'] = {key: deepcopy(value) for key, value in base.items() if key != 'auto'}
@@ -640,6 +643,16 @@ class BrollRenderService:
             'stream=codec_type', '-of', 'csv=p=0', FFmpegRunner.input_arg(source),
         ]).strip())
 
+    def _visual_input(self, asset):
+        source = self.storage.ffmpeg_input(asset.file) if self.storage else asset.file.path
+        if asset.media_type == ProjectBrollAsset.MediaType.IMAGE:
+            return ['-loop', '1', '-i', FFmpegRunner.input_arg(source)]
+        decoder = None
+        filename = getattr(asset, 'original_filename', None) or getattr(asset.file, 'name', '')
+        if Path(filename).suffix.lower() in {'.webm', '.mkv'}:
+            _, decoder = video_alpha(self.runner, source)
+        return ['-stream_loop', '-1', *(['-c:v', decoder] if decoder else []), '-i', FFmpegRunner.input_arg(source)]
+
     def apply(self, project, video_path, output_path, decisions, width, height, duration_ms=None):
         project_ref = getattr(project, 'public_id', None) or getattr(project, 'pk', '?')
         decisions = [item for item in decisions if item.get('enabled', True) and item.get('end_ms', 0) > item.get('start_ms', 0)]
@@ -671,11 +684,7 @@ class BrollRenderService:
             asset_id = str(asset.public_id)
             input_index = input_indexes.get(asset_id)
             if input_index is None:
-                source = self.storage.ffmpeg_input(asset.file) if self.storage else asset.file.path
-                if asset.media_type == ProjectBrollAsset.MediaType.IMAGE:
-                    command.extend(['-loop', '1', '-i', FFmpegRunner.input_arg(source)])
-                else:
-                    command.extend(['-stream_loop', '-1', '-i', FFmpegRunner.input_arg(source)])
+                command.extend(self._visual_input(asset))
                 input_index = len(input_indexes) + 1
                 input_indexes[asset_id] = input_index
             available.append((item, asset, input_index))
@@ -696,7 +705,7 @@ class BrollRenderService:
             else max(int(item['end_ms']) for item, _asset, _input_index in available)
         )
         max_monolithic_sources = max(1, int(settings.EXTERNAL_MEDIA_BROLL_MAX_MONOLITHIC_SOURCES))
-        if len(input_indexes) > max_monolithic_sources:
+        if len(input_indexes) > max_monolithic_sources or any(blend_mode(item) != 'normal' for item, _, _ in available):
             return self._apply_chunked(
                 project_ref, video_path, output_path, available, width, height,
                 timeline_duration_ms, max_monolithic_sources,
@@ -839,11 +848,7 @@ class BrollRenderService:
             asset_id = str(asset.public_id)
             input_index = input_indexes.get(asset_id)
             if input_index is None:
-                source = self.storage.ffmpeg_input(asset.file) if self.storage else asset.file.path
-                if asset.media_type == ProjectBrollAsset.MediaType.IMAGE:
-                    command.extend(['-loop', '1', '-i', FFmpegRunner.input_arg(source)])
-                else:
-                    command.extend(['-stream_loop', '-1', '-i', FFmpegRunner.input_arg(source)])
+                command.extend(self._visual_input(asset))
                 input_index = len(input_indexes) + 1
                 input_indexes[asset_id] = input_index
             indexed_active.append((item, asset, input_index))
@@ -1001,7 +1006,8 @@ class BrollRenderService:
             # and transitions to the B-roll layer.
             chain.extend([
                 f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos',
-                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black',
+                'format=rgba',
+                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black@0',
             ])
         is_moving_image = (
             asset.media_type == ProjectBrollAsset.MediaType.IMAGE
@@ -1175,10 +1181,16 @@ class BrollRenderService:
             transition = TransitionFilters(item, int(item['start_ms']), int(item['end_ms']), segment_start_ms,
                                            segment_end_ms=segment_end_ms)
             x, y = transition.position(x, y)
-            return f"{previous}{prepared}overlay=x='{x}':y='{y}':format=auto{output}"
+            options = f"x='{x}':y='{y}'"
+            if blend_mode(item) == 'normal':
+                options += ':format=auto'
+            return ';'.join(composite_layer(previous, prepared, output, item, options))
         if starts_here and entry_type == 'SLIDE':
             x = f'if(lt(t,{entry_duration}),({x})-W*(1-t/{entry_duration}),({x}))'
         if ends_here and exit_type == 'SLIDE':
             exit_start = max(0, duration - exit_duration)
             x = f'if(gt(t,{exit_start}),({x})+W*((t-{exit_start})/{exit_duration}),({x}))'
-        return f"{previous}{prepared}overlay=x='{x}':y='{y}'{output}"
+        options = f"x='{x}':y='{y}'"
+        if blend_mode(item) == 'normal' and item.get('opacity', 1) != 1:
+            options += ':format=auto'
+        return ';'.join(composite_layer(previous, prepared, output, item, options))

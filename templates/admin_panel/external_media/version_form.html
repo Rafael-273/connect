@@ -1,4 +1,5 @@
 {% extends 'admin_base.html' %}
+{% load static %}
 
 {% block title %}{{ title }} - Template de Mídia{% endblock %}
 
@@ -1413,6 +1414,7 @@
     </div>
 </div>
 
+<script src="{% static 'external_media_blend_modes.js' %}"></script>
 <script>
     function byId(id) { return document.getElementById(id); }
     function setValue(id, value) { const el = byId(id); if (el) el.value = value || ''; }
@@ -2563,6 +2565,10 @@
             description.rows = 2; description.maxLength = 500;
             description.value = entry.description || ''; description.placeholder = 'Ex.: Exibir quando o orador mencionar a construção do novo templo';
             label.appendChild(description); details.append(name, label);
+            details.append(ConnectBlendModes.controls(entry, patch => {
+                Object.assign(row._entry, patch);
+                sync();
+            }, {className:'grid grid-cols-2 gap-3 mt-2 text-xs'}));
             const actions = document.createElement('div'); actions.className = 'template-broll-actions';
             [['↑', 'Mover para cima', -1], ['↓', 'Mover para baixo', 1]].forEach(([text, title, direction]) => {
                 const button = document.createElement('button'); button.type = 'button'; button.textContent = text;

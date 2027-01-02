@@ -11,6 +11,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 from django.conf import settings
 
 from ..models.external_media import OverlayPreset, ProjectOverlay, get_external_media_storage
+from .blend_modes import blend_mode, composite_layer
 from .exceptions import ExternalMediaError
 from .ffmpeg_runner import FFmpegRunner
 from .transitions import TransitionFilters
@@ -420,7 +421,10 @@ class OverlayRenderService:
                 x, y, offset, start, end = parameters
                 prepared, output = f'[graphic{index}]', f'[v{index + 1}]'
                 filters.append(f'[{index + 1}:v]format=rgba,setpts=PTS-STARTPTS+{float(offset):.9f}/TB{prepared}')
-                filters.append(f"{previous}{prepared}overlay=x={x}:y={y}:format=auto:shortest=0:eof_action=pass:enable='gte(t,{start / 1000})*lt(t,{end / 1000})'{output}")
+                options = f"x={x}:y={y}:shortest=0:eof_action=pass:enable='gte(t,{start / 1000})*lt(t,{end / 1000})'"
+                if blend_mode(overlay) == 'normal':
+                    options += ':format=auto'
+                filters.extend(composite_layer(previous, prepared, output, overlay, options))
                 previous = output
                 continue
             start = float(overlay['start_ms']) / 1000
@@ -443,7 +447,10 @@ class OverlayRenderService:
                 filters.append(transition.prepare(input_label, prepared, []))
                 x, y = transition.position(f'{center_x}-w/2', f'{center_y}-h/2')
                 output = f'[v{index + 1}]'
-                filters.append(f"{previous}{prepared}overlay=x='{x}':y='{y}':format=auto:shortest=1:enable='gte(t,{start})*lt(t,{end})'{output}")
+                options = f"x='{x}':y='{y}':shortest=1:enable='gte(t,{start})*lt(t,{end})'"
+                if blend_mode(overlay) == 'normal':
+                    options += ':format=auto'
+                filters.extend(composite_layer(previous, prepared, output, overlay, options))
                 previous = output
                 continue
             if kind in {'FADE', 'POP'}:
@@ -462,7 +469,8 @@ class OverlayRenderService:
             elif kind == 'SLIDE_RIGHT': x_expr = f'{base_x}-overlay_w*(1-{progress})'
             else: x_expr = base_x
             output = f'[v{index + 1}]'
-            filters.append(f"{previous}{prepared}overlay=x='{x_expr}':y='{y_expr}':shortest=1:enable='between(t,{start},{end})'{output}")
+            options = f"x='{x_expr}':y='{y_expr}':shortest=1:enable='between(t,{start},{end})'"
+            filters.extend(composite_layer(previous, prepared, output, overlay, options))
             previous = output
         command.extend(FFmpegRunner.filter_graph_args(filters, Path(output_path).with_suffix('.filters')))
         codec = preset.video_codec if preset else 'libx264'
