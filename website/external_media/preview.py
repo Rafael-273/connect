@@ -2728,7 +2728,7 @@ class TimelineRevisionService:
 
     @staticmethod
     def _append_source_captions(project, timeline, source_id, transcript):
-        from .services import TranscriptionService
+        from .services import ExternalMediaPipeline, TranscriptionService
         from .take_suggestions import remap_source_transcript
 
         clip = next((clip for clip in timeline['clips'] if clip['asset_id'] == source_id), None)
@@ -2746,7 +2746,10 @@ class TimelineRevisionService:
             job=job, language=job.original_language, defaults={'is_source': True},
         )
         last_index = SubtitleCue.all_objects.filter(track=track).aggregate(value=Max('cue_index'))['value'] or 0
-        for index, segment in enumerate(TranscriptionService.group_for_subtitles(words), start=last_index + 1):
+        segments = TranscriptionService.group_for_subtitles(
+            words, style=job.subtitle_style, language=ExternalMediaPipeline._transcription_language(job),
+        )
+        for index, segment in enumerate(segments, start=last_index + 1):
             cue = SubtitleCue.objects.create(
                 track=track, cue_index=index, start_ms=segment.start_ms, end_ms=segment.end_ms, text=segment.text,
             )

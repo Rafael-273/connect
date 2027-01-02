@@ -3115,8 +3115,9 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertIsNone(project.finished_at)
         self.assertEqual(apply_async.call_args.kwargs['task_id'], project.celery_task_id)
 
-    @patch('website.views.external_media.run_external_media_project.apply_async')
-    def test_finished_project_can_be_reprocessed_with_existing_uploads(self, apply_async):
+    @override_settings(RENDER_WORKFLOW_ENABLED=True)
+    @patch('website.views.external_media.enqueue_render_project', return_value='workflow-id')
+    def test_finished_project_can_be_reprocessed_with_existing_uploads(self, enqueue):
         project = self.make_project()
         project.status = ExternalMediaProject.Status.FINISHED
         project.started_at = timezone.now() - timedelta(minutes=44)
@@ -3134,11 +3135,13 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertTrue(project.celery_task_id)
         self.assertIsNone(project.started_at)
         self.assertIsNone(project.finished_at)
-        self.assertEqual(apply_async.call_args.kwargs['task_id'], project.celery_task_id)
+        enqueue.assert_called_once_with(project.pk, 'run')
+        self.assertEqual(project.celery_task_id, 'workflow-id')
         self.assertEqual(project.block_media.count(), 1)
 
-    @patch('website.views.external_media.run_external_media_project.apply_async')
-    def test_review_project_can_be_reprocessed_from_the_interactive_editor(self, apply_async):
+    @override_settings(RENDER_WORKFLOW_ENABLED=True)
+    @patch('website.views.external_media.enqueue_render_project', return_value='workflow-id')
+    def test_review_project_can_be_reprocessed_from_the_interactive_editor(self, enqueue):
         project = self.make_project()
         project.status = ExternalMediaProject.Status.AWAITING_REVIEW
         project.current_step = 'Revise e aprove a edição antes de finalizar'
@@ -3147,6 +3150,14 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
             project=project, block=self.block, position=1, original_filename='video.mp4',
             file=SimpleUploadedFile('video.mp4', b'video', content_type='video/mp4'), file_size=5,
         )
+        seed = {'id': 'broll-templo', 'asset_id': 'templo', 'start_ms': 1000, 'end_ms': 4000, 'source': 'AI'}
+        removed = {**seed, 'id': 'broll-removido', 'asset_id': 'removido'}
+        edited = {**seed, 'start_ms': 5000, 'end_ms': 8000, 'layer': 2, 'auto': seed}
+        project.configuration = {**(project.configuration or {}), 'broll_decisions': [seed, removed]}
+        project.current_timeline_revision = TimelineRevision.objects.create(
+            project=project, revision=1, timeline={'brolls': [edited]}, created_by=self.member,
+        )
+        project.save(update_fields=['configuration', 'current_timeline_revision'])
 
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(reverse('external_media_project_run', args=[project.public_id]))
@@ -3156,7 +3167,12 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertEqual(project.status, ExternalMediaProject.Status.PENDING)
         self.assertEqual(project.current_step, 'Projeto adicionado à fila')
         self.assertTrue(project.celery_task_id)
-        self.assertEqual(apply_async.call_args.kwargs['task_id'], project.celery_task_id)
+        enqueue.assert_called_once_with(project.pk, 'run')
+        self.assertEqual(project.celery_task_id, 'workflow-id')
+        self.assertIsNone(project.current_timeline_revision_id)
+        self.assertEqual(project.configuration['broll_decisions'], [
+            {**edited, 'source': 'USER', 'time_basis': 'edited'}, {'asset_id': 'removido', 'removed': True},
+        ])
 
     def test_finished_project_can_reopen_interactive_review_without_reprocessing(self):
         project = self.make_project()
@@ -3237,6 +3253,7 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         pipeline.storage.copy_to_local.return_value = None
         pipeline.audio.extract.return_value = []
         pipeline.transcription.transcribe_detailed.return_value = []
+        pipeline.transcription.exclude_protected_ranges.side_effect = lambda items, _ranges: items
         pipeline.transcription.group_for_subtitles.return_value = []
         pipeline._save_source_track = Mock(return_value=Mock())
         pipeline._apply_speech_edit = Mock(side_effect=lambda _job, _video, _workdir, detailed: detailed)
@@ -3247,6 +3264,34 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         job.refresh_from_db()
         self.assertNotEqual(job.status, ExternalMediaJob.Status.AWAITING_REVIEW)
         self.assertEqual(job.current_step, 'Legendas prontas')
+
+    def test_pipeline_runs_silence_analysis_with_captions_disabled_and_clears_the_old_plan(self):
+        self.version.subtitles_enabled = False
+        self.version.translated_subtitles_enabled = False
+        self.version.interactive_preview_enabled = False
+        self.version.save(update_fields=['subtitles_enabled', 'translated_subtitles_enabled', 'interactive_preview_enabled'])
+        MediaTemplatePlugin.objects.create(version=self.version, code=MediaTemplatePlugin.Code.SILENCE_REMOVAL, order=3)
+        project = self.make_project()
+        project.configuration = {'speech_edit_plan': SpeechEditPlan((SpeechCut(0, 900, 'silence'),), 2000).as_dict()}
+        project.save(update_fields=['configuration'])
+        ProjectBlockMedia.objects.create(
+            project=project, block=self.block, position=1, original_filename='take.mp4', duration_ms=2000,
+            file=SimpleUploadedFile('take.mp4', b'video'),
+        )
+        job = self.make_job()
+        pipeline = ExternalMediaProjectPipeline()
+        pipeline._materialize = Mock(return_value=([], None, None))
+        pipeline._create_render_job = Mock(return_value=job)
+        pipeline.assembly.assemble = Mock(return_value=False)
+        pipeline.assembly._duration_ms = Mock(return_value=2000)
+        pipeline.render = Mock()
+        with patch.object(ExternalMediaPipeline, 'prepare_subtitle_tracks') as analysis:
+            pipeline.run(project.pk)
+
+        analysis.assert_called_once_with(job.pk, optional_transcription=True)
+        pipeline.render.assert_called_once_with(project.pk)
+        project.refresh_from_db()
+        self.assertNotIn('speech_edit_plan', project.configuration)
 
     def test_proxy_speech_edit_stores_plan_without_rendering_master_video(self):
         MediaTemplatePlugin.objects.create(
@@ -4013,6 +4058,8 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
                     MediaTemplatePlugin.Code.FILLER_REMOVAL,
                 ],
                 speech_edit_profile='conservative',
+                trim_take_lead_silence='yes', trim_take_tail_silence='no', trim_internal_silence='no',
+                silence_lead_margin_ms='900', silence_tail_margin_ms='600',
                 filler_words='eh, hum, tipo',
             ),
         )
@@ -4029,6 +4076,11 @@ class AdminExternalMediaTemplateTests(ExternalMediaFixtureMixin, TestCase):
         silence = self.version.plugins.get(code=MediaTemplatePlugin.Code.SILENCE_REMOVAL)
         fillers = self.version.plugins.get(code=MediaTemplatePlugin.Code.FILLER_REMOVAL)
         self.assertEqual(silence.configuration['profile'], 'conservative')
+        self.assertTrue(silence.configuration['trim_take_lead_silence'])
+        self.assertFalse(silence.configuration['trim_take_tail_silence'])
+        self.assertFalse(silence.configuration['trim_internal_silence'])
+        self.assertEqual(silence.configuration['silence_lead_margin_ms'], 900)
+        self.assertEqual(silence.configuration['silence_tail_margin_ms'], 600)
         self.assertEqual(fillers.configuration['filler_words'], ['eh', 'hum', 'tipo'])
 
     def test_admin_panel_keeps_off_context_detection_disabled(self):
@@ -4504,13 +4556,13 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
     def test_speech_edit_reduces_medium_silence_but_keeps_a_natural_pause(self):
         with tempfile.TemporaryDirectory() as directory:
             wav_path = Path(directory) / 'analysis.wav'
-            self._silent_wav(wav_path)
+            self._wav_with_voice(wav_path, 2400, [(100, 500), (1700, 2100)])
             words = [
                 TranscriptionSegment(100, 500, 'Olá', 'word'),
                 TranscriptionSegment(1700, 2100, 'pessoal', 'word'),
             ]
             plan = SpeechEditAnalyzer().analyze(
-                words, wav_path, 3000, remove_fillers=False,
+                words, wav_path, 2400, remove_fillers=False,
                 configuration={'profile': 'balanced'},
             )
         self.assertEqual(plan.silence_count, 1)
@@ -4590,27 +4642,24 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
             command[command.index('-vf') + 1],
         )
 
-    def test_speech_edit_removes_leading_breath_before_each_take(self):
+    def test_speech_edit_trims_each_lead_before_the_acoustic_onset_margin(self):
         with tempfile.TemporaryDirectory() as directory:
             wav_path = Path(directory) / 'analysis.wav'
-            self._wav_with_voice(wav_path, 3000, [(700, 1200), (2000, 2500)])
+            self._wav_with_voice(wav_path, 4200, [(1230, 1650), (3180, 3600)])
             words = [
-                TranscriptionSegment(900, 1200, 'Olá', 'word'),
-                TranscriptionSegment(2200, 2500, 'pessoal', 'word'),
+                TranscriptionSegment(1300, 1630, 'Olá', 'word'),
+                TranscriptionSegment(3250, 3580, 'pessoal', 'word'),
             ]
             plan = SpeechEditAnalyzer().analyze(
-                words, wav_path, 3000, remove_fillers=False,
+                words, wav_path, 4200, remove_fillers=False,
                 configuration={'profile': 'balanced', 'trim_take_lead_silence': True},
                 block_ranges=[
-                    {'start_ms': 0, 'end_ms': 1500},
-                    {'start_ms': 1500, 'end_ms': 3000},
+                    {'start_ms': 0, 'end_ms': 2100},
+                    {'start_ms': 2100, 'end_ms': 4200},
                 ],
             )
 
-        self.assertIn(SpeechCut(0, 340, 'silence'), plan.cuts)
-        self.assertTrue(
-            any(cut.start_ms == 1500 for cut in plan.cuts),
-        )
+        self.assertEqual(plan.cuts, (SpeechCut(0, 480, 'silence'), SpeechCut(2100, 2430, 'silence')))
 
     def test_speech_edit_preserves_a_take_start_when_voice_onset_is_uncertain(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4668,19 +4717,17 @@ class FFmpegRenderSmokeTests(SimpleTestCase):
     def test_speech_edit_removes_verified_silence_after_the_last_phrase_of_a_take(self):
         with tempfile.TemporaryDirectory() as directory:
             wav_path = Path(directory) / 'analysis.wav'
-            self._silent_wav(wav_path)
+            self._wav_with_voice(wav_path, 2400, [(210, 660)])
             plan = SpeechEditAnalyzer().analyze(
                 [TranscriptionSegment(200, 600, 'Encerramos', 'word')],
                 wav_path,
-                2000,
+                2400,
                 remove_fillers=False,
                 configuration={'profile': 'balanced'},
-                block_ranges=[{'start_ms': 0, 'end_ms': 2000}],
+                block_ranges=[{'start_ms': 0, 'end_ms': 2400}],
             )
 
-        # A 350 ms safety margin remains after the word; the residual room tone
-        # at the end of the take is removed.
-        self.assertIn(SpeechCut(950, 2000, 'silence'), plan.cuts)
+        self.assertIn(SpeechCut(1410, 2400, 'silence'), plan.cuts)
 
     def test_speech_edit_keeps_a_pause_without_safe_margins(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -7778,13 +7825,12 @@ class BrollUnitTests(SimpleTestCase):
             defaults={}, custom_block_id=None, block_id=1, trim_start_ms=0, trim_end_ms=None,
             block=SimpleNamespace(key='cta'),
         )
-        ranges = {'cta': (10000, 30000)}
         decisions = BrollTimelineService._select_candidates(
-            [asset], [{'asset_id': asset.public_id, 'allowed_range_ms': ranges['cta']}],
-            [{'start_ms': 21000, 'end_ms': 23000, 'text': 'Faça sua inscrição na conferência'}],
-            {'placements': [{'asset_id': asset.public_id, 'start_ms': 21000, 'end_ms': 25000,
-                             'display_mode': 'OVERLAY', 'confidence': .9}]},
-            ranges, BrollTimelineService.DEFAULTS, [],
+            [asset], [{'id': 1, 'start_ms': 21000, 'end_ms': 23000, 'text': 'Faça sua inscrição na conferência'}],
+            {'placements': [{'asset_id': asset.public_id, 'found': True, 'candidates': [
+                {'cue_id': 1, 'display_mode': 'OVERLAY', 'confidence': .9},
+            ]}]},
+            30000, BrollTimelineService.DEFAULTS, [],
         )
         self.assertEqual([(item['display_mode'], item['start_ms'], item['end_ms']) for item in decisions],
                          [('OVERLAY', 21000, 25000)])

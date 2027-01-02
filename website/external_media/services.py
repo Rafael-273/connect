@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import bisect
 import inspect
 import json
 from io import BytesIO
@@ -16,7 +15,7 @@ import subprocess
 import textwrap
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from struct import error as StructError, unpack
 from tempfile import TemporaryDirectory
@@ -37,6 +36,7 @@ from website.models.external_media import (
     BackgroundMusicTrack,
     ExternalMediaJob,
     ExternalMediaProject,
+    ExternalMediaTranscript,
     GlossaryTerm,
     MediaAsset,
     MediaTemplatePlugin,
@@ -62,6 +62,7 @@ from .audio_validation import AudioValidationService
 from .auto_reframe import AUTO_REFRAME_PLAN_VERSION, AutoReframePlan, AutoReframeService, ReframeKeyframe
 from .background_voice import BackgroundVoiceRemovalService
 from .broll import BrollRenderService, BrollTimelineService, import_missing_template_brolls
+from .caption_segmentation import segment_timed_captions
 from . import source_audio
 from .canonical import (
     EditDecisionSetBuilder,
@@ -76,6 +77,7 @@ from .ffmpeg_runner import FFmpegRunner
 from .media_input import MediaInput, RemoteMediaSource, StoredMediaFile, media_input_factory
 from .quality_control import MediaQualityService
 from .speech_edit import SpeechCut, SpeechEditAnalyzer, SpeechEditPlan, SpeechEditService
+from .subtitle_language_review import SubtitleLanguageReview
 from .workspace import JobWorkspace
 
 logger = logging.getLogger(__name__)
@@ -262,7 +264,7 @@ class TranscriptionService:
 
     def transcribe(self, chunks: list[AudioChunk], language: str | None) -> list[TranscriptionSegment]:
         detailed = self.transcribe_detailed(chunks, language)
-        return self.group_for_subtitles(detailed)
+        return self.group_for_subtitles(detailed, language=language)
 
     def transcribe_detailed(
         self, chunks: list[AudioChunk], language: str | None, *, preserve_disfluencies=False, allow_empty=False,
@@ -308,27 +310,12 @@ class TranscriptionService:
         clean = self._remove_chunk_overlap(result)
         return clean
 
-    @classmethod
-    def group_for_subtitles(cls, detailed, block_boundaries_ms=None):
-        if not detailed:
-            return detailed
-        boundaries = sorted({int(value) for value in (block_boundaries_ms or []) if value and value > 0})
-        if not all(item.granularity == 'word' for item in detailed):
-            bounded = []
-            for item in detailed:
-                index = bisect.bisect_right(boundaries, (item.start_ms + item.end_ms) / 2)
-                start = max(item.start_ms, boundaries[index - 1] if index else 0)
-                end = min(item.end_ms, boundaries[index] if index < len(boundaries) else item.end_ms)
-                bounded.append(TranscriptionSegment(start, end, item.text, item.granularity))
-            return bounded
-        bounded = []
-        for bucket in cls._bucket_by_boundaries(detailed, boundaries):
-            index = bisect.bisect_right(boundaries, (bucket[0].start_ms + bucket[0].end_ms) / 2)
-            for cue in cls._group_words(bucket):
-                start = max(cue.start_ms, boundaries[index - 1] if index else 0)
-                end = min(cue.end_ms, boundaries[index] if index < len(boundaries) else cue.end_ms)
-                bounded.append(TranscriptionSegment(start, end, cue.text, cue.granularity))
-        return bounded
+    @staticmethod
+    def group_for_subtitles(detailed, block_boundaries_ms=None, *, style=None, language='pt'):
+        return segment_timed_captions(
+            detailed, block_boundaries_ms, limit=style.max_characters if style else None,
+            uppercase=bool(style and style.uppercase), language=language,
+        )
 
     @staticmethod
     def recover_cached_words(detailed, cached_words):
@@ -375,18 +362,6 @@ class TranscriptionService:
         ]
 
     @staticmethod
-    def _bucket_by_boundaries(items, block_boundaries_ms):
-        boundaries = sorted({int(value) for value in (block_boundaries_ms or []) if value and value > 0})
-        if not boundaries:
-            return [list(items)]
-        buckets = [[] for _ in range(len(boundaries) + 1)]
-        for item in items:
-            anchor = (item.start_ms + item.end_ms) / 2
-            index = bisect.bisect_right(boundaries, anchor)
-            buckets[index].append(item)
-        return [bucket for bucket in buckets if bucket]
-
-    @staticmethod
     def _remove_chunk_overlap(segments):
         clean = []
         for segment in segments:
@@ -399,43 +374,6 @@ class TranscriptionService:
                 )
             clean.append(segment)
         return clean
-
-    @staticmethod
-    def _group_words(words):
-        cues = []
-        current = []
-
-        def joined(items):
-            value = ''
-            for item in items:
-                token = item.text
-                if not value or token[:1] in '.,!?;:)]}' or token.startswith("'"):
-                    value += token
-                else:
-                    value += ' ' + token
-            return value.strip()
-
-        def flush():
-            if not current:
-                return
-            cues.append(TranscriptionSegment(
-                start_ms=current[0].start_ms,
-                end_ms=current[-1].end_ms,
-                text=joined(current),
-                granularity='segment',
-            ))
-            current.clear()
-
-        for word in words:
-            if current and word.start_ms - current[-1].end_ms > 900:
-                flush()
-            current.append(word)
-            text = joined(current)
-            duration = current[-1].end_ms - current[0].start_ms
-            if len(text) >= 42 or duration >= 4500 or (duration >= 1200 and text.endswith(('.', '!', '?'))):
-                flush()
-        flush()
-        return cues
 
 
 class TranslationService:
@@ -3259,13 +3197,13 @@ class ExternalMediaProjectPipeline:
                 MediaTemplatePlugin.Code.SUBTITLE_PT,
                 MediaTemplatePlugin.Code.TRANSLATION_EN,
             } & plugin_codes)
-            # A multicamera edit needs the same word-level timing used by
-            # subtitles, even when the template does not display captions.
-            # Without it, the cameras can be aligned but there is no editorial
-            # context from which to create automatic timeline decisions.
-            needs_editorial_transcript = wants_subtitles or project.block_media.filter(
-                camera_role='SECONDARY',
-            ).exists()
+            speech_edit_enabled = bool({
+                MediaTemplatePlugin.Code.SILENCE_REMOVAL,
+                MediaTemplatePlugin.Code.FILLER_REMOVAL,
+            } & plugin_codes)
+            # Speech editing and multicamera decisions also need the original word clock.
+            has_secondary_camera = project.block_media.filter(camera_role='SECONDARY').exists()
+            needs_editorial_transcript = wants_subtitles or speech_edit_enabled or has_secondary_camera
             self.projects.initialize_steps(project, plugins)
             self._step(project, 'upload', ProjectPipelineStep.Status.FINISHED, 'Uploads conferidos')
             self._update(project, ExternalMediaProject.Status.ASSEMBLING, 8, 'Organizando seus vídeos')
@@ -3299,10 +3237,6 @@ class ExternalMediaProjectPipeline:
                 )
                 if auto_reframe_plugin:
                     self._step(project, MediaTemplatePlugin.Code.AUTO_TRACKING, ProjectPipelineStep.Status.RUNNING)
-                speech_edit_enabled = bool({
-                    MediaTemplatePlugin.Code.SILENCE_REMOVAL,
-                    MediaTemplatePlugin.Code.FILLER_REMOVAL,
-                } & {plugin.code for plugin in plugins})
                 used_auto_reframe = self.assembly.assemble(
                     assembly_sources, assembled, assembly_preset, workdir,
                     lut_path=lut_path,
@@ -3331,9 +3265,12 @@ class ExternalMediaProjectPipeline:
                     )
                 self._step(project, 'assembly', ProjectPipelineStep.Status.FINISHED)
                 job = self._create_render_job(project, assembled)
-                self._persist_canonical_state(project, job.pk, self._source_manifest)
+                # These plans refer to the previous assembly clock and must be measured again.
+                previous_configuration = dict(project.configuration or {})
+                for key in ('speech_edit_plan', 'speech_edit_preview', 'background_voice_plan'):
+                    previous_configuration.pop(key, None)
                 project.configuration = {
-                    **(project.configuration or {}),
+                    **previous_configuration,
                     'proxy_pipeline': True,
                     'analysis_source_duration_ms': self.assembly._duration_ms(assembled),
                     'analysis_timing_version': ASSEMBLY_TIMING_VERSION,
@@ -3348,7 +3285,10 @@ class ExternalMediaProjectPipeline:
             self._update(project, ExternalMediaProject.Status.PROCESSING, 22, 'Preparando seu projeto')
             if needs_editorial_transcript:
                 media_pipeline = ExternalMediaPipeline()
-                media_pipeline.prepare_subtitle_tracks(job.pk)
+                if wants_subtitles or has_secondary_camera:
+                    media_pipeline.prepare_subtitle_tracks(job.pk)
+                else:
+                    media_pipeline.prepare_subtitle_tracks(job.pk, optional_transcription=True)
                 for code in (MediaTemplatePlugin.Code.SUBTITLE_PT, MediaTemplatePlugin.Code.TRANSLATION_EN):
                     if code in plugin_codes:
                         self._step(project, code, ProjectPipelineStep.Status.FINISHED)
@@ -4944,11 +4884,17 @@ class ExternalMediaProjectPipeline:
         ]
 
     @staticmethod
-    def ensure_editor_render_job(project, *, subtitle_style=None):
+    def editor_subtitle_style(project):
+        if project.render_job_id:
+            return project.render_job.subtitle_style
+        return project_editor_settings(project).subtitle_style or SubtitleStyle.objects.filter(is_active=True).first()
+
+    @classmethod
+    def ensure_editor_render_job(cls, project, *, subtitle_style=None):
         if project.render_job_id:
             return project.render_job
         version = project_editor_settings(project)
-        style = subtitle_style or version.subtitle_style or SubtitleStyle.objects.filter(is_active=True).first()
+        style = subtitle_style or cls.editor_subtitle_style(project)
         if not style:
             raise ValueError('Cadastre um estilo de legenda ativo para finalizar o projeto.')
         job = ExternalMediaJob.objects.create(
@@ -5049,6 +4995,7 @@ class ExternalMediaPipeline:
         self.storage = StorageService()
         self.audio = AudioExtractor()
         self.transcription = TranscriptionService()
+        self.subtitle_language_review = SubtitleLanguageReview()
         self.translation = TranslationService()
         self.subtitles = SubtitleService()
         self.renderer = RenderService(subtitle_service=self.subtitles)
@@ -5082,7 +5029,7 @@ class ExternalMediaPipeline:
         except Exception:
             logger.warning('dashboard_thumbnail_failed job=%s', job.pk, exc_info=True)
 
-    def prepare_subtitle_tracks(self, job_id):
+    def prepare_subtitle_tracks(self, job_id, *, optional_transcription=False):
         job = self._get_job(job_id)
         try:
             self._update(job, ExternalMediaJob.Status.EXTRACTING_AUDIO, 12, 'Preparando o áudio')
@@ -5101,22 +5048,32 @@ class ExternalMediaPipeline:
                     for plugin in TemplateService.enabled_plugins(project)
                 ))
                 from .take_suggestions import cached_project_transcript
+                language = self._transcription_language(job)
                 detailed = cached_project_transcript(
-                    project, self._transcription_language(job), source=video_path,
+                    project, language, source=video_path,
                 ) if project else None
                 if detailed is None:
-                    chunks = self.audio.extract(video_path, workdir)
-                    detailed = self.transcription.transcribe_detailed(
-                        chunks,
-                        self._transcription_language(job),
-                        preserve_disfluencies=preserve_disfluencies,
-                    )
+                    try:
+                        chunks = self.audio.extract(video_path, workdir)
+                        detailed = self.transcription.transcribe_detailed(
+                            chunks, language, preserve_disfluencies=preserve_disfluencies, allow_empty=True,
+                        )
+                    except (AIServiceError, ExternalMediaError, OSError):
+                        if not optional_transcription:
+                            raise
+                        logger.warning('Transcrição indisponível para edição de fala no job %s.', job.pk, exc_info=True)
+                        detailed = []
                     if project and any(item.granularity != 'word' for item in detailed):
                         cached_words = cached_project_transcript(
-                            project, self._transcription_language(job),
+                            project, language,
                             source=video_path, allow_partial=True,
                         ) or []
                         detailed = self.transcription.recover_cached_words(detailed, cached_words)
+                # Save the original clock and wording before any audio edits or linguistic changes.
+                if detailed:
+                    ExternalMediaTranscript.objects.get_or_create(
+                        job_id=job.pk, defaults={'segments': lambda: [asdict(item) for item in detailed]},
+                    )
                 # Off-context detection reasons about the raw, un-edited transcript
                 # (same timeline as the freshly assembled master) so its suggested
                 # cuts line up with `remove_segment` operations at final render.
@@ -5134,8 +5091,13 @@ class ExternalMediaPipeline:
                         for item in detailed if item.granularity == 'word'
                     ]}
                     project.save(update_fields=['configuration', 'update_at'])
+                if detailed and not optional_transcription and self.subtitle_language_review.supports(language):
+                    self._update(job, ExternalMediaJob.Status.GENERATING_SUBTITLES, 44, 'Revisando o texto das legendas')
+                    detailed = self.subtitle_language_review.review(detailed)
                 boundaries = self._block_boundaries_ms(job)
-                segments = self.transcription.group_for_subtitles(detailed, boundaries)
+                segments = self.transcription.group_for_subtitles(
+                    detailed, boundaries, style=job.subtitle_style, language=language,
+                )
                 self._update(job, ExternalMediaJob.Status.GENERATING_SUBTITLES, 52, 'Sincronizando as legendas')
                 source_track = self._save_source_track(job, segments)
                 if project and not source_track.human_reviewed:
@@ -5147,7 +5109,7 @@ class ExternalMediaPipeline:
                     review_cues = [
                         {'index': index, 'text': segment.text, 'start_ms': segment.start_ms, 'end_ms': segment.end_ms}
                         for index, segment in enumerate(segments, 1)
-                        if any(segment.text == item.text and segment.start_ms >= item.start_ms
+                        if any(segment.start_ms >= item.start_ms
                                and segment.end_ms <= item.end_ms for item in ambiguous)
                     ]
                     project.configuration = {
@@ -5512,19 +5474,22 @@ class ExternalMediaPipeline:
         for code in plugins:
             ExternalMediaProjectPipeline._step(project, code, ProjectPipelineStep.Status.RUNNING)
         configuration = {}
-        for plugin in plugins.values():
-            configuration.update(plugin.configuration or {})
+        for code in (MediaTemplatePlugin.Code.FILLER_REMOVAL, MediaTemplatePlugin.Code.SILENCE_REMOVAL):
+            if code in plugins:
+                configuration.update(plugins[code].configuration or {})
         wav_path = workdir / 'speech_analysis.wav'
-        self.speech_editor.extract_analysis_audio(video_path, wav_path)
-        plan = self.speech_analyzer.analyze(
-            detailed,
-            wav_path,
-            self.speech_editor.duration_ms(video_path),
-            remove_silence=remove_silence,
-            remove_fillers=remove_fillers,
-            configuration=configuration,
-            block_ranges=(project.configuration or {}).get('block_ranges'),
-        )
+        duration_ms = self.speech_editor.duration_ms(video_path)
+        plan = SpeechEditPlan((), duration_ms)
+        if detailed:
+            try:
+                self.speech_editor.extract_analysis_audio(video_path, wav_path, channels=2 if remove_silence else 1)
+                plan = self.speech_analyzer.analyze(
+                    detailed, wav_path, duration_ms,
+                    remove_silence=remove_silence, remove_fillers=remove_fillers,
+                    configuration=configuration, block_ranges=(project.configuration or {}).get('block_ranges'),
+                )
+            except (ExternalMediaError, OSError):
+                logger.warning('Áudio indisponível para edição de fala no job %s.', job.pk, exc_info=True)
         plan = plan.without_ranges((project.configuration or {}).get('protected_block_ranges'))
         proxy_pipeline = bool((project.configuration or {}).get('proxy_pipeline'))
         final_path = video_path

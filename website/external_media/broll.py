@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import tempfile
 from copy import deepcopy
 from pathlib import Path
 
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.urls import reverse
 from django.db import transaction
@@ -18,6 +18,7 @@ from website.ai import AIServiceError, get_ai_service
 from website.forms.external_media import IMAGE_EXTENSIONS
 from website.models.external_media import ExternalMediaProject, MediaTemplatePlugin, ProjectBrollAsset, SubtitleCue
 
+from .broll_placement import PLACEMENT_INSTRUCTIONS, PLACEMENT_SCHEMA, placement_duration_ms, rank_candidates
 from .ffmpeg_runner import FFmpegRunner
 from .exceptions import ExternalMediaError
 from .media_input import RemoteMediaSource, media_input_factory
@@ -98,23 +99,45 @@ class BrollTimelineService:
         assets = list(project.broll_assets.filter(is_enabled=True).select_related('block', 'custom_block'))
         if not config.get('enabled') or not assets:
             return []
-        existing = {
-            str(item.get('asset_id')): item
-            for item in ((project.configuration or {}).get('broll_decisions') or [])
-        }
-        missing = [asset for asset in assets if str(asset.public_id) not in existing]
+        asset_ids = {str(asset.public_id) for asset in assets}
+        existing = [item for item in ((project.configuration or {}).get('broll_decisions') or [])
+                    if str(item.get('asset_id')) in asset_ids]
+        placed = {str(item['asset_id']) for item in existing}
+        missing = [asset for asset in assets if str(asset.public_id) not in placed]
         if missing and not getattr(project, 'current_timeline_revision_id', None):
-            generated = cls._generate(project, missing, config, ai_service=ai_service, occupied=list(existing.values()))
-            generated = cls._fill_block_defaults(project, missing, config, generated, list(existing.values()))
+            occupied = [item for item in existing if not item.get('removed')]
+            generated = cls._generate(project, missing, config, ai_service=ai_service, occupied=occupied)
+            generated = cls._fill_block_defaults(project, missing, config, generated, occupied)
             for item in generated:
                 item['time_basis'] = 'edited'
-            existing.update({str(item['asset_id']): item for item in generated})
+            existing.extend(generated)
             project.configuration = {
                 **(project.configuration or {}),
-                'broll_decisions': list(existing.values()),
+                'broll_decisions': existing,
             }
             project.save(update_fields=['configuration', 'update_at'])
-        return [deepcopy(existing[str(asset.public_id)]) for asset in assets if str(asset.public_id) in existing]
+        return [deepcopy(item) for item in existing if not item.get('removed')]
+
+    @staticmethod
+    def editorial_decisions_for_reprocess(project):
+        """Keep edits and removals from the last timeline when refreshing automatic placement."""
+        seeds = (project.configuration or {}).get('broll_decisions') or []
+        removed = {item['asset_id']: item for item in seeds if item.get('removed')}
+        revision = project.current_timeline_revision or project.approved_timeline_revision
+        if not revision:
+            return deepcopy(list(removed.values()) + [item for item in seeds if item.get('source') == 'USER'])
+        items = (revision.timeline or {}).get('brolls') or []
+        current = {item['id']: item for item in items}
+        retained = []
+        for item in items:
+            automatic = item.get('auto') or {}
+            changed = any(item.get(key) != value for key, value in automatic.items())
+            if item.get('source') == 'USER' or changed:
+                retained.append({**item, 'source': 'USER', 'time_basis': 'edited'})
+        for seed in seeds:
+            if not seed.get('removed') and current.get(seed.get('id'), {}).get('asset_id') != seed['asset_id']:
+                removed[seed['asset_id']] = {'asset_id': seed['asset_id'], 'removed': True}
+        return deepcopy(retained + list(removed.values()))
 
     @classmethod
     def _fill_block_defaults(cls, project, assets, config, generated, existing):
@@ -122,24 +145,13 @@ class BrollTimelineService:
         groups = {}
         for asset in assets:
             key = cls._asset_block_key(asset)
-            if key != 'project-main' and key in ranges:
+            if not (asset.description or '').strip() and key != 'project-main' and key in ranges:
                 groups.setdefault(key, []).append(asset)
         result = list(generated)
+        selected = {item['asset_id'] for item in generated}
         for key, block_assets in groups.items():
-            selected = {item['asset_id'] for item in result}
             unplaced = [asset for asset in block_assets if str(asset.public_id) not in selected]
-            if not unplaced:
-                continue
-            defaults = cls._place_block_assets(unplaced, ranges[key], config, existing + result)
-            if len(defaults) < len(unplaced):
-                # A semantic candidate may consume the whole scene. Try a
-                # compact layout using the whole group before omitting assets.
-                other = [item for item in result if item.get('block_key') != key]
-                compact = cls._place_block_assets(block_assets, ranges[key], config, existing + other)
-                if len(compact) > len(block_assets) - len(unplaced) + len(defaults):
-                    result = other + compact
-                    continue
-            result.extend(defaults)
+            result.extend(cls._place_block_assets(unplaced, ranges[key], config, existing + result))
         return result
 
     @classmethod
@@ -236,12 +248,20 @@ class BrollTimelineService:
         block_ranges = cls._clip_block_ranges(clips)
         result = []
         for decision in decisions:
+            if decision.get('removed'):
+                continue
             asset = assets.get(str(decision.get('asset_id')))
             if not asset:
                 logger.warning(
                     'broll_decision_skipped_missing_asset project=%s asset_id=%s',
                     project.public_id, decision.get('asset_id'),
                 )
+                continue
+            if decision.get('source') == 'USER' and decision.get('time_basis') == 'edited':
+                start = max(0, int(decision['start_ms']))
+                end = min(duration_ms, int(decision['end_ms']))
+                if start < end:
+                    result.append({**deepcopy(decision), 'start_ms': start, 'end_ms': end})
                 continue
             block_key = cls._asset_block_key(asset)
             edited = decision.get('time_basis') == 'edited'
@@ -278,147 +298,117 @@ class BrollTimelineService:
         if not config.get('auto_placement') or not project.render_job_id:
             return []
         ranges = cls._configured_block_ranges(project)
-        described = [
-            (asset, cls._asset_block_key(asset)) for asset in assets
-            if (asset.description or '').strip()
-        ]
-        described = [(asset, key) for asset, key in described if key in ranges or key == 'project-main']
-        if not described:
+        groups = {}
+        for asset in assets:
+            key = cls._asset_block_key(asset)
+            if (asset.description or '').strip() and (key in ranges or key == 'project-main'):
+                groups.setdefault(key, []).append(asset)
+        if not groups:
             return []
         cues = list(SubtitleCue.objects.filter(
             track__job=project.render_job, track__is_source=True,
-        ).values('start_ms', 'end_ms', 'text').order_by('start_ms'))
+        ).values('start_ms', 'end_ms', 'text').order_by('start_ms', 'pk'))
         cues = [cue for cue in cues if cue['text'].strip()]
-        if not cues and not (project.configuration or {}).get('speech_edit_plan'):
-            cues = cls._placement_cues(project, ranges, described)
+        if not cues and not ((project.configuration or {}).get('speech_edit_plan') or {}).get('cuts'):
+            relevant = None if 'project-main' in groups else [ranges[key] for key in groups]
+            cues = cls._placement_cues(project, ranges, relevant)
         if not cues:
-            logger.info('broll_placement_no_transcript project=%s described=%s', project.public_id, len(described))
-            return []
-        request_assets = []
-        transcript_end = max(cue['end_ms'] for cue in cues)
-        for asset, block_key in described:
-            start, end = ranges.get(block_key, (0, transcript_end))
-            if not cls._has_speech(cues, start, end):
-                continue
-            request_assets.append({
-                'asset_id': str(asset.public_id), 'media_type': asset.media_type,
-                'description': asset.description, 'block_name': getattr(asset.block, 'name', '') if asset.block_id else '',
-                'duration_ms': asset.duration_ms, 'block_key': block_key,
-                'allowed_range_ms': [start, end],
-            })
-        if not request_assets:
-            return []
-        prompt = json.dumps({'assets': request_assets, 'transcript': cues}, ensure_ascii=False)
-        instructions = """Você é um editor de vídeo. Para cada B-roll, compare o significado da descrição com as falas no seu allowed_range_ms. Quando várias descrições compartilham um tema, priorize o detalhe que distingue cada mídia, como um lugar, um público ou uma quantidade. Reconheça números escritos por extenso e relações sem palavras em comum. Proponha até três candidatos por asset, ordenados por relevância, com timestamps reais em milissegundos dentro do intervalo permitido. Comece junto à fala específica e considere a duração da mídia e os demais B-rolls para evitar sobreposição. Omita assets sem correspondência relevante. A confiança é um indicador heurístico de 0 a 1. Escolha FULLSCREEN para imagens ilustrativas e OVERLAY para QR codes, logos e cards. Responda somente JSON: {"placements":[{"asset_id":"uuid","candidates":[{"start_ms":0,"end_ms":5000,"display_mode":"FULLSCREEN|OVERLAY","confidence":0.8}]}]}."""
-        try:
-            raw = (ai_service or get_ai_service()).generate_text(
-                prompt, instructions=instructions,
-                model=getattr(settings, 'EXTERNAL_MEDIA_BROLL_MODEL', settings.EXTERNAL_MEDIA_OFF_CONTEXT_MODEL),
-                max_output_tokens=max(1000, len(request_assets) * 250),
-            )
-            data = cls._parse_json(raw)
-            return cls._select_candidates(assets, request_assets, cues, data, ranges, config, occupied or [])
-        except (AIServiceError, ValueError, TypeError, KeyError, json.JSONDecodeError):
-            logger.exception('broll_auto_placement_failed project=%s', project.public_id)
+            logger.info('broll_placement_no_transcript project=%s', project.public_id)
             return []
 
-    @staticmethod
-    def _has_speech(cues, start, end):
-        return end > start and any(cue['start_ms'] < end and cue['end_ms'] > start for cue in cues)
+        anchors = [{**cue, 'id': index} for index, cue in enumerate(cues, 1)]
+        project_end = max(max(cue['end_ms'] for cue in anchors), max((right for _, right in ranges.values()), default=0))
+        selected = []
+        for key, block_assets in sorted(groups.items(), key=lambda entry: entry[0] == 'project-main'):
+            start, end = ranges.get(key, (0, project_end))
+            block_cues = [cue for cue in anchors if start <= cue['start_ms'] < cue['end_ms'] <= end]
+            if not block_cues:
+                continue
+            prompt = json.dumps({
+                'block_key': key,
+                'assets': [{
+                    'asset_id': str(asset.public_id), 'media_type': asset.media_type,
+                    'description': asset.description, 'duration_ms': placement_duration_ms(asset),
+                } for asset in block_assets],
+                'transcript': block_cues,
+            }, ensure_ascii=False)
+            try:
+                raw = (ai_service or get_ai_service()).generate_text(
+                    prompt, instructions=PLACEMENT_INSTRUCTIONS,
+                    model=settings.EXTERNAL_MEDIA_BROLL_MODEL,
+                    response_schema=PLACEMENT_SCHEMA, timeout=20,
+                    max_output_tokens=max(1000, len(block_assets) * 250),
+                )
+                selected.extend(cls._select_candidates(
+                    block_assets, block_cues, cls._parse_json(raw), end, config, (occupied or []) + selected,
+                ))
+            except (AIServiceError, ValueError, TypeError):
+                logger.warning('broll_auto_placement_failed project=%s block=%s', project.public_id, key, exc_info=True)
+        return selected
 
     @classmethod
-    def _placement_cues(cls, project, ranges, described):
+    def _placement_cues(cls, project, ranges, relevant_ranges):
         from .services import AudioExtractor, ExternalMediaPipeline, TranscriptionService
         from .take_suggestions import cached_project_transcript
 
         job = project.render_job
         language = ExternalMediaPipeline._transcription_language(job)
-        boundaries = sorted({end for _, end in ranges.values()})
+        boundaries = sorted({point for limits in ranges.values() for point in limits})
 
         def as_cues(words):
             return [
                 {'start_ms': segment.start_ms, 'end_ms': segment.end_ms, 'text': segment.text}
-                for segment in TranscriptionService.group_for_subtitles(words, boundaries)
-                if segment.text.strip()
+                for segment in TranscriptionService.group_for_subtitles(words, boundaries, language=language)
             ]
 
-        cached = as_cues(cached_project_transcript(project, language, allow_partial=True) or [])
-        if cached and all(
-            key not in ranges or ranges[key][1] <= ranges[key][0] or cls._has_speech(cached, *ranges[key])
-            for _, key in described
-        ):
-            return cached
         try:
+            configuration = project.configuration or {}
+            # Background voice removal may have replaced the assembled audio and shifted its clock.
+            if not (configuration.get('background_voice_plan') or {}).get('cuts'):
+                cached = cached_project_transcript(
+                    project, language, configuration.get('analysis_source_duration_ms'), required_ranges=relevant_ranges,
+                )
+                if cached is not None:
+                    return as_cues(cached)
             media_input = media_input_factory(job.original_video)
             with JobWorkspace(project.public_id, 'broll-analysis', estimated_bytes=media_input.workspace_estimate()) as workspace:
                 chunks = AudioExtractor().extract(media_input.get_ffmpeg_input(), workspace.path)
                 words = TranscriptionService().transcribe_detailed(chunks, language, allow_empty=True)
-            assembled = as_cues(words)
-            return assembled or cached
-        except (ExternalMediaError, AIServiceError):
+            return as_cues(words)
+        except (ExternalMediaError, AIServiceError, OSError, BotoCoreError, ClientError):
             logger.warning('broll_placement_transcript_failed project=%s', project.public_id, exc_info=True)
-            return cached
+            return []
 
     @classmethod
-    def _select_candidates(cls, assets, requested, cues, data, ranges, config, occupied):
-        """Validate suggestions against actual speech and allocate the strongest non-conflicting candidates."""
-        if not isinstance(data, dict) or not isinstance(data.get('placements'), list):
-            raise ValueError('Invalid B-roll response')
+    def _select_candidates(cls, assets, cues, data, block_end, config, occupied):
         by_id = {str(asset.public_id): asset for asset in assets}
-        bounds = {item['asset_id']: item['allowed_range_ms'] for item in requested}
-        candidates = []
-        for placement in data['placements']:
-            if not isinstance(placement, dict):
-                continue
-            asset_id = str(placement.get('asset_id', ''))
-            if asset_id not in bounds or asset_id not in by_id:
-                continue
-            options = placement.get('candidates', [placement])
-            if not isinstance(options, list):
-                continue
-            for option in options[:3]:
-                if not isinstance(option, dict):
-                    continue
-                try:
-                    start, end = int(option['start_ms']), int(option['end_ms'])
-                    confidence = float(option['confidence'])
-                    mode = str(option.get('display_mode', 'FULLSCREEN')).upper()
-                    asset = by_id[asset_id]
-                    trim_start = int(asset.trim_start_ms or 0)
-                    available = (asset.trim_end_ms or asset.duration_ms or 0) - trim_start
-                    if (not math.isfinite(confidence) or not .65 <= confidence <= 1 or
-                        mode not in ('FULLSCREEN', 'OVERLAY') or start < bounds[asset_id][0] or
-                        end > bounds[asset_id][1] or end - start < 1500 or
-                        (asset.media_type == ProjectBrollAsset.MediaType.VIDEO and available and end - start > available) or
-                        not any(cue['start_ms'] < end and cue['end_ms'] > start for cue in cues)):
-                        continue
-                    candidates.append((confidence, asset_id, start, end, mode))
-                except (KeyError, TypeError, ValueError, OverflowError):
-                    continue
+        candidates = rank_candidates(data, by_id, cues, block_end)
         selected, used = [], set()
-        intervals = [(int(item['start_ms']), int(item['end_ms'])) for item in occupied
-                     if item.get('enabled', True) and item.get('start_ms') is not None and item.get('end_ms') is not None]
-        for confidence, asset_id, start, end, mode in sorted(candidates, key=lambda item: (-item[0], item[2], item[1])):
-            if asset_id in used or any(start < right and end > left for left, right in intervals):
+        intervals = [(int(item['start_ms']), int(item['end_ms']), int(item.get('layer') or 0))
+                     for item in occupied if item.get('enabled', True)
+                     and item.get('start_ms') is not None and item.get('end_ms') is not None]
+        for confidence, asset_id, start, end, mode in candidates:
+            if asset_id in used:
                 continue
             if mode == 'OVERLAY' and not config.get('allow_overlay'):
                 mode = 'FULLSCREEN'
             decision = cls._decision(by_id[asset_id], start, end, mode, confidence, config)
+            layer = decision['layer']
+            if any(layer == lane and start < right and end > left for left, right, lane in intervals):
+                continue
             decision['source_out_ms'] = decision['source_in_ms'] + end - start
             selected.append(decision)
             used.add(asset_id)
-            intervals.append((start, end))
-            logger.info('broll_placement_selected asset_id=%s start_ms=%s end_ms=%s confidence=%.2f candidates=%s',
-                        asset_id, start, end, confidence, sum(item[1] == asset_id for item in candidates))
-        logger.info('broll_placement_summary requested=%s candidates=%s selected=%s cues=%s',
-                    len(requested), len(candidates), len(selected), len(cues))
+            intervals.append((start, end, layer))
         return selected
 
     @classmethod
     def _decision(cls, asset, start, end, display_mode, confidence, config):
-        motion = str((asset.defaults or {}).get('motion') or config.get('image_motion') or 'AUTO').upper()
+        defaults = asset.defaults or {}
+        motion = str(defaults.get('motion') or config.get('image_motion') or 'AUTO').upper()
         if motion == 'AUTO':
             motion = 'ZOOM_IN' if asset.media_type == ProjectBrollAsset.MediaType.IMAGE else 'NONE'
+        layer = defaults.get('layer')
         transition = str(config.get('default_transition') or 'FADE').upper()
         source_in = int(getattr(asset, 'trim_start_ms', 0) or 0)
         source_out = int(getattr(asset, 'trim_end_ms', 0) or 0)
@@ -427,6 +417,7 @@ class BrollTimelineService:
         return {
             'id': f'broll-{asset.public_id}', 'type': 'BROLL', 'asset_id': str(asset.public_id),
             'media_type': asset.media_type, 'block_key': cls._asset_block_key(asset),
+            'layer': max(0, min(20, layer)) if type(layer) is int else 0,
             'start_ms': int(start), 'end_ms': int(end), 'source_in_ms': source_in,
             'source_out_ms': max(source_in + 1, source_out), 'display_mode': display_mode,
             'fit': 'COVER', 'crop_mode': 'SMART' if config.get('smart_crop') else 'CENTER',
@@ -441,7 +432,7 @@ class BrollTimelineService:
     @classmethod
     def _normalize_decision(cls, asset, decision, start, end, config):
         base = cls._decision(asset, start, end, decision.get('display_mode', 'FULLSCREEN'), decision.get('confidence', 1), config)
-        for key in ('source_in_ms', 'source_out_ms', 'display_mode', 'fit', 'crop_mode', 'transform', 'motion', 'entry', 'exit', 'source', 'enabled'):
+        for key in ('source_in_ms', 'source_out_ms', 'display_mode', 'fit', 'crop_mode', 'transform', 'motion', 'entry', 'exit', 'source', 'enabled', 'layer'):
             if key in decision:
                 base[key] = deepcopy(decision[key])
         base['auto'] = {key: deepcopy(value) for key, value in base.items() if key != 'auto'}

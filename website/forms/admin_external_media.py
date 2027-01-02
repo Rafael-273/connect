@@ -257,6 +257,21 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
         initial='balanced',
         required=False,
     )
+    trim_take_lead_silence = forms.ChoiceField(
+        label='Aparar silêncio no início', choices=[('yes', 'Sim'), ('no', 'Não')], initial='yes', required=False,
+    )
+    trim_take_tail_silence = forms.ChoiceField(
+        label='Aparar silêncio no final', choices=[('yes', 'Sim'), ('no', 'Não')], initial='yes', required=False,
+    )
+    trim_internal_silence = forms.ChoiceField(
+        label='Encurtar pausas internas', choices=[('yes', 'Sim'), ('no', 'Não')], initial='yes', required=False,
+    )
+    silence_lead_margin_ms = forms.IntegerField(
+        label='Margem antes da fala (ms)', min_value=500, max_value=1000, initial=750, required=False,
+    )
+    silence_tail_margin_ms = forms.IntegerField(
+        label='Margem depois da fala (ms)', min_value=500, max_value=1000, initial=750, required=False,
+    )
     filler_terms = forms.ModelMultipleChoiceField(
         label='Vícios de fala ativos',
         queryset=SpeechFillerTerm.objects.none(),
@@ -420,6 +435,13 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
                                 text__in=configured_words,
                             ),
                         )
+                silence_plugin = instance.plugins.filter(code=MediaTemplatePlugin.Code.SILENCE_REMOVAL).first()
+                if silence_plugin:
+                    silence_configuration = silence_plugin.configuration or {}
+                    for key in ('trim_take_lead_silence', 'trim_take_tail_silence', 'trim_internal_silence'):
+                        initial.setdefault(key, 'yes' if silence_configuration.get(key, True) else 'no')
+                    for key in ('silence_lead_margin_ms', 'silence_tail_margin_ms'):
+                        initial.setdefault(key, silence_configuration.get(key, 750))
         super().__init__(*args, **kwargs)
         for field_name, field in self.fields.items():
             if field_name in {'spoken_languages', 'advanced_plugins'}:
@@ -654,6 +676,15 @@ class AdminMediaTemplateVersionForm(forms.ModelForm):
                     'filler_words': filler_words,
                     'word_safety_margin_ms': 100,
                 }
+                if code == MediaTemplatePlugin.Code.SILENCE_REMOVAL:
+                    for key in ('trim_take_lead_silence', 'trim_take_tail_silence', 'trim_internal_silence'):
+                        value = self.cleaned_data.get(key)
+                        if value:
+                            configuration[key] = value == 'yes'
+                    for key in ('silence_lead_margin_ms', 'silence_tail_margin_ms'):
+                        value = self.cleaned_data.get(key)
+                        if value is not None:
+                            configuration[key] = value
             if plugin:
                 plugin.order = order
                 plugin.is_enabled = code in selected_codes
@@ -863,7 +894,7 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
             existing = {str(item.pk): item for item in self.instance.default_brolls.all()} if self.instance.pk else {}
             seen = set()
             for item in brolls:
-                if not isinstance(item, dict) or not isinstance(item.get('description'), str) or not item['description'].strip() or len(item['description']) > 500:
+                if not isinstance(item, dict) or not isinstance(item.get('description'), str) or len(item['description']) > 500:
                     raise ValueError
                 if item.get('id'):
                     key = str(item['id'])
@@ -886,7 +917,7 @@ class AdminMediaTemplateBlockForm(forms.ModelForm):
         except forms.ValidationError as exc:
             self.add_error('brolls_raw', exc)
         except (TypeError, ValueError):
-            self.add_error('brolls_raw', 'Confira os arquivos e informe uma descrição para cada B-roll.')
+            self.add_error('brolls_raw', 'Confira os arquivos e use até 500 caracteres na descrição de cada B-roll.')
         return cleaned_data
 
     def save_brolls(self):

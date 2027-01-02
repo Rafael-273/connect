@@ -365,6 +365,15 @@ class ExternalMediaJob(BaseModel):
         return sum(asset.download_count for asset in self.assets.all())
 
 
+class ExternalMediaTranscript(models.Model):
+    """Unedited transcript in the original audio clock for a processing job."""
+
+    job = models.OneToOneField(
+        ExternalMediaJob, on_delete=models.CASCADE, primary_key=True, related_name='original_transcript',
+    )
+    segments = models.JSONField(editable=False)
+
+
 class SubtitleTrack(BaseModel):
     class TranslationStatus(models.TextChoices):
         CURRENT = 'CURRENT', 'Atualizada'

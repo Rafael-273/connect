@@ -321,6 +321,7 @@ class SourceAnalysisIntegrationTests(ExternalMediaFixtureMixin, TestCase):
         self.assertIsNone(cached_project_transcript(self.project, 'pt', 2000))
         self.assertIsNone(cached_project_transcript(self.project, 'en', 1400))
 
+    @override_settings(EXTERNAL_MEDIA_SUBTITLE_REVIEW_ENABLED=True)
     def test_later_editor_pipeline_skips_extraction_and_whisper_when_cache_matches(self):
         from website.external_media.canonical import SourceManifestBuilder
         from website.external_media.services import ExternalMediaPipeline
@@ -331,8 +332,10 @@ class SourceAnalysisIntegrationTests(ExternalMediaFixtureMixin, TestCase):
         self.project.configuration = {'source_manifest': manifest, 'analysis_source_block_ranges': [
             {'start_ms': 0, 'end_ms': 1400, 'label': manifest['sources'][0]['id']},
         ]}
-        job = SimpleNamespace(pk=77, public_id='test-job', original_video=self.item.file, project=self.project,
-                              original_language='pt', output_languages=['pt'], translation_model='')
+        stored_job = self.make_job()
+        job = SimpleNamespace(pk=stored_job.pk, public_id='test-job', original_video=self.item.file, project=self.project,
+                              original_language='pt', output_languages=['pt'], translation_model='',
+                              subtitle_style=stored_job.subtitle_style)
         pipeline = ExternalMediaPipeline()
         pipeline._get_job = Mock(return_value=job)
         pipeline._update = Mock()
@@ -341,12 +344,15 @@ class SourceAnalysisIntegrationTests(ExternalMediaFixtureMixin, TestCase):
         pipeline._apply_speech_edit = Mock(side_effect=lambda j, v, w, d: d)
         pipeline._apply_noise_analysis = Mock()
         pipeline._save_source_track = Mock()
+        pipeline.subtitle_language_review.review = Mock(side_effect=lambda words: words)
         self.duration.return_value = 1400
         self.extract.reset_mock()
         self.transcribe.reset_mock()
-        pipeline.prepare_subtitle_tracks(77)
+        pipeline.prepare_subtitle_tracks(job.pk)
         self.extract.assert_not_called()
         self.transcribe.assert_not_called()
+        self.assertEqual(pipeline.subtitle_language_review.review.call_args.args[0][0].start_ms, 200)
+        self.assertEqual(stored_job.original_transcript.segments[0]['start_ms'], 200)
         self.assertEqual(pipeline._save_source_track.call_args.args[1][0].start_ms, 200)
 
     def test_partial_chunk_checkpoint_resumes_without_repeating_successful_chunk(self):

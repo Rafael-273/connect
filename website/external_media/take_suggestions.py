@@ -174,7 +174,7 @@ def apply_automatic_suggestions(cache):
 @profiled('take_analysis')
 def analyze_source(media_id):
     """Hash original, claim cache lease, checkpoint chunks, then make optional suggestions."""
-    from .services import AudioExtractor, TranscriptionService, TranslationService, VideoAssemblyService
+    from .services import AudioExtractor, ExternalMediaProjectPipeline, TranscriptionService, TranslationService, VideoAssemblyService
     from .media_input import media_input_factory, RemoteMediaSource
 
     item = ProjectBlockMedia.objects.select_related('project__template_version', 'take_analysis').filter(pk=media_id).first()
@@ -270,7 +270,9 @@ def analyze_source(media_id):
                 translations = dict(cache.translations or {})
                 if target and target not in translations:
                     words = [TranscriptionSegment(**value) for value in cache.transcript]
-                    segments = TranscriptionService.group_for_subtitles(words)
+                    segments = TranscriptionService.group_for_subtitles(
+                        words, style=ExternalMediaProjectPipeline.editor_subtitle_style(item.project), language=language,
+                    )
                     cues = [SimpleNamespace(cue_index=index, text=segment.text)
                             for index, segment in enumerate(segments, 1)]
                     translated = []
@@ -331,8 +333,8 @@ def remap_source_transcript(items, start_ms, end_ms, offset_ms):
     return result
 
 
-def cached_project_transcript(project, language, duration_ms=None, *, source=None, allow_partial=False):
-    """Reuse timestamped takes on the assembly clock, optionally skipping gaps."""
+def cached_project_transcript(project, language, duration_ms=None, *, source=None, allow_partial=False, required_ranges=None):
+    """Reuse timestamped takes on the assembly clock, optionally scoped to fully cached ranges."""
     from .canonical import ProjectProcessingState
     if not project or project.current_timeline_revision_id or project.approved_timeline_revision_id:
         return None
@@ -345,10 +347,27 @@ def cached_project_transcript(project, language, duration_ms=None, *, source=Non
         return None
     media = {str(item.pk): item for item in project.block_media.select_related('take_analysis')}
     boundaries_by_source = {boundary.get('label'): boundary for boundary in boundaries}
+    if required_ranges is not None:
+        if any(entry.get('id') not in boundaries_by_source for entry in sources):
+            return None
+        # Skip unrelated blocks only when the assembly ranges cover each requested block.
+        ordered = sorted(boundaries, key=lambda item: item['start_ms'])
+        for left, right in required_ranges:
+            covered = left
+            for part in ordered:
+                if part['start_ms'] <= covered < part['end_ms']:
+                    covered = part['end_ms']
+            if covered < right:
+                return None
     result = []
     cursor = 0
+    use_assembly_offset = allow_partial or required_ranges is not None
     for index, source in enumerate(sources):
-        boundary = boundaries_by_source.get(source.get('id')) if allow_partial else boundaries[index]
+        boundary = boundaries_by_source.get(source.get('id')) if use_assembly_offset else boundaries[index]
+        if required_ranges is not None and not any(
+            boundary['start_ms'] < right and boundary['end_ms'] > left for left, right in required_ranges
+        ):
+            continue
         item = media.get(source.get('source_reference'))
         cache = item.take_analysis if item else None
         if (
@@ -365,7 +384,7 @@ def cached_project_transcript(project, language, duration_ms=None, *, source=Non
         # Encoder padding and legacy assembly must not introduce cumulative drift.
         if boundary.get('label') != source.get('id'):
             return None
-        offset = boundary.get('start_ms') if allow_partial else cursor
+        offset = boundary.get('start_ms') if use_assembly_offset else cursor
         if (
             offset is None or length <= 0
             or boundary.get('start_ms') != offset or boundary.get('end_ms') != offset + length
@@ -380,7 +399,7 @@ def cached_project_transcript(project, language, duration_ms=None, *, source=Non
             return None
         result.extend(words)
         cursor += length
-    if allow_partial:
+    if allow_partial or required_ranges is not None:
         return sorted(result, key=lambda word: word.start_ms)
     if duration_ms is None:
         if source is None:

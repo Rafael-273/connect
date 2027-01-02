@@ -38,6 +38,7 @@ celery==5.4.0
 redis==6.1.0
 watchdog==6.0.0
 numpy==1.26.4
+webrtcvad-wheels==2.0.14
 opencv-python-headless==4.10.0.84
 render_sdk==0.7.0
 bleach==6.2.0

@@ -2347,6 +2347,7 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
             project.started_at = None
             project.finished_at = None
             project.stage_started_at = timezone.now()
+            editorial_brolls = BrollTimelineService.editorial_decisions_for_reprocess(project)
             project.current_timeline_revision = None
             project.editorial_version = F('editorial_version') + 1
             project.approved_timeline_revision = None
@@ -2356,7 +2357,10 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
             configuration.pop('_reopened_for_review', None)
             from website.external_media.video_enhancement import OPTION
             configuration.pop(OPTION, None)
-            configuration.pop('broll_decisions', None)
+            if editorial_brolls:
+                configuration['broll_decisions'] = editorial_brolls
+            else:
+                configuration.pop('broll_decisions', None)
             project.configuration = configuration
             project.save(update_fields=[
                 'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'stage_started_at',
@@ -3429,6 +3433,8 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
             if any(key not in sources or not sources[key][1] for key in ids):
                 raise ValueError('Há áudio indisponível na faixa selecionada. Verifique os arquivos da timeline.')
             selected = sorted((sources[key] for key in dict.fromkeys(ids)), key=lambda pair: pair[0]['start_ms'])
+            caption_style = style or ExternalMediaProjectPipeline.editor_subtitle_style(project)
+            language = project.editor_settings.original_language
             duration = timeline['sequence']['duration_ms']
             mapped = []
             transcriber = None
@@ -3461,8 +3467,8 @@ class ExternalMediaProjectPreviewTranscribeAudioView(ExternalMediaRequiredMixin,
                         if transcriber is None:
                             transcriber = TranscriptionService()
                         segments = transcriber.group_for_subtitles(transcriber.transcribe_detailed(
-                            chunks, project.editor_settings.original_language, allow_empty=True,
-                        ))
+                            chunks, language, allow_empty=True,
+                        ), style=caption_style, language=language)
                     for segment in segments:
                         left = max(start, start + round(segment.start_ms / rate))
                         right = min(end, start + round(segment.end_ms / rate))

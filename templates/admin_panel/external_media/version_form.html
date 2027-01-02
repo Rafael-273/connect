@@ -464,7 +464,7 @@
                                 <p class="font-semibold text-gray-900">{{ choice.choice_label }}</p>
                                 <p class="text-xs text-gray-500 mt-1">
                                     {% if choice.data.value == 'silence_removal' %}
-                                    Tenta cortar pausas silenciosas para deixar o vídeo mais direto.
+                                    Ajusta o silêncio nas extremidades e as pausas internas preservando a fala.
                                     {% elif choice.data.value == 'filler_removal' %}
                                     Tenta limpar vícios de fala como “é…”, “ahn…” e repetições desnecessárias.
                                     {% elif choice.data.value == 'auto_tracking' %}
@@ -512,9 +512,13 @@
                                 <p class="text-xs text-gray-500 mt-2">{{ form.filler_terms.help_text }}</p>
                             </div>
                         </div>
-                        <div class="block-help mt-4">
-                            A proteção de 100 ms ao redor das palavras é sempre aplicada. Respirações e pausas após frases
-                            recebem espaço extra; se houver dúvida sobre uma sílaba, o trecho é mantido.
+                        <div id="silence-settings" class="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                            <div>{{ form.trim_take_lead_silence.label_tag }}{{ form.trim_take_lead_silence }}{{ form.trim_take_lead_silence.errors }}</div>
+                            <div>{{ form.trim_take_tail_silence.label_tag }}{{ form.trim_take_tail_silence }}{{ form.trim_take_tail_silence.errors }}</div>
+                            <div>{{ form.trim_internal_silence.label_tag }}{{ form.trim_internal_silence }}{{ form.trim_internal_silence.errors }}</div>
+                            <div>{{ form.silence_lead_margin_ms.label_tag }}{{ form.silence_lead_margin_ms }}{{ form.silence_lead_margin_ms.errors }}</div>
+                            <div>{{ form.silence_tail_margin_ms.label_tag }}{{ form.silence_tail_margin_ms }}{{ form.silence_tail_margin_ms.errors }}</div>
+                            <p class="text-xs text-gray-500 md:col-span-2 xl:col-span-3">A margem padrão é de 750 ms em cada extremidade. Em caso de dúvida sobre fala ou respiração, o corte é evitado.</p>
                         </div>
                         {% if form.speech_edit_profile.errors %}<p class="text-xs text-red-600 mt-2">{{ form.speech_edit_profile.errors.0 }}</p>{% endif %}
                         {% if form.filler_terms.errors %}<p class="text-xs text-red-600 mt-2">{{ form.filler_terms.errors.0 }}</p>{% endif %}
@@ -2357,6 +2361,7 @@
         );
         const settings = byId('speech-edit-settings');
         if (settings) settings.classList.toggle('hidden', !silence?.checked && !fillers?.checked);
+        byId('silence-settings')?.classList.toggle('hidden', !silence?.checked);
     }
     function syncAudioIntelligentUI() {
         const mixingEnabled = byId('id_audio_mixing_enabled')?.checked;
@@ -2555,8 +2560,8 @@
             label.className = 'block mt-2 text-xs font-bold text-gray-600'; label.textContent = 'Descrição para posicionamento';
             const description = document.createElement('textarea');
             description.className = 'mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-sm font-normal';
-            description.rows = 2; description.maxLength = 500; description.required = true;
-            description.value = entry.description || ''; description.placeholder = 'Ex.: Pessoas adorando durante o culto';
+            description.rows = 2; description.maxLength = 500;
+            description.value = entry.description || ''; description.placeholder = 'Ex.: Exibir quando o orador mencionar a construção do novo templo';
             label.appendChild(description); details.append(name, label);
             const actions = document.createElement('div'); actions.className = 'template-broll-actions';
             [['↑', 'Mover para cima', -1], ['↓', 'Mover para baixo', 1]].forEach(([text, title, direction]) => {

@@ -43,6 +43,7 @@ from .external_media import (
     YouTubeAudioImport,
     ColorLUT,
     ExternalMediaJob,
+    ExternalMediaTranscript,
     ExternalMediaProject,
     ExternalMediaProjectExport,
     GlossaryTerm,

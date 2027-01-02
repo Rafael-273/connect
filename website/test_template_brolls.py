@@ -13,7 +13,7 @@ from website.forms.admin_external_media import AdminMediaTemplateBlockForm
 from website.external_media.services import ExternalMediaProjectPipeline
 from website.models.external_media import (
     ExternalMediaProject, MediaTemplate, MediaTemplateBlock, MediaTemplateVersion,
-    ProjectBlockMedia, ProjectBrollAsset, TemplateBrollAsset,
+    ProjectBlockMedia, ProjectBrollAsset, SubtitleCue, SubtitleTrack, TemplateBrollAsset,
 )
 from website.models.ministry_membership import MinistryMembership
 from website.test_external_media import ExternalMediaFixtureMixin
@@ -168,3 +168,52 @@ class TemplateBrollTests(ExternalMediaFixtureMixin, TestCase):
             (item['block_key'], item['start_ms'], item['end_ms'])
             for item in project.current_timeline_revision.timeline['brolls']
         ], [('convite', 0, 3000), ('final', 5000, 8000)])
+
+    def test_pipeline_freezes_matching_template_asset_and_omits_unmatched_one(self):
+        self.version.interactive_preview_enabled = False
+        self.version.subtitles_enabled = False
+        self.version.save(update_fields=['interactive_preview_enabled', 'subtitles_enabled'])
+        job = self.make_job()
+        project = ExternalMediaProject.objects.create(
+            name='Novo templo', template_version=self.version, created_by=self.member, render_job=job,
+        )
+        ProjectBlockMedia.objects.create(
+            project=project, block=self.block, duration_ms=20000, original_filename='take.mp4',
+            file=SimpleUploadedFile('take.mp4', b'video'),
+        )
+        for index, description in enumerate(('Quando mencionar a expansão da igreja', 'Quando anunciar o batismo')):
+            TemplateBrollAsset.objects.create(
+                block=self.block, position=index, description=description, original_filename=f'foto-{index}.png',
+                file=SimpleUploadedFile(f'foto-{index}.png', b'image'),
+            )
+        track = SubtitleTrack.objects.create(job=job, is_source=True, language='pt')
+        SubtitleCue.objects.create(track=track, cue_index=1, start_ms=10000, end_ms=15000,
+                                   text='As obras da nossa futura casa de culto avançaram.')
+        pipeline = ExternalMediaProjectPipeline()
+        pipeline.assembly.assemble = Mock(return_value=False)
+        pipeline.assembly._duration_ms = Mock(return_value=20000)
+        pipeline.assembly.last_block_ranges = [{'block_key': self.block.key, 'start_ms': 0, 'end_ms': 20000}]
+        pipeline._materialize = Mock(return_value=([], None, None))
+        pipeline._create_render_job = Mock(return_value=job)
+        pipeline.render = Mock()
+
+        def select(prompt, **kwargs):
+            payload = json.loads(prompt)
+            first, second = payload['assets']
+            [cue] = payload['transcript']
+            return json.dumps({'placements': [
+                {'asset_id': first['asset_id'], 'found': True, 'candidates': [
+                    {'cue_id': cue['id'], 'confidence': .95, 'display_mode': 'FULLSCREEN'},
+                ]},
+                {'asset_id': second['asset_id'], 'found': False, 'candidates': []},
+            ]})
+
+        with patch('website.external_media.broll.get_ai_service') as ai:
+            ai.return_value.generate_text.side_effect = select
+            pipeline.run(project.pk)
+        ai.return_value.generate_text.assert_called_once()
+        pipeline.render.assert_called_once_with(project.pk)
+        project.refresh_from_db()
+        self.assertEqual(project.broll_assets.count(), 2)
+        [placed] = project.current_timeline_revision.timeline['brolls']
+        self.assertEqual((placed['start_ms'], placed['end_ms'], placed['source']), (10000, 13000, 'AI'))
