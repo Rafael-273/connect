@@ -20,6 +20,34 @@ Abra **Mídia**, selecione **Vídeo principal** ou **Nova camada visual** e esco
 
 Os sinalizadores aceitam `true` ou `false` e começam ativos. Um fornecedor só é consultado quando há chave e o sinalizador está ativo. Quando o fornecedor rejeita a chave, ele é retirado das opções e a rejeição é armazenada por 15 minutos. Trocar a chave invalida essa identificação do cache. Use o portal de cada fornecedor para criar e habilitar a aplicação.
 
+## Diagnóstico de importação
+
+O web pesquisa e reproduz a prévia com suas próprias credenciais. Depois que o
+pedido entra na fila, o worker consulta o fornecedor novamente para obter a
+versão de download e validar o item. Uma busca bem-sucedida confirma a
+configuração do web. Confira o log da execução remota ou do worker Celery para
+identificar o que aconteceu na importação.
+
+- `stock_import_provider_error` com `reason=provider_not_configured` indica que
+  o fornecedor não está configurado ou habilitado no worker. Copie a chave do
+  fornecedor ativo para o ambiente do worker e verifique o sinalizador
+  `*_ENABLED`.
+- `reason=provider_credentials_rejected` indica rejeição pela API ou uma
+  rejeição recente ainda em cache. Confirme a chave no ambiente do worker.
+- `stock_media_cache_unavailable using_local_cache` indica que o processo usou
+  o cache em memória. O worker pode consultar a API sem o Redis compartilhado,
+  desde que tenha a chave do fornecedor.
+
+Para listar os fornecedores ativos sem exibir as chaves, execute no ambiente
+que deseja verificar:
+
+```sh
+python manage.py shell -c "from website.external_media.stock.providers import configured; print(', '.join(configured()) or 'Nenhum fornecedor ativo')"
+```
+
+Depois de corrigir o ambiente e carregar a nova configuração no worker, use
+**Tentar novamente** na própria importação.
+
 ## APIs e licenças
 
 - **Pixabay.** Vídeos e imagens, com `safesearch=true` e cache de páginas de pesquisa de 24 horas. Licença e atribuição seguem a origem do item. Os limites são informados nos cabeçalhos da API. [Documentação da API](https://pixabay.com/api/docs/) · [Licença](https://pixabay.com/service/license-summary/)

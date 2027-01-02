@@ -27,6 +27,10 @@ class InvalidCredentials(ProviderUnavailable):
     pass
 
 
+class ProviderNotConfigured(ProviderUnavailable):
+    pass
+
+
 def number(value, default=0):
     try:
         value = float(value)

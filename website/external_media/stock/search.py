@@ -13,7 +13,7 @@ from django.core import signing
 
 from ...models.external_media import StockBlockedTerm
 from .cache import stock_cache
-from .providers import InvalidCredentials, ProviderUnavailable, StockError, configured
+from .providers import InvalidCredentials, ProviderNotConfigured, ProviderUnavailable, StockError, configured
 
 BATCH_SIZE = 15
 CURSOR_TTL = 1800
@@ -156,10 +156,10 @@ def read_ticket(token):
 def resolve(provider, kind, identifier, *, preview_only=False):
     adapter = configured().get(provider)
     if not adapter or kind not in adapter.kinds:
-        raise StockError('O fornecedor selecionado está indisponível.')
+        raise ProviderNotConfigured('O fornecedor selecionado está indisponível.')
     cache = stock_cache()
     if cache.get(adapter.state_key('unauthorized')):
-        raise StockError('O fornecedor selecionado está indisponível.')
+        raise InvalidCredentials('Credencial indisponível.')
     key = adapter.state_key(f'asset:{kind}:{identifier}')
     item = cache.get(adapter.state_key(f'preview:{kind}:{identifier}')) if preview_only else None
     item = item or cache.get(key)

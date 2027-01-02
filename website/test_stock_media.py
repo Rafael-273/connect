@@ -237,6 +237,54 @@ class StockEditorTests(EditorFixture, TestCase):
             self.assertEqual(response.status_code, 202, response.content)
         return response.json()['import'], dispatch.call_count
 
+    def test_import_reports_missing_worker_configuration_and_can_retry(self):
+        item = Pixabay('pixabay-test').normalize(stock_hit('pixabay', 7), 'video')
+        queued, _ = self.enqueue(item, 'layer')
+        with (
+            override_settings(PIXABAY_API_KEY=''),
+            patch('website.external_media.stock.imports.download') as transfer,
+            self.assertLogs('website.external_media.stock.imports', level='WARNING') as logs,
+        ):
+            run_import(queued['id'])
+        transfer.assert_not_called()
+        self.assertIn('provider=pixabay reason=provider_not_configured', logs.output[0])
+        job = StockImport.objects.get(pk=queued['id'])
+        self.assertEqual((job.status, job.stage), (StockImport.State.ERROR, 'validating'))
+        self.assertIn('Pixabay está indisponível no serviço de importação', job.error)
+
+        with patch('website.views.stock_media.dispatch') as dispatch, self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self.endpoint, json.dumps({
+                'action': 'retry', 'request_id': queued['request_id'],
+            }), content_type='application/json')
+        self.assertEqual(response.status_code, 202, response.content)
+        dispatch.assert_called_once_with(job.pk, 2)
+        with (
+            patch.object(Pixabay, 'details', return_value=item),
+            patch('website.external_media.stock.imports.download', side_effect=StockError('Transferência de teste')) as transfer,
+        ):
+            run_import(job.pk, attempt=2)
+        transfer.assert_called_once()
+        job.refresh_from_db()
+        self.assertEqual((job.attempt, job.stage, job.error), (2, 'download', 'Transferência de teste'))
+
+    def test_import_distinguishes_cached_and_live_credential_rejection(self):
+        item = Pixabay('pixabay-test').normalize(stock_hit('pixabay', 7), 'video')
+        first, _ = self.enqueue(item, 'layer')
+        second, _ = self.enqueue(item, 'layer')
+        with (
+            patch('website.external_media.stock.providers.requests.get', return_value=Mock(status_code=403)) as get,
+            self.assertLogs('website.external_media.stock.imports', level='WARNING') as logs,
+        ):
+            run_import(first['id'])
+            run_import(second['id'])
+        get.assert_called_once()
+        self.assertEqual(len(logs.output), 2)
+        self.assertTrue(all('reason=provider_credentials_rejected' in line for line in logs.output))
+        self.assertNotIn('pixabay-test', ' '.join(logs.output))
+        jobs = StockImport.objects.filter(pk__in=[first['id'], second['id']])
+        self.assertTrue(all(job.status == StockImport.State.ERROR and 'Pixabay recusou a credencial' in job.error
+                            for job in jobs))
+
     @skipUnless(shutil.which(settings.FFMPEG_BINARY), 'FFmpeg indisponível')
     def test_import_main_video_layer_and_shared_storage_with_real_proxies(self):
         adapter = Pixabay('pixabay-test')

@@ -24,7 +24,7 @@ from ..exceptions import ExternalMediaError
 from ..ffmpeg_runner import FFmpegRunner
 from ..preview import TimelineRevisionService
 from ..workspace import JobWorkspace
-from .providers import StockError, safe_url
+from .providers import PROVIDERS, InvalidCredentials, ProviderNotConfigured, StockError, safe_url
 from .search import Moderation, resolve
 
 logger = logging.getLogger(__name__)
@@ -360,8 +360,20 @@ def run_import(job_id, attempt=1):
             StockImport.objects.filter(pk=job.pk, attempt=attempt).update(provider_notified=True)
         _place(job)
     except ValueError as error:
+        message = str(error)
+        if isinstance(error, (ProviderNotConfigured, InvalidCredentials)):
+            provider = PROVIDERS.get(job.provider)
+            name = provider.name if provider else 'O fornecedor selecionado'
+            if isinstance(error, ProviderNotConfigured):
+                reason = 'provider_not_configured'
+                message = f'{name} está indisponível no serviço de importação. Confira a configuração do worker.'
+            else:
+                reason = 'provider_credentials_rejected'
+                message = f'{name} recusou a credencial usada na importação. Confira a chave do fornecedor.'
+            logger.warning('stock_import_provider_error job=%s attempt=%s provider=%s reason=%s',
+                           job_id, attempt, job.provider, reason)
         StockImport.objects.filter(pk=job_id, attempt=attempt).update(
-            status=StockImport.State.ERROR, error=str(error)[:255], updated_at=timezone.now(),
+            status=StockImport.State.ERROR, error=message[:255], updated_at=timezone.now(),
         )
     except Exception:
         logger.exception('stock_import_failed job=%s', job_id)

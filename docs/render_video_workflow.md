@@ -28,6 +28,13 @@ Copie da hospedagem principal as variáveis de banco e mídia: `DB_NAME`,
 `AWS_S3_REGION_NAME`, `OPENAI_API_KEY` e as configurações
 `EXTERNAL_MEDIA_*` usadas em produção.
 
+Para importar vídeos e imagens da biblioteca do editor, configure também no
+Workflow as mesmas chaves dos fornecedores ativos no web. Use
+`PIXABAY_API_KEY`, `COVERR_API_KEY` e `PEXELS_API_KEY` conforme os fornecedores
+habilitados, com os respectivos sinalizadores `*_ENABLED` quando definidos.
+Após atualizar o ambiente do Workflow, use **Tentar novamente** na importação
+que falhou. Consulte o [diagnóstico da biblioteca](banco_midias_externas.md#diagnóstico-de-importação).
+
 Para o modo de streaming, configure também:
 
 ```text
