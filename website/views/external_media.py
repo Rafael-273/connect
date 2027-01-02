@@ -107,6 +107,7 @@ from ..external_media.broll import (
 )
 from ..external_media.render_workflow import (
     RenderWorkflowError, enqueue_project as enqueue_render_project, enqueue_video_work, reconcile_project_render,
+    reconcile_project_run, refresh_queued_project_run,
 )
 from ..external_media.services import StorageService
 from ..external_media.subtitle_reviews import SubtitleReviewService
@@ -2309,6 +2310,17 @@ class ExternalMediaProjectCustomBlockMediaReorderView(ExternalMediaRequiredMixin
 
 class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
     def post(self, request, public_id):
+        if settings.RENDER_WORKFLOW_ENABLED:
+            project_id = ExternalMediaProject.objects.filter(public_id=public_id).values_list('pk', flat=True).first()
+            if project_id is not None:
+                reconcile_project_run(project_id)
+        try:
+            return self._request_run(request, public_id)
+        except RenderWorkflowError as exc:
+            messages.warning(request, str(exc))
+            return redirect('external_media_project_detail', public_id=public_id)
+
+    def _request_run(self, request, public_id):
         with transaction.atomic():
             project = get_object_or_404(
                 ExternalMediaProject.objects.select_for_update().prefetch_related(
@@ -2348,6 +2360,7 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
             project.started_at = None
             project.finished_at = None
             project.stage_started_at = timezone.now()
+            project.celery_task_id = ''
             editorial_brolls = BrollTimelineService.editorial_decisions_for_reprocess(project)
             project.current_timeline_revision = None
             project.editorial_version = F('editorial_version') + 1
@@ -2364,25 +2377,30 @@ class ExternalMediaProjectRunView(ExternalMediaRequiredMixin, View):
                 configuration.pop('broll_decisions', None)
             project.configuration = configuration
             project.save(update_fields=[
-                'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'stage_started_at',
+                'status', 'progress', 'current_step', 'error_message', 'started_at', 'finished_at', 'stage_started_at', 'celery_task_id',
                 'current_timeline_revision', 'approved_timeline_revision',
                 'preview_dirty', 'final_render_outdated', 'configuration', 'editorial_version', 'update_at',
             ])
             project.preview_sessions.update(current_revision=None, undo_stack=[], redo_stack=[])
             if settings.RENDER_WORKFLOW_ENABLED:
-                self._enqueue(project.pk)
+                try:
+                    task_id = enqueue_render_project(project.pk, 'run', require_new=True)
+                    if task_id:
+                        project.celery_task_id = task_id
+                        project.save(update_fields=['celery_task_id'])
+                except RenderWorkflowError:
+                    raise
+                except Exception:
+                    logger.exception('project_run_enqueue_failed project=%s', project.pk)
+                    raise RenderWorkflowError('Não foi possível registrar o envio ao Render. Tente novamente.') from None
             else:
                 transaction.on_commit(lambda: self._enqueue(project.pk))
-        messages.success(request, 'Pipeline iniciado em segundo plano.')
+        messages.success(request, 'Processamento solicitado.')
         return redirect('external_media_project_detail', public_id=public_id)
 
     @staticmethod
     def _enqueue(project_id):
         try:
-            if settings.RENDER_WORKFLOW_ENABLED:
-                task_id = enqueue_render_project(project_id, 'run')
-                ExternalMediaProject.objects.filter(pk=project_id).update(celery_task_id=task_id or '')
-                return
             enqueue_render_project(project_id, 'run')
         except Exception:
             ExternalMediaProject.objects.filter(pk=project_id).update(
@@ -3870,13 +3888,16 @@ class ExternalMediaProjectStatusView(ExternalMediaRequiredMixin, View):
         project = get_object_or_404(ExternalMediaProject, public_id=public_id)
         if project.status in {project.Status.PENDING, project.Status.ASSEMBLING, project.Status.PROCESSING}:
             try:
-                from website.models.processing_costs import ProcessingRun
-                from website.processing_costs.on_demand import recover_one
-                run = ProcessingRun.objects.filter(project=project, operation__in=['project-run', 'project-render', 'review-render'],
-                    created_at__gte=project.started_at or project.created_at).order_by('-created_at').first()
-                if run:
-                    recover_one(project_id=project.pk, run_id=run.pk)
-                    project.refresh_from_db()
+                if project.status == project.Status.PENDING and project.progress == 2 and not project.started_at:
+                    refresh_queued_project_run(project)
+                else:
+                    from website.models.processing_costs import ProcessingRun
+                    from website.processing_costs.on_demand import recover_one
+                    run = ProcessingRun.objects.filter(project=project, operation__in=['project-run', 'project-render', 'review-render'],
+                        created_at__gte=project.started_at or project.created_at).order_by('-created_at').first()
+                    if run:
+                        recover_one(project_id=project.pk, run_id=run.pk)
+                        project.refresh_from_db()
             except Exception:
                 logger.warning('project_status_recovery_unavailable', exc_info=False)
         elapsed_seconds, estimated_remaining_seconds, estimate_source = project_processing_estimate(project)

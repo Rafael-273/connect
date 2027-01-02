@@ -7,6 +7,8 @@ Celery-only deployment remain usable until the integration is enabled.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
@@ -44,16 +46,63 @@ def _blocking_runs(operation, primary_id, secondary_id=None):
     ).order_by('-created_at')
 
 
-def reconcile_project_render(project_id):
+def _reconcile_project_operation(project_id, operation):
     if not enabled():
         return
     from website.processing_costs.on_demand import recover_one
 
-    run = _blocking_runs('project-render', project_id).filter(
+    run = _blocking_runs(operation, project_id).filter(
         project_id=project_id, external_id__isnull=False,
     ).exclude(external_id='').first()
     if run:
         recover_one(project_id=project_id, run_id=run.pk)
+
+
+def reconcile_project_render(project_id):
+    _reconcile_project_operation(project_id, 'project-render')
+
+
+def reconcile_project_run(project_id):
+    _reconcile_project_operation(project_id, 'project-run')
+
+
+def refresh_queued_project_run(project):
+    """Recover the current submission or surface a queue entry the provider cannot run."""
+    if not enabled():
+        return
+    from website.models.processing_costs import ProcessingRun
+    from website.processing_costs.on_demand import recover_one
+    from website.processing_costs.reconcile import TERMINAL
+
+    run = ProcessingRun.objects.filter(
+        project=project, provider='render', operation='project-run', primary_id=str(project.pk),
+    ).order_by('-created_at').first()
+    stage = project.stage_started_at
+    queued_at = stage or project.created_at
+    is_current = run and (run.created_at >= queued_at or bool(run.external_id and run.external_id == project.celery_task_id))
+    # An older confirmed run can be checked safely. Only a current intent can be resent.
+    if is_current or (run and run.external_id):
+        recover_one(project_id=project.pk, run_id=run.pk)
+        run.refresh_from_db()
+        project.refresh_from_db()
+    if project.status != project.Status.PENDING or project.progress != 2 or project.started_at or project.stage_started_at != stage:
+        return
+
+    if run and run.dispatch_status == 'expired' and not run.external_id:
+        error = 'O Render não confirmou o envio. Verifique a execução anterior no Render antes de tentar novamente.'
+    elif is_current and run.status in TERMINAL:
+        error = 'A execução no Render terminou antes de iniciar o projeto. Você pode gerar o vídeo novamente.'
+    elif not is_current and (not run or run.status in TERMINAL) and timezone.now() - queued_at >= timedelta(minutes=2):
+        error = 'Nenhuma execução foi registrada no Render para este envio. Você pode gerar o vídeo novamente.'
+    else:
+        return
+
+    type(project).objects.filter(pk=project.pk, status=project.Status.PENDING, progress=2,
+        started_at__isnull=True, stage_started_at=stage).update(
+        status=project.Status.ERROR, current_step='Processamento não iniciado no Render',
+        error_message=error, finished_at=timezone.now(), update_at=timezone.now(),
+    )
+    project.refresh_from_db()
 
 
 def enqueue_video_work(operation, primary_id, secondary_id=None, *, require_new=False):
@@ -99,8 +148,8 @@ def enqueue_video_work(operation, primary_id, secondary_id=None, *, require_new=
         if existing:
             if require_new:
                 if existing.dispatch_status == 'expired':
-                    raise RenderWorkflowError('O envio anterior precisa ser verificado no Render antes de aprovar novamente.')
-                raise RenderWorkflowError('A renderização anterior ainda aguarda confirmação no Render. Tente novamente em instantes.')
+                    raise RenderWorkflowError('O envio anterior precisa ser verificado no Render antes de tentar novamente.')
+                raise RenderWorkflowError('A execução anterior ainda está ativa ou aguarda confirmação no Render. Tente novamente em instantes.')
             return existing.external_id
         intent = create_intent(operation, primary_id, secondary_id, task_name, payload)
         if connection.in_atomic_block and len(connection.atomic_blocks) > 1:

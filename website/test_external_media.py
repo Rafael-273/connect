@@ -3135,7 +3135,7 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertTrue(project.celery_task_id)
         self.assertIsNone(project.started_at)
         self.assertIsNone(project.finished_at)
-        enqueue.assert_called_once_with(project.pk, 'run')
+        enqueue.assert_called_once_with(project.pk, 'run', require_new=True)
         self.assertEqual(project.celery_task_id, 'workflow-id')
         self.assertEqual(project.block_media.count(), 1)
 
@@ -3167,12 +3167,30 @@ class ExternalMediaProjectTests(ExternalMediaFixtureMixin, TestCase):
         self.assertEqual(project.status, ExternalMediaProject.Status.PENDING)
         self.assertEqual(project.current_step, 'Projeto adicionado à fila')
         self.assertTrue(project.celery_task_id)
-        enqueue.assert_called_once_with(project.pk, 'run')
+        enqueue.assert_called_once_with(project.pk, 'run', require_new=True)
         self.assertEqual(project.celery_task_id, 'workflow-id')
         self.assertIsNone(project.current_timeline_revision_id)
         self.assertEqual(project.configuration['broll_decisions'], [
             {**edited, 'source': 'USER', 'time_basis': 'edited'}, {'asset_id': 'removido', 'removed': True},
         ])
+
+    @override_settings(RENDER_WORKFLOW_ENABLED=True)
+    def test_reprocessing_keeps_the_project_editable_while_a_previous_render_run_blocks_dispatch(self):
+        from website.external_media.render_workflow import RenderWorkflowError
+
+        project = self.make_project()
+        ProjectBlockMedia.objects.create(
+            project=project, block=self.block, position=1, original_filename='video.mp4',
+            file=SimpleUploadedFile('video.mp4', b'video', content_type='video/mp4'), file_size=5,
+        )
+        with patch('website.views.external_media.enqueue_render_project', side_effect=RenderWorkflowError('Execução anterior ativa.')) as enqueue:
+            response = self.client.post(reverse('external_media_project_run', args=[project.public_id]), follow=True)
+
+        enqueue.assert_called_once_with(project.pk, 'run', require_new=True)
+        self.assertContains(response, 'Execução anterior ativa.')
+        project.refresh_from_db()
+        self.assertEqual(project.status, ExternalMediaProject.Status.DRAFT)
+        self.assertEqual(project.progress, 0)
 
     def test_finished_project_can_reopen_interactive_review_without_reprocessing(self):
         project = self.make_project()
