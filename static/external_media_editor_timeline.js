@@ -1,6 +1,32 @@
 /* Optimistic editorial operations on the canonical timeline, without a second store. */
 (function(root){
     'use strict';
+    function stackElementLayers(items) {
+        const rows = [];
+        // Later items paint on top within a compositor layer.
+        for (const item of [...items].reverse()) {
+            let row = rows.find(placed => placed.every(clip => clip.end <= item.start || clip.start >= item.end));
+            if (!row) {
+                row = [];
+                rows.push(row);
+            }
+            row.push(item);
+        }
+        return rows;
+    }
+
+    function brollTimelineRows(elements) {
+        const layers = new Map();
+        for (const element of elements) {
+            const preferred = Number(element.layer ?? 0);
+            const layer = Number.isFinite(preferred) ? Math.max(0, preferred) : 0;
+            if (!layers.has(layer)) layers.set(layer, []);
+            layers.get(layer).push({...element, layer});
+        }
+        return [...layers.keys()].sort((a, b) => a - b).flatMap(layer =>
+            stackElementLayers(layers.get(layer)).map((items, index) => ({layer, index, items})));
+    }
+
     function sourceTracksMatch(timeline) {
         const assets = new Set((timeline.assets || []).filter(asset => asset.has_audio).map(asset => asset.id));
         const expected = timeline.clips.filter(clip => clip.source_audio_managed && assets.has(clip.asset_id))
@@ -411,6 +437,6 @@
         return null;
     }
 
-    root.ConnectEditorTimeline={removeVideoRange,moveVideo,splitVideoAt,changeCollection,changeSourceAudio,changeNarration,withNarration,pendingCueId,withCollection};
+    root.ConnectEditorTimeline={removeVideoRange,moveVideo,splitVideoAt,changeCollection,changeSourceAudio,changeNarration,withNarration,pendingCueId,withCollection,stackElementLayers,brollTimelineRows};
     if(typeof module!=='undefined')module.exports=root.ConnectEditorTimeline;
 })(typeof window!=='undefined'?window:globalThis);

@@ -8,7 +8,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 import requests
 from django.conf import settings
-from django.core.cache import caches
+
+from .cache import stock_cache
 
 PAGE_SIZE = 20
 TIMEOUT = (2, 4)
@@ -24,10 +25,6 @@ class ProviderUnavailable(StockError):
 
 class InvalidCredentials(ProviderUnavailable):
     pass
-
-
-def stock_cache():
-    return caches['stock_media']
 
 
 def number(value, default=0):

@@ -7,7 +7,7 @@ Abra **Mídia**, selecione **Vídeo principal** ou **Nova camada visual** e esco
 1. Aplique as migrações do Django, incluindo `website.0155_stock_media`.
 2. Configure as chaves no backend web e no worker que executa as importações.
 3. Em produção, use o S3 compartilhado da aplicação. Para execução remota, habilite o Render Workflows já configurado para o editor e publique o mesmo código no web e no worker. Em execução local, a tarefa usa a fila Celery existente.
-4. Use Redis compartilhado entre os processos web para o cache e os cursores de pesquisa. Defina `STOCK_MEDIA_CACHE_URL` ou use o `REDIS_URL` existente. O cache em memória serve a execuções de processo único.
+4. Use Redis compartilhado entre os processos web para o cache e os cursores de pesquisa. Defina `STOCK_MEDIA_CACHE_URL` ou use o `REDIS_URL` existente. Se o Redis recusar a conexão ou exceder o tempo limite, a pesquisa usa temporariamente o cache em memória. Durante a falha, um cursor criado em um processo pode exigir uma nova pesquisa se a próxima página cair em outro processo.
 5. Revise **Termos bloqueados na busca de mídia** na administração Django em `/admin/website/stockblockedterm/`. Alterações afetam a próxima leitura da pesquisa, inclusive de páginas no cache. SafeSearch e a filtragem textual reduzem a exposição a conteúdo inadequado e não garantem sua ausência.
 
 | Variável | Uso |

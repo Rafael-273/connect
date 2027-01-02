@@ -549,6 +549,12 @@ CACHES = {
         'KEY_PREFIX': 'filadelfia-stock',
         'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2} if STOCK_MEDIA_CACHE_URL else {'MAX_ENTRIES': 4000},
     },
+    'stock_media_fallback': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'editor-stock-media-fallback',
+        'KEY_PREFIX': 'filadelfia-stock',
+        'OPTIONS': {'MAX_ENTRIES': 4000},
+    },
 }
 PIXABAY_API_KEY = os.getenv('PIXABAY_API_KEY', '')
 COVERR_API_KEY = os.getenv('COVERR_API_KEY', '')

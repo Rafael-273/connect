@@ -97,6 +97,20 @@
     #editor-scroller .is-track-collapsed::after { align-self: center; color: #edf4fb; }
 }
 .timeline-display-dialog [data-focus-track] { grid-column: 1 / -1; }
+
+#editor-scroller.is-element-drag-compact .editor-track {
+    --track-height: var(--element-drag-row-height, 24px);
+    --lane-height: calc(var(--track-height) - 2px);
+}
+#editor-scroller.is-element-drag-compact .editor-track.is-track-collapsed {
+    --track-height: min(1.4rem, var(--element-drag-row-height, 24px));
+}
+#editor-scroller.is-element-drag-compact .editor-track__label { padding-block: 0; }
+#editor-scroller.is-element-drag-compact .track-collapse { min-height: 0; }
+#editor-scroller.is-element-drag-compact .caption-visibility { flex-basis: 1rem; width: 1rem; height: 1rem; }
+#editor-scroller.is-element-drag-compact .editor-track__clip { top: 1px; bottom: 1px; min-height: 0; }
+#editor-scroller.is-element-drag-compact .editor-filmstrip__label { bottom: 0; padding-block: 0; }
+
 @media (min-width:761px) and (max-width:1040px) {
     .timeline-zoom-control { gap: .25rem; padding-left: .5rem; }
     .timeline-zoom-control input { width: 4.5rem; }

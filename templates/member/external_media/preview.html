@@ -485,6 +485,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     .editor-take-drag-ghost{position:fixed!important;z-index:150!important;top:0;left:0;bottom:auto!important;display:flex;align-items:center;overflow:hidden;padding:0 10px;border:1px solid #ff7773!important;border-radius:6px!important;background-color:#253042;color:#fff;box-shadow:0 10px 25px rgba(0,0,0,.55),0 0 0 2px rgba(255,75,70,.2);opacity:.96!important;pointer-events:none;transform:translate(-50%,-115%) rotate(-2deg)!important;animation:editor-take-lift .16s ease-out}
     @keyframes editor-take-lift{from{opacity:.4;transform:translate(-50%,-90%) scale(.94)}to{opacity:.96;transform:translate(-50%,-115%) rotate(-2deg)}}
     @media(prefers-reduced-motion:reduce){.editor-take-drag-ghost{animation:none}}
+    .editor-track__clip.is-element-drag-source{opacity:.3!important;outline:1px dashed #c4b5fd!important;outline-offset:-1px}
+    .editor-take-drag-ghost.editor-element-drag-ghost{border-color:#c4b5fd!important;box-shadow:0 10px 25px rgba(0,0,0,.55),0 0 0 2px rgba(167,139,250,.4)}
+    .editor-track__lane.is-element-drop-target{background-color:#342755;box-shadow:inset 0 0 0 2px #a78bfa}
+    .editor-track__lane.is-element-drop-target::after{content:"";position:absolute;top:0;bottom:0;left:var(--element-drop-position);width:3px;background:#ddd6fe;box-shadow:0 0 9px #a78bfa;z-index:13;pointer-events:none}
     .editor-drag-feedback{position:sticky;left:6.5rem;bottom:0;display:block;width:max-content;max-width:90%;padding:.25rem .5rem;background:#182c36;color:#a8fff4;border-radius:.3rem;font:12px monospace;z-index:13;pointer-events:none}
     .editor-snap-guide[hidden],.editor-drag-feedback[hidden]{display:none}
     #shortcuts-dialog::backdrop,#precision-dialog::backdrop{background:#0009}#shortcuts-dialog,#precision-dialog{border:1px solid #394454;border-radius:1rem;padding:1.4rem;background:#151b25;color:#fff;max-width:30rem;width:calc(100% - 2rem)}
@@ -597,7 +601,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     }
 </style>
 <link rel="stylesheet" href="{% static 'external_media_editor_mobile.css' %}?v=20270101-speed-position">
-<link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'external_media_timeline_presentation.css' %}?v=3">
 <script src="{% static 'external_media_timeline_presentation.js' %}?v=1"></script>
 <link rel="stylesheet" href="{% static 'external_media_editor_theme.css' %}?v=20261118-4">
 {% endblock %}
@@ -961,8 +965,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
 <div class="flex gap-2 mt-4"><button type="button" id="precision-cancel" class="media-btn media-muted">Cancelar</button><button class="media-btn media-primary">Aplicar</button></div>
 </form></dialog>
 
-<script src="{% static 'external_media_editor_view.js' %}"></script>
-<script src="{% static 'external_media_editor_timeline.js' %}?v=2"></script>
+<script src="{% static 'external_media_editor_view.js' %}?v=3"></script>
+<script src="{% static 'external_media_editor_timeline.js' %}?v=3"></script>
 <script src="{% static 'external_media_s3_upload.js' %}?v=3"></script>
 <link rel="stylesheet" href="{% static 'external_media_stock.css' %}?v=7">
 <link rel="stylesheet" href="{% static 'external_media_audio_catalog.css' %}?v=1">
@@ -3070,11 +3074,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 x=pointerEvent.clientX;y=pointerEvent.clientY;
                 if(guide||Math.abs(x-startX)<6)return;
                 guide=document.createElement('i');guide.className='editor-snap-guide editor-take-drop-guide';editorCanvas.append(guide);
-                const rect=clip.getBoundingClientRect();
-                ghost=clip.cloneNode(true);ghost.classList.remove('is-selected','is-timeline-dragging');ghost.classList.add('editor-take-drag-ghost');
-                ghost.removeAttribute('id');ghost.setAttribute('aria-hidden','true');ghost.setAttribute('tabindex','-1');
-                ghost.style.width=`${Math.min(240,Math.max(100,rect.width))}px`;ghost.style.height=`${rect.height}px`;
-                document.body.append(ghost);clip.classList.add('is-timeline-dragging','is-take-drag-source');
+                ghost=ConnectEditorView.createTimelineDragGhost(clip);
+                clip.classList.add('is-timeline-dragging','is-take-drag-source');
                 tick();
             };
             const finish=pointerEvent=>{
@@ -3224,7 +3225,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const groupNodes=groupOriginal.length>1?[...document.querySelectorAll('#editor-tracks [data-clip-key]')].filter(node=>node._timeline.kind===kind).map(node=>({node,cue:groupOriginal.find(cue=>String(cue.id)===String(node._timeline.item.id))})).filter(entry=>entry.cue):[];
             const laneRect=timelineLaneGeometry(lane),pointerStart=timelinePoint(event,lane,duration,laneRect),wasPlaying=!video.paused;
             const magnetic=beginMagneticGesture(clip,lane,duration,groupOriginal.map(cue=>cue.id));
-            let reorderTarget=null;
+            const visualMove=resizeMode==='move'&&groupOriginal.length<=1&&['broll','overlay'].includes(kind);
+            let reorderTarget=null,feedback=null;
             let nextStart=originalStart,nextEnd=originalEnd,nextLayer=Number(item.layer||0),nextDepth=timeline.person_depth?.[`${kind}:${item.id}`]||'front',moved=false;
             const originalDepth=nextDepth;
             editorPersistence.beginGesture();clip.setPointerCapture?.(event.pointerId);
@@ -3238,8 +3240,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             if(!waitForCaptionHold)clip.classList.add('is-timeline-dragging');
             const touchStart={x:event.clientX,y:event.clientY};
             const move=frameLatest(pointerEvent=>{
-                if(!captionHoldReady)return;
-                if(pointerEvent.pointerType==='touch'&&!moved&&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;
+                if(pointerEvent.pointerId!==event.pointerId||!captionHoldReady)return;
+                if((visualMove&&!feedback||pointerEvent.pointerType==='touch'&&!moved)
+                    &&Math.hypot(pointerEvent.clientX-touchStart.x,pointerEvent.clientY-touchStart.y)<7)return;
+                if(visualMove&&!feedback)feedback=ConnectEditorView.elementDragFeedback(clip,clipBox,editorScroller);
                 const delta=timelinePoint(pointerEvent,lane,duration,laneRect)-pointerStart;
                 if(resizeMode==='start')nextStart=Math.max(0,Math.min(originalEnd-minimumCutMs(),snapToFrame(originalStart+delta)));
                 else if(resizeMode==='end')nextEnd=Math.max(originalStart+minimumCutMs(),Math.min(duration,snapToFrame(originalEnd+delta)));
@@ -3247,17 +3251,26 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 else nextStart=Math.max(0,Math.min(duration-length,snapToFrame(originalStart+delta))),nextEnd=nextStart+length;
                 if(groupOriginal.length>1&&resizeMode==='move'){const delta=nextStart-originalStart,result=magnetic.align(groupStart+delta,groupEnd+delta,'move',pointerEvent),shift=result.start-groupStart;nextStart=originalStart+shift;nextEnd=originalEnd+shift}
                 else{const result=magnetic.align(nextStart,nextEnd,resizeMode,pointerEvent);nextStart=result.start;nextEnd=result.end}
-                if(kind==='broll'&&groupOriginal.length<=1){const targetLane=document.elementFromPoint(pointerEvent.clientX,pointerEvent.clientY)?.closest('[data-broll-layer]');if(targetLane)nextLayer=Number(targetLane.dataset.brollLayer||0)}
+                const hovered=visualMove?document.elementFromPoint(pointerEvent.clientX,pointerEvent.clientY):null;
+                let targetLane=null;
+                if(kind==='broll'&&visualMove){
+                    targetLane=hovered?.closest('[data-broll-layer]');
+                    nextLayer=targetLane?Number(targetLane.dataset.brollLayer):Number(item.layer||0);
+                }
                 if(kind==='overlay'&&resizeMode==='move'){
                     reorderTarget=null;
-                    const row=document.elementFromPoint(pointerEvent.clientX,pointerEvent.clientY)?.closest('.editor-track--overlay');
+                    const row=hovered?.closest('.editor-track--overlay');
                     const sourceRow=clip.closest('.editor-track--overlay'),source=graphicEditor.model(item.id);
+                    if(row===sourceRow)targetLane=lane;
                     if(row&&row!==sourceRow){
                         const target=[...row.querySelectorAll('[data-clip-key]')].map(node=>node._timeline?.item)
                             .find(candidate=>candidate&&candidate.start<nextEnd&&candidate.end>nextStart
                                 &&graphicEditor.model(candidate.id)?.parent_id===source?.parent_id
                                 &&(timeline.person_depth?.[`overlay:${candidate.id}`]||'front')===originalDepth);
-                        if(target)reorderTarget={target_id:target.id,placement:row.getBoundingClientRect().top<sourceRow.getBoundingClientRect().top?'after':'before'};
+                        if(target){
+                            reorderTarget={target_id:target.id,placement:row.getBoundingClientRect().top<sourceRow.getBoundingClientRect().top?'after':'before'};
+                            targetLane=row.querySelector('.editor-track__lane');
+                        }
                     }
                 }
                 const maskRow=document.querySelector('[data-person-mask-track]');
@@ -3266,18 +3279,27 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                     if(pointerEvent.clientY<bounds.top)nextDepth='front';
                     else if(pointerEvent.clientY>bounds.bottom)nextDepth='behind';
                 }
+                if(visualMove){
+                    const depthLane=hovered?.closest('.editor-track--depth-drop')?.querySelector('.editor-track__lane');
+                    feedback.paint(pointerEvent,targetLane||depthLane||null,nextStart/duration);
+                }
                 moved=moved||(resizeMode==='end'?Math.abs(nextEnd-originalEnd):Math.abs(nextStart-originalStart))>=minimumCutMs()||nextLayer!==Number(item.layer||0)||nextDepth!==originalDepth||Boolean(reorderTarget);
                 for(const {node,cue} of groupNodes)node.style.left=`${(cue.start+nextStart-originalStart)/duration*100}%`;
                 clip.style.left=`${Math.max(0,nextStart/duration*100)}%`;
                 clip.style.width=`${Math.max(.02,(nextEnd-nextStart)/duration*100)}%`;
             });
-            const finish=pointerEvent=>{move.flush();
+            const finish=pointerEvent=>{
+                if(pointerEvent.pointerId!==event.pointerId)return;
+                if(feedback&&pointerEvent.type==='pointerup')move(pointerEvent);
+                move.flush();
                 clearTimeout(captionHoldTimer);
                 delete clip.dataset.mobileDragReady;
-                clip.removeEventListener('pointermove',move);clip.removeEventListener('pointerup',finish);clip.removeEventListener('pointercancel',finish);
+                clip.removeEventListener('pointermove',move);
+                for(const type of ['pointerup','pointercancel','lostpointercapture'])clip.removeEventListener(type,finish);
                 if(clip.hasPointerCapture?.(pointerEvent.pointerId))clip.releasePointerCapture(pointerEvent.pointerId);
+                feedback?.finish();
                 clip.classList.remove('is-timeline-dragging');magnetic.finish();editorPersistence.endGesture();
-                if(pointerEvent.type==='pointercancel'){renderEditorTimeline();return}
+                if(pointerEvent.type!=='pointerup'){renderEditorTimeline();return}
                 if(!moved)return;
                 clip.dataset.timelineDrag='1';
                 const captionChanges=kind==='caption'
@@ -3320,6 +3342,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                     if(cue){cue.start_ms=nextStart;cue.end_ms=nextEnd}
                 }
                 queueTimelineMove(kind,item.id,nextStart,nextEnd,kind==='broll'?nextLayer:null);
+                if(kind==='broll')requestTimelineRender();
                 if(reorderTarget){
                     graphicCommand(item.id,{graphic_action:'reorder',...reorderTarget},false)
                         .catch(error=>{alert(error.message);renderEditorTimeline()});
@@ -3334,7 +3357,8 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
                 // playhead stable makes caption and element adjustments feel
                 // predictable while the preview keeps playing.
             };
-            clip.addEventListener('pointermove',move);clip.addEventListener('pointerup',finish);clip.addEventListener('pointercancel',finish);
+            clip.addEventListener('pointermove',move);
+            for(const type of ['pointerup','pointercancel','lostpointercapture'])clip.addEventListener(type,finish);
         });
     }
     const musicWaveformCache=new Map(), mixerWaveforms=new Map();
@@ -3700,19 +3724,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
         const captions=timeline.captions||[], captionItems=items=>items.map(item=>({id:item.id,start:item.start_ms,end:item.end_ms,label:item.text||'Legenda'})), usedCaptions=new Set();
         const wireCaptionSelection=items=>{[...lastRenderedTrack.querySelectorAll('.editor-track__clip')].forEach((clip,index)=>{const cue=items[index];if(!cue)return;clip.classList.toggle('is-selected',selectedCaptionIds.has(String(cue.id)));if(!clip._captionSelectionBound){clip._captionSelectionBound=true;clip.addEventListener('click',event=>{if(!event.shiftKey)return;event.preventDefault();event.stopImmediatePropagation();const current=timeline.captions.find(value=>String(value.id)===String(clip._timeline.item.id));if(current)toggleCaptionSelection(current)},true)}})};
         const addCaptionTrack=(label,language,kind)=>{const items=captions.filter(item=>String(item.language||'').toLowerCase()===language);if(!items.length)return;items.forEach(item=>usedCaptions.add(item));makeTrack(label,captionItems(items),kind,false,true,'caption');wireCaptionSelection(items);const row=lastRenderedTrack,trackId=items[0].track_id,hidden=(timeline.hidden_caption_track_ids||[]).some(id=>String(id)===String(trackId)),title=row.firstElementChild;row.lastElementChild.dataset.captionTrackId=String(trackId);row.classList.toggle('is-caption-hidden',hidden);const button=title.querySelector('.caption-visibility')||document.createElement('button');button.type='button';button.className='caption-visibility';button.title=`${hidden?'Ativar':'Desativar'} ${label}`;button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed',String(!hidden));button.innerHTML=`<i class="fas fa-eye${hidden?'-slash':''}" aria-hidden="true"></i>`;button.onclick=async event=>{event.stopPropagation();button.disabled=true;try{editorPersistence.flushScheduled();applyTimeline(await api('{% url "external_media_project_preview_caption_visibility" project.public_id %}',{track_id:trackId,visible:hidden}))}catch(error){alert(error.message)}finally{button.disabled=false}};title.append(button)};
-        // Put simultaneous visual elements on independent lanes so both clips
-        // remain visible and selectable instead of occupying the same space.
-        // The compositor paints the latest item last (therefore on top), so
-        // allocate from that end and keep the top-most visual layer at top.
-        const stackElementLayers=items=>{
-            const layers=[];
-            [...items].reverse().forEach(item=>{
-                let layer=layers.find(candidate=>candidate.every(placed=>placed.end<=item.start||placed.start>=item.end));
-                if(!layer){layer=[];layers.push(layer)}
-                layer.push(item);
-            });
-            return layers;
-        };
+        const {stackElementLayers,brollTimelineRows}=ConnectEditorTimeline;
         // The order mirrors the compositor: top-most graphics first, audio last.
         const depthEnabled=Boolean(personPreview&&(timeline.person_cutouts||[]).some(item=>item.enabled));
         const isBehind=(kind,id)=>timeline.person_depth?.[`${kind}:${kind==='overlay'?(graphicEditor.model(id)?.parent_id||id):id}`]==='behind';
@@ -3734,9 +3746,10 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
             const brolls=(timeline.brolls||[]).filter(item=>!depthEnabled?!behind:isBehind('broll',item.id)===behind);
             if(brolls.length){
                 const elements=brolls.map(item=>{const media=asset(`broll-asset-${item.asset_id}`);return {start:item.start_ms,end:item.end_ms,label:media?.name||item.media_type,id:item.id,assetUrl:media?.url,mediaType:item.media_type,sourceTimeMs:item.source_in_ms,layer:item.layer,transitions:item.transitions,legacyIn:item.entry?.type&&item.entry.type!=='NONE',legacyOut:item.exit?.type&&item.exit.type!=='NONE'}});
-                const automatic=stackElementLayers(elements),automaticLayer=new Map();automatic.forEach((items,index)=>items.forEach(item=>automaticLayer.set(item.id,index)));
-                const byLayer=new Map();elements.forEach(item=>{const hasManualLayer=item.layer!==null&&item.layer!==undefined&&item.layer!==''&&Number.isFinite(Number(item.layer));const layer=hasManualLayer?Number(item.layer):automaticLayer.get(item.id)||0;item.layer=layer;if(!byLayer.has(layer))byLayer.set(layer,[]);byLayer.get(layer).push(item)});
-                [...byLayer.keys()].sort((a,b)=>a-b).forEach(layer=>{makeTrack('Elementos',byLayer.get(layer),'editor-track__broll',false,false,'broll',true,`broll:${layer}:${behind?'behind':'front'}`);lastRenderedTrack.querySelector('.editor-track__lane').dataset.brollLayer=String(layer)});
+                brollTimelineRows(elements).forEach(({layer,index,items})=>{
+                    makeTrack('Elementos',items,'editor-track__broll',false,false,'broll',true,`broll:${layer}:${behind?'behind':'front'}:${index}`);
+                    lastRenderedTrack.querySelector('.editor-track__lane').dataset.brollLayer=String(layer);
+                });
             }
         };
         addVisualTracks(false);
@@ -5409,7 +5422,7 @@ header:has(~ .media-shell .preview-shell) .media-btn.media-muted:hover{backgroun
     const timelineRuler=editorCanvas.querySelector('.editor-ruler');
     let timelineHeightFrame=0;
     function updateTimelineHeight(){
-        if(isMobileEditor())return;
+        if(isMobileEditor()||editorScroller.classList.contains('is-element-drag-compact'))return;
         const lastTrack=timelineTracks.lastElementChild;
         const tracksHeight=lastTrack ? lastTrack.getBoundingClientRect().bottom-timelineTracks.getBoundingClientRect().top : 0;
         // Reserve room for track edges and the horizontal scrollbar when present.

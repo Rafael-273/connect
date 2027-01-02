@@ -9,16 +9,19 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from django.conf import settings
+from django.core.cache import caches
 from django.core.files import File
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from .external_media.broll import BrollRenderService
 from .external_media.canonical import SourceManifestBuilder
 from .external_media.ffmpeg_runner import FFmpegRunner
 from .external_media.preview import TimelineRevisionService
 from .external_media.services import ExternalMediaProjectPipeline
+from .external_media.stock.cache import StockCache
 from .external_media.stock.imports import download, public_address, run_import
 from .external_media.stock.providers import Coverr, Pexels, Pixabay, StockError, stock_cache
 from .external_media.stock.search import Search, _ticket, search_media
@@ -199,6 +202,33 @@ class StockEditorTests(EditorFixture, TestCase):
         super().setUp()
         stock_cache().clear()
         self.endpoint = reverse('external_media_stock_import', args=[self.project.public_id])
+
+    @override_settings(PIXABAY_API_KEY='pixabay-test', COVERR_API_KEY='', PEXELS_API_KEY='')
+    def test_search_pagination_and_preview_when_redis_refuses_the_connection(self):
+        endpoint = reverse('external_media_stock_search', args=[self.project.public_id])
+        preview_url = reverse('external_media_stock_preview', args=[self.project.public_id])
+        response = Mock(status_code=200, json=Mock(return_value={
+            'hits': [stock_hit('pixabay', index) for index in range(1, 21)], 'totalHits': 20,
+        }))
+        caches['stock_media_fallback'].clear()
+        fallback_cache = StockCache()
+        with patch('website.external_media.stock.cache._cache', fallback_cache), \
+             patch.object(type(caches['stock_media']), 'get', side_effect=RedisConnectionError) as redis_get, \
+             patch('website.external_media.stock.providers.requests.get', return_value=response) as provider_get, \
+             self.assertLogs('website.external_media.stock.cache', level='WARNING'):
+            first = self.client.get(endpoint, {'q': 'montanhas'})
+            self.assertEqual(first.status_code, 200, first.content)
+            data = first.json()
+            self.assertEqual(len(data['items']), 15)
+            self.assertEqual([provider['code'] for provider in data['providers']], ['pixabay'])
+            second = self.client.get(endpoint, {'q': 'montanhas', 'cursor': data['next_cursor']})
+            self.assertEqual(second.status_code, 200, second.content)
+            self.assertEqual(len(second.json()['items']), 5)
+            preview = self.client.get(preview_url, {'asset': data['items'][0]['token']})
+            self.assertEqual(preview.status_code, 200, preview.content)
+            self.assertTrue(preview.json()['preview'])
+            provider_get.assert_called_once()
+        redis_get.assert_called_once()
 
     def enqueue(self, item, target, request_id=None):
         payload = {'asset': _ticket(item), 'target': target, 'request_id': str(request_id or uuid.uuid4()), 'position_ms': 1500}

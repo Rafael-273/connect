@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from django.core import signing
 
 from ...models.external_media import StockBlockedTerm
-from .providers import InvalidCredentials, ProviderUnavailable, StockError, configured, stock_cache
+from .cache import stock_cache
+from .providers import InvalidCredentials, ProviderUnavailable, StockError, configured
 
 BATCH_SIZE = 15
 CURSOR_TTL = 1800

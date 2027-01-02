@@ -1,5 +1,28 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {removeVideoRange,moveVideo,splitVideoAt,changeCollection}=require('../external_media_editor_timeline.js');
+const {removeVideoRange,moveVideo,splitVideoAt,changeCollection,brollTimelineRows}=require('../external_media_editor_timeline.js');
+
+test('overlapping B-rolls on the same saved layer get independent selectable rows', () => {
+ const clips = [
+  {id:'image',start:1000,end:4000,layer:0},
+  {id:'qr',start:1000,end:4000,layer:0},
+  {id:'next',start:4000,end:5000},
+  {id:'back',start:1000,end:4000,layer:2},
+ ];
+ const rows = brollTimelineRows(clips);
+ assert.deepEqual(rows.map(({layer,index,items})=>[layer,index,items.map(item=>item.id)]), [
+  [0,0,['next','qr']], [0,1,['image']], [2,0,['back']],
+ ]);
+ assert.deepEqual(clips.map(item=>item.layer), [0,0,undefined,2]);
+});
+
+test('moving a B-roll across another reflows timeline rows without changing the saved layer', () => {
+ const first={id:'first',start:0,end:2000,layer:1};
+ const second={id:'second',start:2000,end:4000,layer:1};
+ assert.equal(brollTimelineRows([first,second]).length,1);
+ const rows=brollTimelineRows([first,{...second,start:1000,end:3000}]);
+ assert.deepEqual(rows.map(row=>row.items.map(item=>item.id)),[['second'],['first']]);
+ assert.ok(rows.every(row=>row.layer===1));
+});
 function fixture(){
  const clips=[{id:'a',asset_id:'camera',timeline_in_ms:0,timeline_out_ms:10000,source_in_ms:500,source_out_ms:10500,master_in_ms:0,master_out_ms:10000,effects:[{type:'transform',scale:1.2}]}];
  return {sequence:{duration_ms:10000},clips,decisions:[],captions:[],video_splits_ms:[2000,4000,6000],markers:[{time_ms:0},{time_ms:6000}],video_tracks:[{role:'main',clips}],overlays:[{id:'text',start_ms:7000,end_ms:8000}],brolls:[{id:'b',start_ms:7000,end_ms:8000}],music:{tracks:[{id:1,start_ms:0,end_ms:10000}]}};

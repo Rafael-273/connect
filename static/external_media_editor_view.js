@@ -10,6 +10,85 @@
         while (cursor) { const next = cursor.nextSibling; parent.removeChild(cursor); cursor = next; }
     }
 
+    function createTimelineDragGhost(clip, rect = clip.getBoundingClientRect()) {
+        const ghost = clip.cloneNode(true);
+        ghost.classList.remove('is-selected', 'is-timeline-dragging');
+        ghost.classList.add('editor-take-drag-ghost');
+        ghost.removeAttribute('id');
+        ghost.removeAttribute('title');
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.setAttribute('tabindex', '-1');
+        ghost.style.width = `${Math.min(240, Math.max(100, rect.width))}px`;
+        ghost.style.height = `${rect.height}px`;
+        clip.ownerDocument.body.append(ghost);
+        return ghost;
+    }
+
+    function compactElementDragRows(scroller) {
+        if (!scroller) return () => {};
+        const rows = [...scroller.querySelectorAll('#editor-tracks > .editor-track')];
+        const destinations = rows.filter(row => row.matches('.editor-track--broll, .editor-track--overlay, .editor-track--depth-drop'));
+        if (destinations.length < 2) return () => {};
+
+        const first = destinations[0], last = destinations.at(-1);
+        const rowCount = rows.indexOf(last) - rows.indexOf(first) + 1;
+        const rulerHeight = scroller.querySelector('.editor-ruler')?.offsetHeight || 0;
+        const visibleHeight = scroller.clientHeight - rulerHeight;
+        // Leave enough height for the target marker and track label on short screens.
+        const rowHeight = Math.max(16, Math.min(28, Math.floor(visibleHeight / rowCount) - 1));
+        const originalScroll = scroller.scrollTop;
+        scroller.style.setProperty('--element-drag-row-height', `${rowHeight}px`);
+        scroller.classList.add('is-element-drag-compact');
+
+        const viewportTop = scroller.getBoundingClientRect().top;
+        const firstTop = first.getBoundingClientRect().top;
+        const lastBottom = last.getBoundingClientRect().bottom;
+        if (lastBottom - firstTop <= visibleHeight) {
+            const above = firstTop - (viewportTop + rulerHeight);
+            const below = lastBottom - (viewportTop + scroller.clientHeight);
+            scroller.scrollTop += above < 0 ? above : Math.max(0, below);
+        }
+
+        return () => {
+            scroller.classList.remove('is-element-drag-compact');
+            scroller.style.removeProperty('--element-drag-row-height');
+            scroller.scrollTop = originalScroll;
+        };
+    }
+
+    function elementDragFeedback(clip, rect, scroller) {
+        const ghost = createTimelineDragGhost(clip, rect);
+        ghost.classList.add('editor-element-drag-ghost');
+        clip.classList.add('is-element-drag-source');
+        const restoreRows = compactElementDragRows(scroller);
+        let targetLane = null;
+
+        function clearTarget() {
+            targetLane?.classList.remove('is-element-drop-target');
+            targetLane?.style.removeProperty('--element-drop-position');
+        }
+
+        return {
+            paint({clientX, clientY}, lane, fraction) {
+                ghost.style.left = `${clientX}px`;
+                ghost.style.top = `${clientY}px`;
+                if (lane !== targetLane) {
+                    clearTarget();
+                    targetLane = lane;
+                    targetLane?.classList.add('is-element-drop-target');
+                }
+                targetLane?.style.setProperty('--element-drop-position', `${100 * Math.max(0, Math.min(1, fraction))}%`);
+            },
+            finish() {
+                clearTarget();
+                targetLane = null;
+                ghost.remove();
+                clip.classList.remove('is-element-drag-source');
+                restoreRows();
+            },
+        };
+    }
+
     class IntervalIndex {
         constructor(items, start = item => item.start_ms, end = item => item.end_ms) {
             this.entries = items.map((item, order) => ({item, order, start:Number(start(item)), end:Number(end(item))}))
@@ -75,6 +154,6 @@
         const end=Math.min(clip.width,viewport.right-clip.left+overscan);
         return {offset,width:Math.max(0,end-offset),from:offset/clip.width,to:end/clip.width};
     }
-    root.ConnectEditorView = {reconcileChildren, IntervalIndex, preserveFocus, waveformWindow};
+    root.ConnectEditorView = {reconcileChildren, createTimelineDragGhost, elementDragFeedback, IntervalIndex, preserveFocus, waveformWindow};
     if(typeof module!=='undefined')module.exports=root.ConnectEditorView;
 })(typeof window!=='undefined'?window:globalThis);
