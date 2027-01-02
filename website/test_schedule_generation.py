@@ -1,12 +1,13 @@
 import datetime
 import json
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 
 from website.models import (
     Event, MediaSubTeam, MediaSubTeamMembership, Member, Ministry,
-    MinistryMembership, ScheduleOccurrenceTeam, DivisionMember, User,
+    MinistryMembership, MonthlySchedule, ScheduleOccurrenceTeam, DivisionMember, User,
 )
 from website.models.media_team_service import MediaTeamService
 from website.services.schedule_assistant import start_draft
@@ -130,6 +131,57 @@ class GenerationIntegrationTests(TestCase):
         first = rows[0]
         # Same day cross-team conflicts are exercised at the pure model level; this endpoint also checks persisted assignments.
         self.assertEqual(ScheduleOccurrenceTeam.objects.count(), 5)
+
+    def test_secretariat_edits_the_existing_published_schedule_at_step_three(self):
+        from website.services.media_publicity_access import SCHEDULES
+        from website.services.schedule_visibility import member_visible_schedules
+
+        self.confirm_all()
+        self.assertEqual(self.post('generate', confirmed=True).status_code, 200)
+        first = self.data['generation']['rows'][0]
+        assigned = {person['member_id'] for person in first['people']}
+        replacement = next(member.pk for member in self.people if member.pk not in assigned)
+        pending = self.data['generation']['summary']['pending']
+        self.assertEqual(self.post('publish', confirmed=True, confirmed_pending=pending).status_code, 200)
+        self.state.refresh_from_db()
+        original_snapshot = self.state.generation_report['publication_snapshot']
+        self.state.current_step = 1
+        self.state.save(update_fields=['current_step'])
+        page_url = reverse('media_schedule_assistant', args=[self.state.pk])
+        secretary = User.objects.create_user('secretaria@example.test', password='test')
+        self.client.force_login(secretary)
+        self.assertEqual(self.client.get(page_url).status_code, 403)
+        self.assertEqual(self.client.get(self.api).status_code, 403)
+        secretary.user_permissions.add(Permission.objects.get(content_type__app_label='website', codename=SCHEDULES))
+
+        listing = self.client.get(reverse('media_schedule_list'))
+        self.assertContains(listing, 'Editar escala', count=1)
+        self.assertContains(listing, f'href="{page_url}"')
+        page = self.client.get(page_url)
+        self.assertContains(page, 'Etapa 3 · Revisão da escala')
+        self.assertContains(page, 'Concluir edição')
+        self.assertEqual(page.context['initial']['current_step'], 3)
+        self.data = self.client.get(self.api).json()
+        self.assertTrue(self.data['editing_published'])
+        self.assertEqual(self.data['current_step'], 3)
+        self.state.refresh_from_db()
+        self.assertEqual(self.state.current_step, 1)
+        old_version = self.data['version']
+        for action in ('generate', 'publish', 'discard'):
+            self.assertEqual(self.post(action, confirmed=True).status_code, 404)
+
+        updated_ids = [self.people[0].pk, replacement]
+        self.assertEqual(self.post('set_assignments', plan_id=first['plan_id'], member_ids=updated_ids).status_code, 200)
+        self.assertEqual(self.post('set_assignments', version=old_version,
+                                   plan_id=first['plan_id'], member_ids=list(assigned)).status_code, 409)
+        self.assertEqual(set(DivisionMember.objects.filter(occurrence_team_id=first['plan_id'])
+                             .values_list('member_id', flat=True)), set(updated_ids))
+        self.state.refresh_from_db()
+        self.assertEqual(self.state.status, 'published')
+        self.assertEqual(self.state.updated_by, secretary)
+        self.assertEqual(self.state.generation_report['publication_snapshot'], original_snapshot)
+        self.assertEqual(list(member_visible_schedules(MonthlySchedule.objects.filter(ministry=self.ministry))
+                              .values_list('pk', flat=True)), [self.state.schedule_id])
 
     def test_manual_edit_does_not_publish_schedule(self):
         self.confirm_all()

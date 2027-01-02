@@ -15,6 +15,7 @@
     const root = document.getElementById('schedule-assistant');
     if (!root) return;
     let state = JSON.parse(document.getElementById('schedule-assistant-data').textContent);
+    const editingPublished = state.editing_published;
     let selected = null, view = 'list', queue = Promise.resolve(), timer = null;
     let availabilityUI = null, generationUI = null;
     let dirty = false, pending = 0, blocked = false, failed = false, lastFailed = null, leaving = false;
@@ -68,8 +69,12 @@
                     return false;
                 }
                 if (data.discarded || data.published) { leaving = true; dirty = false; window.location.assign(data.redirect_url); return true; }
-                state = data; lastFailed = null; $('sa-error').hidden = true; availabilityUI?.render(state); generationUI?.render(state); renderCalendar(); renderStep(); renderReview();
-                if ($('sa-editor-heading') && current()) $('sa-editor-heading').textContent = current().name;
+                state = data; lastFailed = null; $('sa-error').hidden = true;
+                generationUI?.render(state); renderStep();
+                if (!editingPublished) {
+                    availabilityUI?.render(state); renderCalendar(); renderReview();
+                    if ($('sa-editor-heading') && current()) $('sa-editor-heading').textContent = current().name;
+                }
                 return true;
             } catch (error) {
                 failed = true; lastFailed = {action, payload}; showError(error.message || 'Falha de conexão. Mantenha a página aberta e tente salvar novamente.', false, true); return false;
@@ -281,9 +286,10 @@
         const step = state.current_step;
         root.querySelectorAll('[data-step]').forEach(node => { if (Number(node.dataset.step) === step) node.setAttribute('aria-current', 'step'); else node.removeAttribute('aria-current'); });
         $('sa-planning').hidden = step !== 1; $('sa-availability').hidden = step !== 2; $('sa-generation').hidden = step !== 3;
-        $('sa-prev').hidden = step === 1; $('sa-next').hidden = step === 3; $('sa-publish').hidden = step !== 3;
+        $('sa-prev').hidden = editingPublished || step === 1; $('sa-next').hidden = step === 3; $('sa-publish').hidden = editingPublished || step !== 3;
     }
     async function navigate(step) {
+        if (editingPublished) return;
         if (!await flush()) return;
         const missing = state.occurrences.filter(item => !item.teams.some(team => team.activities.length));
         if (step > 1 && missing.length) {
@@ -317,6 +323,9 @@
     }
     root.querySelectorAll('[data-step]').forEach(node => node.addEventListener('click', () => navigate(Number(node.dataset.step))));
     $('sa-prev').addEventListener('click', () => navigate(state.current_step - 1)); $('sa-next').addEventListener('click', () => navigate(state.current_step + 1));
+    $('sa-finish')?.addEventListener('click', async () => {
+        if (await flush()) { leaving = true; window.location.assign(root.dataset.listUrl); }
+    });
     $('sa-publish').addEventListener('click', async () => {
         if (!await flush()) return;
         const generation = state.generation;
@@ -394,10 +403,13 @@
     $('sa-discard').addEventListener('click', () => { if (!blocked && !failed) { clearTimeout(timer); $('sa-discard-dialog').showModal(); } });
     $('sa-discard-dialog').addEventListener('close', () => { if (dirty && !leaving) scheduleSave(); });
     $('sa-confirm-discard').addEventListener('click', async () => { clearTimeout(timer); dirty = false; $('sa-confirm-discard').disabled = true; if (!await send('discard', {confirmed: true})) { $('sa-confirm-discard').disabled = false; $('sa-discard-dialog').close(); } });
-    $('sa-reload').addEventListener('click', async () => { if (await window.ScheduleConfirm({title: 'Recarregar rascunho?', message: 'Alterações locais ainda não salvas serão descartadas.', action: 'Recarregar'})) { leaving = true; window.location.reload(); } });
+    $('sa-reload').addEventListener('click', async () => { if (await window.ScheduleConfirm({title: editingPublished ? 'Recarregar escala?' : 'Recarregar rascunho?', message: 'Alterações locais ainda não salvas serão descartadas.', action: 'Recarregar'})) { leaving = true; window.location.reload(); } });
     $('sa-retry').addEventListener('click', async () => { failed = false; if (!lastFailed) return; const retry = lastFailed; if (retry.action === 'save_occurrence' && dirty) { await flush(); } else if (retry.action === 'save_availability') await availabilityUI.retrySave(retry.payload); else if (retry.action === 'clear_availability') { if (await send(retry.action, retry.payload)) availabilityUI.cleared(retry.payload); } else await send(retry.action, retry.payload); });
     window.addEventListener('beforeunload', event => { if (!leaving && (dirty || availabilityUI?.isDirty() || generationUI?.isDirty() || pending || failed)) { event.preventDefault(); event.returnValue = ''; } });
-    availabilityUI = window.ScheduleAvailabilityUI.create({getState: () => state, onSave: payload => send('save_availability', payload), onClear: payload => send('clear_availability', payload), onDirty: updateStatus, goToPlanning: () => navigate(1)});
+    if (!editingPublished) {
+        availabilityUI = window.ScheduleAvailabilityUI.create({getState: () => state, onSave: payload => send('save_availability', payload), onClear: payload => send('clear_availability', payload), onDirty: updateStatus, goToPlanning: () => navigate(1)});
+        renderCalendar(); renderReview();
+    }
     generationUI = window.ScheduleGenerationUI.create({getState: () => state, onDirty: updateStatus,
         onSave: payload => send('set_assignments', payload),
         onRemoveObsolete: assignment_id => send('remove_obsolete_assignment', {assignment_id}),
@@ -407,5 +419,5 @@
             return send('generate', {confirmed: true});
         }});
     generationUI.render(state);
-    renderCalendar(); renderStep(); renderReview(); updateStatus();
+    renderStep(); updateStatus();
 })();

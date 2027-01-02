@@ -9,9 +9,9 @@
         <div class="flex items-center gap-4 min-w-0">
             <a href="{{ back }}" class="w-10 h-10 rounded-xl flex items-center justify-center border-2 transition-all hover:-translate-x-1 flex-shrink-0" style="background-color:white;border-color:rgba(201,9,5,.15);color:#C90905;" aria-label="Voltar às escalas"><i class="fas fa-arrow-left"></i></a>
             <div class="min-w-0">
-                <p class="text-xs font-extrabold uppercase tracking-wider mb-1" style="color:#C90905;">Etapa 1 · Planejamento mensal</p>
+                <p class="text-xs font-extrabold uppercase tracking-wider mb-1" style="color:#C90905;">{% if initial.editing_published %}Etapa 3 · Revisão da escala{% else %}Etapa 1 · Planejamento mensal{% endif %}</p>
                 <h1 class="text-2xl font-black text-gray-900">{{ initial.period_label }}</h1>
-                <p class="text-sm text-gray-600 font-medium mt-0.5">Organize cada culto, suas equipes e atividades.</p>
+                <p class="text-sm text-gray-600 font-medium mt-0.5">{% if initial.editing_published %}Edite os integrantes por culto e equipe. As alterações salvas aparecem na escala atual.{% else %}Organize cada culto, suas equipes e atividades.{% endif %}</p>
             </div>
         </div>
     </div>
@@ -23,15 +23,15 @@
 <div id="schedule-assistant" data-api-url="{% url 'media_schedule_assistant_api' state.pk %}" data-list-url="{% url 'media_schedule_list' %}">
     <form hidden id="assistant-csrf">{% csrf_token %}</form>
     <span id="sa-save-status" class="sr-only" role="status" aria-live="polite">Planejamento salvo</span>
-    <nav class="sa-steps" aria-label="Etapas do assistente">
+    <nav class="sa-steps" aria-label="Etapas do assistente" {% if initial.editing_published %}hidden{% endif %}>
         <button type="button" data-step="1"><span>1</span><strong>Planejamento mensal</strong></button>
         <button type="button" data-step="2"><span>2</span><strong>Disponibilidades</strong></button>
         <button type="button" data-step="3"><span>3</span><strong>Gerar e revisar escala</strong></button>
     </nav>
-    <div id="sa-error" role="alert" hidden><p></p><button type="button" id="sa-reload" hidden>Recarregar rascunho</button><button type="button" id="sa-retry" hidden>Tentar salvar novamente</button></div>
+    <div id="sa-error" role="alert" hidden><p></p><button type="button" id="sa-reload" hidden>{% if initial.editing_published %}Recarregar escala{% else %}Recarregar rascunho{% endif %}</button><button type="button" id="sa-retry" hidden>Tentar salvar novamente</button></div>
     <div id="sa-review" class="sa-notice" hidden></div>
     <div id="sa-teams-required" class="sa-notice" role="alert" hidden></div>
-    <div id="sa-planning">
+    <div id="sa-planning" {% if initial.editing_published %}hidden{% endif %}>
         <div class="sa-layout">
             <section class="sa-calendar-section" aria-label="Calendário mensal">
                 <div class="sa-calendar-top"><span id="sa-summary"></span><div class="sa-calendar-actions"><div class="sa-view-switch" role="group" aria-label="Modo de visualização"><button type="button" data-view="calendar" aria-pressed="false">Calendário</button><button type="button" data-view="list" aria-pressed="true">Lista</button></div><button type="button" class="org-btn-primary" id="sa-add"><i class="fas fa-plus" aria-hidden="true"></i> <span>Adicionar ocorrência</span></button></div></div>
@@ -47,7 +47,7 @@
     </div>
     {% include 'member/schedule_assistant/availability.html' %}
     {% include 'member/schedule_assistant/generation.html' %}
-    <div class="sa-bottom"><div class="flex items-center gap-3"><a href="{% url 'media_schedule_list' %}" class="org-btn-secondary">Voltar às escalas</a><button type="button" class="sa-text-button" id="sa-discard">Descartar rascunho</button></div><div><button type="button" class="org-btn-secondary" id="sa-prev">Etapa anterior</button><button type="button" class="org-btn-primary" id="sa-next">Próxima etapa</button><button type="button" class="org-btn-primary" id="sa-publish" hidden>Criar escala</button></div></div>
+    <div class="sa-bottom"><div class="flex items-center gap-3"><a href="{% url 'media_schedule_list' %}" class="org-btn-secondary">Voltar às escalas</a><button type="button" class="sa-text-button" id="sa-discard" {% if initial.editing_published %}hidden{% endif %}>Descartar rascunho</button></div><div><button type="button" class="org-btn-secondary" id="sa-prev" {% if initial.editing_published %}hidden{% endif %}>Etapa anterior</button><button type="button" class="org-btn-primary" id="sa-next" {% if initial.editing_published %}hidden{% endif %}>Próxima etapa</button><button type="button" class="org-btn-primary" id="sa-publish" hidden>Criar escala</button>{% if initial.editing_published %}<button type="button" class="org-btn-primary" id="sa-finish">Concluir edição</button>{% endif %}</div></div>
     <dialog id="sa-add-dialog" aria-labelledby="sa-add-title">
         <div class="sa-dialog-heading"><h2 id="sa-add-title">Adicionar ocorrência</h2><button type="button" data-close-dialog aria-label="Fechar">×</button></div>
         <div class="sa-dialog-body">
@@ -75,6 +75,6 @@
 </div>
 {{ initial|json_script:'schedule-assistant-data' }}
 <script src="{% static 'schedule_availability.js' %}?v=7" defer></script>
-<script src="{% static 'schedule_generation.js' %}?v=20" defer></script>
-<script src="{% static 'schedule_assistant.js' %}?v=24" defer></script>
+<script src="{% static 'schedule_generation.js' %}?v=21" defer></script>
+<script src="{% static 'schedule_assistant.js' %}?v=25" defer></script>
 {% endblock %}

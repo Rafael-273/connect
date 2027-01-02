@@ -1,4 +1,4 @@
-<section id="sa-generation" hidden aria-label="Geração e revisão da escala">
+<section id="sa-generation" {% if not initial.editing_published %}hidden{% endif %} aria-label="{% if initial.editing_published %}Revisão da escala{% else %}Geração e revisão da escala{% endif %}">
     <div class="sg-controls-panel">
         <div class="sg-toggle sg-view-toggle" role="group" aria-label="Modo de visualização"><button type="button" data-sg-view="list" aria-pressed="true">Lista</button><button type="button" data-sg-view="calendar" aria-pressed="false">Calendário</button></div>
         <details class="sg-filter-menu"><summary><i class="fas fa-sliders-h" aria-hidden="true"></i><span>Filtros</span><span id="sg-filter-indicator" class="sg-filter-indicator" role="status" aria-label="Filtros ativos" hidden></span><span class="sg-filter-arrow" aria-hidden="true"></span></summary><div class="sg-filter-panel">
@@ -6,7 +6,7 @@
         <select id="sg-team"><option value="">Todas as equipes · visão mensal</option></select>
         <span class="sg-filter-label">Exibir</span><div class="sg-toggle" role="group" aria-label="Filtrar ocorrências"><button type="button" data-sg-filter="all" aria-pressed="true">Todas</button><button type="button" data-sg-filter="pending" aria-pressed="false">Pendências</button></div>
         </div></details>
-        <button type="button" class="org-btn-primary" id="sg-generate">Gerar sugestões</button>
+        <button type="button" class="org-btn-primary" id="sg-generate" {% if initial.editing_published %}hidden{% endif %}>Gerar sugestões</button>
     </div>
     <div id="sg-calendar" class="sg-calendar" hidden></div>
     <p id="sg-status" class="sr-only" role="status" aria-live="polite"></p>

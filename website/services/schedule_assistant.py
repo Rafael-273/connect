@@ -6,6 +6,7 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from safedelete.models import SOFT_DELETE
@@ -179,6 +180,8 @@ def _ensure_regular_occurrences(state, defaults):
 def ensure_regular_occurrences(state):
     """Upgrade a legacy draft when it is opened directly by URL or API."""
     state = ScheduleAssistantState.objects.select_for_update().select_related('schedule').get(pk=state.pk)
+    if state.status != 'draft':
+        return state
     _ensure_regular_occurrences(state, _defaults(state.ministry))
     from .schedule_availability import reconcile_review
     reconcile_review(state)
@@ -277,7 +280,8 @@ def serialize(state):
     return {
         'id': state.pk, 'schedule_id': state.schedule_id, 'year': state.period.year,
         'month': state.period.month, 'period_label': f'{MONTHS[state.period.month]} de {state.period.year}',
-        'current_step': state.current_step, 'revision': state.revision, 'version': version(state),
+        'current_step': 3 if state.status == 'published' else state.current_step,
+        'editing_published': state.status == 'published', 'revision': state.revision, 'version': version(state),
         'updated_at': timezone.localtime(state.update_at).isoformat(),
         'availability_review': state.availability_review, 'availability': availability, 'generation': generation,
         'sources': sources, 'warnings': warnings, 'teams': catalog(state),
@@ -384,15 +388,19 @@ def _set_teams(state, occurrence, items, available):
 def mutate(state_id, ministry, user, payload):
     # Always lock the canonical schedule first, then its workflow state.
     unlocked = get_object_or_404(ScheduleAssistantState, pk=state_id, ministry=ministry,
-                                schedule__ministry=ministry, status='draft')
-    schedule = get_object_or_404(MonthlySchedule.objects.select_for_update(), pk=unlocked.schedule_id)
-    state = get_object_or_404(ScheduleAssistantState.objects.select_for_update(), pk=state_id, status='draft')
+                                schedule__ministry=ministry, status__in=('draft', 'published'))
+    schedule = get_object_or_404(MonthlySchedule.objects.select_for_update(), pk=unlocked.schedule_id, ministry=ministry)
+    state = get_object_or_404(ScheduleAssistantState.objects.select_for_update(), pk=state_id,
+                              status__in=('draft', 'published'))
     state.schedule = schedule
+    action = payload.get('action')
+    if state.status == 'published' and action != 'set_assignments':
+        raise Http404
     if payload.get('version') != version(state):
-        raise PlanningConflict('Este rascunho foi alterado em outra sessão. Recarregue para revisar antes de salvar.')
+        subject = 'Esta escala foi alterada' if state.status == 'published' else 'Este rascunho foi alterado'
+        raise PlanningConflict(f'{subject} em outra sessão. Recarregue para revisar antes de salvar.')
     if (schedule.year, schedule.month) != (state.period.year, state.period.month) or schedule.ministry_id != ministry.pk:
         raise ValidationError('O período da escala foi alterado na Administração. Revise a escala antes de continuar.')
-    action = payload.get('action')
     if action == 'discard':
         if payload.get('confirmed') is not True:
             raise ValidationError('Confirme o descarte do rascunho.')
@@ -519,8 +527,9 @@ def mutate(state_id, ministry, user, payload):
                 _review(state, target, 'Dados da ocorrência ou composição da equipe alterados.')
     else:
         raise ValidationError('Ação de planejamento inválida.')
-    from .schedule_availability import reconcile_review
-    reconcile_review(state)
+    if state.status == 'draft':
+        from .schedule_availability import reconcile_review
+        reconcile_review(state)
     state.revision += 1
     state.updated_by = user
     state.save()

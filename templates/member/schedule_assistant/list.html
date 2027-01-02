@@ -1,7 +1,7 @@
 {% extends 'member_base.html' %}
 {% load static %}
 {% block title %}Escalas — Secretaria da Mídia{% endblock %}
-{% block head %}{{ block.super }}<link rel="stylesheet" href="{% static 'org_media.css' %}"><link rel="stylesheet" href="{% static 'schedule_list.css' %}?v=2">{% endblock %}
+{% block head %}{{ block.super }}<link rel="stylesheet" href="{% static 'org_media.css' %}"><link rel="stylesheet" href="{% static 'schedule_list.css' %}?v=3">{% endblock %}
 {% block content %}
 <div class="org-media schedule-list-page min-h-screen bg-gray-50">
 {% include 'parciais/messages.html' %}
@@ -34,12 +34,17 @@
     <article class="schedule-row">
         <div class="schedule-row-icon" aria-hidden="true"><i class="far fa-calendar-alt"></i></div>
         <div class="schedule-row-content"><div class="schedule-row-title"><h3>{{ schedule.title }}</h3>{% if schedule.assistant_state.status == 'draft' %}<span class="schedule-badge is-draft">Rascunho</span>{% else %}<span class="schedule-badge">Escala</span>{% endif %}</div><p>{% if schedule.is_weekly %}Semanal{% if schedule.start_date %} · A partir de {{ schedule.start_date|date:'d/m/Y' }}{% endif %}{% else %}{{ schedule.get_month_display }} de {{ schedule.year }}{% endif %}{% if schedule.assistant_state.status == 'draft' %} · Etapa {{ schedule.assistant_state.current_step }} de 3{% endif %}</p></div>
+        <div class="schedule-row-actions">
         {% if schedule.assistant_state.status == 'draft' %}
         <a class="org-btn-primary schedule-row-action" href="{% url 'media_schedule_assistant' schedule.assistant_state.pk %}">Continuar rascunho <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
         {% else %}
         <a class="org-btn-secondary schedule-row-action" href="{% url 'schedule_print' schedule.pk %}">Visualizar escala <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+        {% if schedule.assistant_state.status == 'published' and not schedule.assistant_state.deleted %}
+        <a class="org-btn-secondary schedule-row-action" href="{% url 'media_schedule_assistant' schedule.assistant_state.pk %}"><i class="fas fa-pen" aria-hidden="true"></i> Editar escala</a>
+        {% endif %}
         {% endif %}
         <button type="button" class="schedule-delete-button" data-delete-schedule data-delete-url="{% url 'media_schedule_delete' schedule.pk %}" data-schedule-name="{{ schedule.title }}" aria-label="Excluir {{ schedule.title }}" title="Excluir escala"><i class="fas fa-trash-alt" aria-hidden="true"></i></button>
+        </div>
     </article>
     {% empty %}<div class="schedule-empty"><i class="far fa-calendar-alt" aria-hidden="true"></i><h3>{% if has_filters %}Nenhuma escala encontrada{% else %}Nenhuma escala cadastrada para a Mídia.{% endif %}</h3><p>{% if has_filters %}Tente outro nome ou ajuste os filtros para encontrar a escala.{% else %}Crie uma escala automática para planejar cultos, disponibilidades e equipes.{% endif %}</p>{% if has_filters %}<a class="org-btn-secondary" href="{% url 'media_schedule_list' %}">Limpar filtros</a>{% else %}<button type="button" class="org-btn-primary" data-open-schedule>Criar escala automática</button>{% endif %}</div>{% endfor %}
     </div>

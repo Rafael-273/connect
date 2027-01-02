@@ -45,7 +45,7 @@ class MediaSecretariatMixin(LoginRequiredMixin):
         return get_object_or_404(
             ScheduleAssistantState.objects.select_related('schedule'), pk=pk,
             ministry=self.ministry, schedule__ministry=self.ministry,
-            schedule__deleted__isnull=True, status='draft',
+            schedule__deleted__isnull=True, status__in=('draft', 'published'),
         )
 
 
@@ -138,7 +138,9 @@ class ScheduleAssistantStart(MediaSecretariatMixin, View):
 @method_decorator(never_cache, name='dispatch')
 class ScheduleAssistantPage(MediaSecretariatMixin, View):
     def get(self, request, pk):
-        state = ensure_regular_occurrences(self.state(pk))
+        state = self.state(pk)
+        if state.status == 'draft':
+            state = ensure_regular_occurrences(state)
         return render(request, 'member/schedule_assistant/wizard.html', self.context(
             state=state, initial=serialize(state),
         ))
@@ -147,7 +149,10 @@ class ScheduleAssistantPage(MediaSecretariatMixin, View):
 @method_decorator(never_cache, name='dispatch')
 class ScheduleAssistantAPI(MediaSecretariatMixin, View):
     def get(self, request, pk):
-        return JsonResponse(serialize(ensure_regular_occurrences(self.state(pk))))
+        state = self.state(pk)
+        if state.status == 'draft':
+            state = ensure_regular_occurrences(state)
+        return JsonResponse(serialize(state))
 
     def post(self, request, pk):
         self.state(pk)

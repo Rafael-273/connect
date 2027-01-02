@@ -8,6 +8,7 @@
     if (typeof document === 'undefined') return;
     window.ScheduleGenerationUI = {create({getState, onSave, onGenerate, onRemoveObsolete, onDirty}) {
         const $ = id => document.getElementById(id), host = $('sa-generation');
+        const editingPublished = getState().editing_published;
         let editing = null, dirty = false, busy = false, blocked = false, filter = '', onlyPending = false, view = 'list', selectedDate = null;
         const expandedOccurrences = new Set();
         const node = (tag, cls, value) => { const n = document.createElement(tag); if (cls) n.className = cls; if (value !== undefined) n.textContent = value; return n; };
@@ -23,7 +24,7 @@
             busy = true; $('sg-status').textContent = 'Validando e salvando a composição…'; setControls();
             const success = await onSave(payload());
             busy = false;
-            if (success) { dirty = false; editing = null; if ($('sg-edit-dialog').open) $('sg-edit-dialog').close(); onDirty(); $('sg-status').textContent = 'Composição salva. Os bloqueios serão preservados ao regenerar.'; }
+            if (success) { dirty = false; editing = null; if ($('sg-edit-dialog').open) $('sg-edit-dialog').close(); onDirty(); $('sg-status').textContent = editingPublished ? 'Composição atualizada na escala.' : 'Composição salva. Os bloqueios serão preservados ao regenerar.'; }
             else $('sg-status').textContent = 'Composição não salva. Corrija as pendências indicadas acima.';
             render(getState()); return success;
         }
@@ -36,7 +37,7 @@
             form.append(node('p', 'sg-edit-hint', 'Fixar mantém a pessoa nesta equipe ao regenerar a escala.'));
             const all = new Map(row.candidates.map(c => [c.id, c]));
             row.people.forEach(p => { if (!all.has(p.member_id)) all.set(p.member_id, {id: p.member_id, name: p.name + ' · precisa de revisão', experience: p.experience}); });
-            if (!all.size) form.append(node('p', 'sg-edit-empty', 'Nenhum integrante disponível para este culto. Revise as disponibilidades na etapa anterior.'));
+            if (!all.size) form.append(node('p', 'sg-edit-empty', editingPublished ? 'Nenhum integrante disponível para este culto.' : 'Nenhum integrante disponível para este culto. Revise as disponibilidades na etapa anterior.'));
             all.forEach(person => {
                 const existing = row.people.find(p => p.member_id === person.id), line = node('div', 'sg-choice');
                 const label = node('label'), selected = node('input'); selected.type = 'checkbox'; selected.value = person.id; selected.dataset.member = ''; selected.checked = !!existing;
@@ -60,7 +61,7 @@
             if (busy) return;
             if (editing && !dirty) editing = null;
             const data = state.generation, summary = data.summary;
-            $('sg-stale').hidden = !data.stale;
+            $('sg-stale').hidden = editingPublished || !data.stale;
             $('sg-generate').textContent = data.generated ? 'Regenerar sugestões' : 'Gerar sugestões';
             const teamSelect = $('sg-team'), previous = filter;
             teamSelect.replaceChildren(); const option = node('option', '', 'Todas as equipes · visão mensal'); option.value = ''; teamSelect.append(option);
@@ -68,7 +69,7 @@
             filter = Array.from(teamSelect.options).some(o => o.value === previous) ? previous : ''; teamSelect.value = filter;
             const filterIndicator = $('sg-filter-indicator');
             filterIndicator.hidden = !filter && !onlyPending;
-            const obsolete = $('sg-obsolete'); obsolete.hidden = !data.obsolete.length;
+            const obsolete = $('sg-obsolete'); obsolete.hidden = editingPublished || !data.obsolete.length;
             obsolete.replaceChildren(node('strong', '', 'Designações que precisam ser retiradas'));
             data.obsolete.forEach(item => { const line = node('p'); line.append(node('span', '', `${item.name}${item.locked ? ' · bloqueado' : ''}: ${item.reason} `), button('Remover', async () => { if (await window.ScheduleConfirm({title: 'Remover designação?', message: 'Esta designação será removida do rascunho.', action: 'Remover'})) await onRemoveObsolete(item.id); })); obsolete.append(line); });
             const results = $('sg-results');
@@ -148,7 +149,7 @@
                         cards.append(card);
                     });
                 });
-                if (!data.rows.length) results.append(node('p', 'sa-empty', 'Nenhuma equipe planejada. Volte à etapa 1 para configurar os cultos.'));
+                if (!data.rows.length) results.append(node('p', 'sa-empty', editingPublished ? 'Nenhuma equipe cadastrada nesta escala.' : 'Nenhuma equipe planejada. Volte à etapa 1 para configurar os cultos.'));
                 else if (!matchingRows.length) results.append(node('p', 'sa-empty', onlyPending ? 'Nenhuma pendência encontrada para este filtro.' : 'Nenhuma equipe encontrada para este filtro.'));
             }
             $('sg-people').replaceChildren(...summary.people.map(p => { const tr = node('tr'); const name = node('th', 'sg-table-name', p.name); name.scope = 'row'; tr.append(name); [p.services, p.team_assignments, p.mentor_assignments].forEach(value => { const cell = node('td'); cell.append(node('span', 'sg-table-count', value)); tr.append(cell); }); return tr; }));
